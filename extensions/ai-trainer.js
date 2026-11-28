@@ -45,6 +45,7 @@
       this.error = "";
       this.lastPrediction = "";
       this.lastGenerated = "";
+      this.lastSplitCount = 0;
       this.contextSize = 4;
       this.embeddingSize = 12;
       this.hiddenSize = 32;
@@ -65,6 +66,7 @@
         color3: "#31427f",
         blocks: [
           { opcode: "addText", blockType: Scratch.BlockType.COMMAND, text: "добавить текст для обучения [TEXT]", arguments: { TEXT: { type: Scratch.ArgumentType.STRING, defaultValue: "Привет! Это пример текста." } } },
+          { opcode: "splitAndAdd", blockType: Scratch.BlockType.COMMAND, text: "разделить на предложения и добавить [TEXT]", arguments: { TEXT: { type: Scratch.ArgumentType.STRING, defaultValue: "Кошка спит. Собака гуляет! Солнце светит." } } },
           { opcode: "clearTexts", blockType: Scratch.BlockType.COMMAND, text: "очистить тексты обучения" },
           { opcode: "importCorpus", blockType: Scratch.BlockType.COMMAND, text: "импортировать корпус JSON [JSON]", arguments: { JSON: { type: Scratch.ArgumentType.STRING, defaultValue: "{}" } } },
           { opcode: "prepare", blockType: Scratch.BlockType.COMMAND, text: "подготовить данные контекст [CONTEXT]", arguments: { CONTEXT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 4 } } },
@@ -81,6 +83,7 @@
           { opcode: "getBatchLoss", blockType: Scratch.BlockType.REPORTER, text: "ошибка случайных примеров" },
           { opcode: "getVocabSize", blockType: Scratch.BlockType.REPORTER, text: "размер словаря" },
           { opcode: "getExampleCount", blockType: Scratch.BlockType.REPORTER, text: "количество примеров" },
+          { opcode: "getLastSplitCount", blockType: Scratch.BlockType.REPORTER, text: "последнее количество добавленных предложений" },
           { opcode: "getSteps", blockType: Scratch.BlockType.REPORTER, text: "шаги обучения" },
           { opcode: "getStatus", blockType: Scratch.BlockType.REPORTER, text: "статус модели" },
           { opcode: "getError", blockType: Scratch.BlockType.REPORTER, text: "ошибка модели" },
@@ -105,6 +108,32 @@
       this.rawTexts.push(text);
       this.status = "Текст добавлен";
       this.error = "";
+    }
+
+    splitAndAdd(args) {
+      const source = String(args.TEXT || "").trim();
+      if (!source) {
+        this.lastSplitCount = 0;
+        this.status = "Текст пуст";
+        return;
+      }
+      // Keep sentence-ending punctuation in each piece for the tokenizer.
+      const sentences = source.match(/[^.!?]+(?:[.!?]+|$)/g) || [];
+      const before = this.rawTexts.length;
+      this.lastSplitCount = 0;
+      for (const sentence of sentences) {
+        const clean = sentence.trim();
+        if (!clean) continue;
+        const previousError = this.error;
+        this.addText({ TEXT: clean });
+        if (this.error && this.error !== previousError) break;
+      }
+      this.lastSplitCount = this.rawTexts.length - before;
+      if (this.error) {
+        this.status = "Добавлено предложений: " + this.lastSplitCount + ". " + this.error;
+      } else {
+        this.status = "Добавлено предложений: " + this.lastSplitCount;
+      }
     }
 
     clearTexts() {
@@ -436,6 +465,7 @@
     getBatchLoss() { return this.trainLoss; }
     getVocabSize() { return this.vocab.length; }
     getExampleCount() { return this.examples.length; }
+    getLastSplitCount() { return this.lastSplitCount; }
     getSteps() { return this.steps; }
     getStatus() { return this.status; }
     getError() { return this.error; }
