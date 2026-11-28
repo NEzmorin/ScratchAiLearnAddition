@@ -39,6 +39,7 @@
       this.examples = [];
       this.model = null;
       this.loss = 0;
+      this.trainLoss = 0;
       this.steps = 0;
       this.status = "Модель не создана";
       this.error = "";
@@ -76,7 +77,8 @@
           { opcode: "downloadBrain", blockType: Scratch.BlockType.COMMAND, text: "скачать файл мозга" },
           { opcode: "reset", blockType: Scratch.BlockType.COMMAND, text: "сбросить модель" },
           "---",
-          { opcode: "getLoss", blockType: Scratch.BlockType.REPORTER, text: "ошибка обучения" },
+          { opcode: "getLoss", blockType: Scratch.BlockType.REPORTER, text: "контрольная ошибка корпуса" },
+          { opcode: "getBatchLoss", blockType: Scratch.BlockType.REPORTER, text: "ошибка случайных примеров" },
           { opcode: "getVocabSize", blockType: Scratch.BlockType.REPORTER, text: "размер словаря" },
           { opcode: "getExampleCount", blockType: Scratch.BlockType.REPORTER, text: "количество примеров" },
           { opcode: "getSteps", blockType: Scratch.BlockType.REPORTER, text: "шаги обучения" },
@@ -108,6 +110,12 @@
     clearTexts() {
       this.rawTexts = [];
       this.examples = [];
+      this.vocab = [];
+      this.tokenToId = Object.create(null);
+      this.model = null;
+      this.loss = 0;
+      this.trainLoss = 0;
+      this.steps = 0;
       this.status = "Тексты очищены";
       this.error = "";
     }
@@ -168,6 +176,7 @@
       this.model = null;
       this.steps = 0;
       this.loss = 0;
+      this.trainLoss = 0;
       this.status = "Данные подготовлены";
       this.error = "";
     }
@@ -196,6 +205,7 @@
       this.model = model;
       this.steps = 0;
       this.loss = 0;
+      this.trainLoss = 0;
       this.status = "Модель создана";
       this.error = "";
     }
@@ -276,6 +286,21 @@
       return loss;
     }
 
+    // Evaluate the same deterministic subset after each training call.
+    // This makes the displayed corpus loss comparable between runs.
+    evaluateLoss() {
+      if (!this.model || !this.examples.length) return 0;
+      const sampleCount = Math.min(this.examples.length, 2000);
+      let total = 0;
+      for (let i = 0; i < sampleCount; i++) {
+        const index = sampleCount === 1 ? 0 : Math.floor(i * (this.examples.length - 1) / (sampleCount - 1));
+        const example = this.examples[index];
+        const probs = this.forward(example.input).probs;
+        total += -Math.log(Math.max(1e-12, probs[example.target]));
+      }
+      return total / sampleCount;
+    }
+
     train(args) {
       if (!this.model) return this.setError("Сначала создайте модель");
       const count = clamp(Math.floor(Number(args.STEPS) || 1), 1, 2000);
@@ -287,7 +312,8 @@
         total += this.trainOne(ex, lr);
         this.steps++;
       }
-      this.loss = total / count;
+      this.trainLoss = total / count;
+      this.loss = this.evaluateLoss();
       this.status = "Обучение выполнено";
       this.error = "";
     }
@@ -345,7 +371,7 @@
         vocab: this.vocab,
         contextSize: this.contextSize,
         model: this.model,
-        training: { steps: this.steps, loss: this.loss, learningRate: this.learningRate }
+        training: { steps: this.steps, loss: this.loss, trainLoss: this.trainLoss, learningRate: this.learningRate }
       });
     }
 
@@ -366,6 +392,7 @@
         this.model = m;
         this.steps = data.training ? Number(data.training.steps) || 0 : 0;
         this.loss = data.training ? Number(data.training.loss) || 0 : 0;
+        this.trainLoss = data.training ? Number(data.training.trainLoss) || 0 : 0;
         this.status = "Модель загружена";
         this.error = "";
       } catch (e) {
@@ -397,6 +424,7 @@
       this.tokenToId = Object.create(null);
       this.examples = [];
       this.loss = 0;
+      this.trainLoss = 0;
       this.steps = 0;
       this.lastPrediction = "";
       this.lastGenerated = "";
@@ -405,6 +433,7 @@
     }
 
     getLoss() { return this.loss; }
+    getBatchLoss() { return this.trainLoss; }
     getVocabSize() { return this.vocab.length; }
     getExampleCount() { return this.examples.length; }
     getSteps() { return this.steps; }
