@@ -617,24 +617,36 @@
         const input = systemIds.concat(dynamicIds);
         while (input.length < ctx) input.unshift(0);
         const probs = this.forward(input.slice(-ctx)).probs;
-        const logits = probs.map(p => Math.log(Math.max(p, 1e-12)) / temp);
-        const distribution = softmax(logits);
-        let random = Math.random(), id = distribution.length - 1;
-        for (let i = 0; i < distribution.length; i++) {
-          random -= distribution[i];
-          if (random <= 0) { id = i; break; }
+        // Mask padding, unknown and role markers from visible assistant output.
+        const blocked = new Set(["<pad>", "<unk>", "<user>", "<assistant>"]
+          .map(token => this.tokenToId[token]).filter(id => id !== undefined));
+        const recent = new Set(pieces.slice(-8).map(token => this.tokenToId[token]));
+        const candidates = [];
+        for (let i = 0; i < probs.length; i++) {
+          if (blocked.has(i)) continue;
+          let score = Math.log(Math.max(probs[i], 1e-12)) / temp;
+          if (recent.has(i)) score = score < 0 ? score * 1.15 : score / 1.15;
+          candidates.push({ id: i, score });
+        }
+        candidates.sort((a, b) => b.score - a.score);
+        const top = candidates.slice(0, 20);
+        let maxScore = -Infinity;
+        for (const item of top) if (item.score > maxScore) maxScore = item.score;
+        const weights = top.map(item => Math.exp(clamp(item.score - maxScore, -40, 40)));
+        const totalWeight = weights.reduce((sum, value) => sum + value, 0);
+        let random = Math.random() * totalWeight;
+        let id = top.length ? top[top.length - 1].id : eosId;
+        for (let i = 0; i < top.length; i++) {
+          random -= weights[i];
+          if (random <= 0) { id = top[i].id; break; }
         }
         if (id === eosId) break;
         const token = this.vocab[id] || "";
-        if (token === "<user>" || token === "<assistant>" || token === "<pad>" || token === "<unk>") {
-          dynamicIds = dynamicIds.concat([id]).slice(-dynamicCapacity);
-          continue;
-        }
         if (token) pieces.push(token);
         dynamicIds = dynamicIds.concat([id]).slice(-dynamicCapacity);
       }
 
-      this.lastGenerated = pieces.join(" ").replace(/\\s+([.,!?;:])/g, "$1");
+      this.lastGenerated = pieces.join(" ").replace(/\s+([.,!?;:])/g, "$1");
       this.status = "Ответ сгенерирован";
       this.error = "";
       if (this.systemPrompt && !knownSystem.length) {
