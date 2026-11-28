@@ -27,7 +27,7 @@
   // Lowercasing is deliberate for a compact first-version vocabulary.
   const tokenize = (text) => {
     const matches = String(text || "").toLocaleLowerCase("ru")
-      .match(/[a-zа-яё0-9]+|[^\s\p{L}\p{N}]/giu);
+      .match(/<user>|<assistant>|[a-zа-яё0-9]+|[^\s\p{L}\p{N}]/giu);
     return matches || [];
   };
 
@@ -78,6 +78,7 @@
           { opcode: "train", blockType: Scratch.BlockType.COMMAND, text: "обучить модель шагов [STEPS] скорость [LR]", arguments: { STEPS: { type: Scratch.ArgumentType.NUMBER, defaultValue: 100 }, LR: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.01 } } },
           { opcode: "predict", blockType: Scratch.BlockType.COMMAND, text: "предсказать следующий токен после [PROMPT]", arguments: { PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "кот любит" } } },
           { opcode: "generate", blockType: Scratch.BlockType.COMMAND, text: "сгенерировать токенов [COUNT] после [PROMPT] температура [TEMP]", arguments: { COUNT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 20 }, PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "кот" }, TEMP: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.8 } } },
+          { opcode: "generateReply", blockType: Scratch.BlockType.COMMAND, text: "ответить токенов [COUNT] на [PROMPT] температура [TEMP]", arguments: { COUNT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 20 }, PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "Привет! Как дела?" }, TEMP: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.8 } } },
           { opcode: "exportBrain", blockType: Scratch.BlockType.REPORTER, text: "экспорт мозга JSON" },
           { opcode: "loadBrain", blockType: Scratch.BlockType.COMMAND, text: "загрузить мозг JSON [JSON]", arguments: { JSON: { type: Scratch.ArgumentType.STRING, defaultValue: "{}" } } },
           { opcode: "downloadBrain", blockType: Scratch.BlockType.COMMAND, text: "скачать файл мозга" },
@@ -473,6 +474,20 @@
       this.lastGenerated = continuation ? (text ? text + " " : "") + continuation : text;
       this.status = "Генерация завершена";
       this.error = "";
+    }
+
+    generateReply(args) {
+      if (!this.model) return this.setError("Модель не создана или не загружена");
+      const prompt = String(args.PROMPT || "").trim();
+      const markedPrompt = "<user> " + prompt + " <assistant>";
+      this.generate({ PROMPT: markedPrompt, COUNT: args.COUNT, TEMP: args.TEMP });
+      if (!this.error) {
+        const prefix = markedPrompt;
+        this.lastGenerated = this.lastGenerated.startsWith(prefix)
+          ? this.lastGenerated.slice(prefix.length).trim()
+          : this.lastGenerated;
+        this.status = "Ответ сгенерирован";
+      }
     }
 
     exportBrain() {
