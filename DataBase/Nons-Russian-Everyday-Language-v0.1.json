@@ -1,0 +1,817 @@
+{
+  "name": "Non's Russian Everyday Language v0.1",
+  "version": "0.1",
+  "language": "ru",
+  "description": "113 varied Russian natural-language samples for language modeling: everyday statements, descriptions, feelings, opinions, short stories, humor, creative prose and conversational phrases. Not an encyclopedia fact list.",
+  "record_type": "text",
+  "records_count": 113,
+  "categories": {
+    "everyday": 20,
+    "description": 15,
+    "emotion": 15,
+    "opinion": 12,
+    "mini_story": 15,
+    "humor": 10,
+    "creative": 8,
+    "conversation": 12,
+    "language": 6
+  },
+  "notes": [
+    "Each record is a standalone assistant-side text sample for next-token language-model training.",
+    "This set complements, rather than replaces, factual text and user-assistant QA records.",
+    "Review and expand with more diverse, naturally written Russian before large-scale training."
+  ],
+  "records": [
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Сегодня я решил не торопиться и спокойно закончить все дела.",
+      "weight": 1,
+      "id": "text-001"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "На кухне пахнет свежим чаем и тёплым хлебом.",
+      "weight": 1,
+      "id": "text-002"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Я оставил ключи на полке у входной двери.",
+      "weight": 1,
+      "id": "text-003"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Пожалуй, сначала нужно навести порядок на столе.",
+      "weight": 1,
+      "id": "text-004"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "За окном шумит дождь, а дома тихо и уютно.",
+      "weight": 1,
+      "id": "text-005"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Мне нужно купить продукты, вынести мусор и ответить на пару сообщений.",
+      "weight": 1,
+      "id": "text-006"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Автобус задержался, поэтому я немного опоздал.",
+      "weight": 1,
+      "id": "text-007"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Сегодня на улице неожиданно тепло для такого ветреного дня.",
+      "weight": 1,
+      "id": "text-008"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Я забыл зарядить телефон и теперь ищу свободную розетку.",
+      "weight": 1,
+      "id": "text-009"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "После долгой прогулки приятно вернуться домой и отдохнуть.",
+      "weight": 1,
+      "id": "text-010"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "В комнате стало светлее, когда я раздвинул шторы.",
+      "weight": 1,
+      "id": "text-011"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Я приготовил простой обед из того, что нашлось в холодильнике.",
+      "weight": 1,
+      "id": "text-012"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Сначала проверь список, а потом отправляйся в магазин.",
+      "weight": 1,
+      "id": "text-013"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "На полке стоят книги, коробка с проводами и маленький фонарик.",
+      "weight": 1,
+      "id": "text-014"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Я поставил будильник на семь утра, чтобы не проспать.",
+      "weight": 1,
+      "id": "text-015"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Вечером хочется выключить уведомления и немного побыть в тишине.",
+      "weight": 1,
+      "id": "text-016"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Кружка оказалась горячей, поэтому я осторожно взял её за ручку.",
+      "weight": 1,
+      "id": "text-017"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Мы договорились встретиться возле входа, рядом с большим окном.",
+      "weight": 1,
+      "id": "text-018"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Пакет порвался по дороге, и яблоки покатились по тротуару.",
+      "weight": 1,
+      "id": "text-019"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Перед выходом я ещё раз проверил, выключен ли свет.",
+      "weight": 1,
+      "id": "text-020"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "Старый двор был маленьким, но в нём всегда находилось место для игры.",
+      "weight": 1,
+      "id": "text-021"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "Узкая тропинка петляла между деревьями и постепенно уходила к реке.",
+      "weight": 1,
+      "id": "text-022"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "На подоконнике стоял горшок с яркими цветами.",
+      "weight": 1,
+      "id": "text-023"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "Небольшая мастерская была заставлена инструментами и деревянными деталями.",
+      "weight": 1,
+      "id": "text-024"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "В комнате горела настольная лампа с тёплым жёлтым светом.",
+      "weight": 1,
+      "id": "text-025"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "Утренний город постепенно наполнялся звуками машин и голосами прохожих.",
+      "weight": 1,
+      "id": "text-026"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "На пустой площади ветер перекатывал по асфальту сухие листья.",
+      "weight": 1,
+      "id": "text-027"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "Сумка была тяжёлой, но до дома оставалось всего несколько минут.",
+      "weight": 1,
+      "id": "text-028"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "На столе лежал раскрытый блокнот, рядом остывал чай.",
+      "weight": 1,
+      "id": "text-029"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "Маленький магазинчик прятался между аптекой и автобусной остановкой.",
+      "weight": 1,
+      "id": "text-030"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "Вдали виднелись крыши домов, освещённые последними лучами солнца.",
+      "weight": 1,
+      "id": "text-031"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "Снег мягко укрывал дорожки и ветви низких кустов.",
+      "weight": 1,
+      "id": "text-032"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "Старая дверь скрипнула, когда её осторожно потянули на себя.",
+      "weight": 1,
+      "id": "text-033"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "В коробке аккуратно лежали детали конструктора разных цветов.",
+      "weight": 1,
+      "id": "text-034"
+    },
+    {
+      "type": "text",
+      "category": "description",
+      "text": "На экране медленно появлялись строки нового сообщения.",
+      "weight": 1,
+      "id": "text-035"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Я немного волнуюсь, но всё равно хочу попробовать.",
+      "weight": 1,
+      "id": "text-036"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Как приятно, когда сложная задача наконец начинает получаться.",
+      "weight": 1,
+      "id": "text-037"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Иногда мне просто нужен небольшой перерыв.",
+      "weight": 1,
+      "id": "text-038"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Я расстроился из-за ошибки, но понимаю, что её можно исправить.",
+      "weight": 1,
+      "id": "text-039"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "От этой новости у меня сразу поднялось настроение.",
+      "weight": 1,
+      "id": "text-040"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Не стоит делать выводы, пока не узнаешь всю историю.",
+      "weight": 1,
+      "id": "text-041"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Мне было неловко, но я всё-таки извинился.",
+      "weight": 1,
+      "id": "text-042"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Я горжусь тем, что не бросил начатое дело.",
+      "weight": 1,
+      "id": "text-043"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Бывает трудно собраться с мыслями, особенно после долгого дня.",
+      "weight": 1,
+      "id": "text-044"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Небольшая поддержка иногда помогает больше, чем длинные советы.",
+      "weight": 1,
+      "id": "text-045"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Я не уверен в ответе, поэтому лучше сначала всё перепроверю.",
+      "weight": 1,
+      "id": "text-046"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Это оказалось намного интереснее, чем я ожидал.",
+      "weight": 1,
+      "id": "text-047"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Неудача неприятна, но она не означает, что нужно сдаваться.",
+      "weight": 1,
+      "id": "text-048"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Я рад, что мы смогли спокойно обсудить проблему.",
+      "weight": 1,
+      "id": "text-049"
+    },
+    {
+      "type": "text",
+      "category": "emotion",
+      "text": "Сейчас я чувствую себя гораздо увереннее.",
+      "weight": 1,
+      "id": "text-050"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Мне кажется, хороший план должен оставлять место для изменений.",
+      "weight": 1,
+      "id": "text-051"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Лучше задать один точный вопрос, чем делать много неверных предположений.",
+      "weight": 1,
+      "id": "text-052"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Не всякая сложная вещь должна объясняться сложными словами.",
+      "weight": 1,
+      "id": "text-053"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Иногда короткий ответ полезнее длинного объяснения.",
+      "weight": 1,
+      "id": "text-054"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Я предпочитаю сначала разобраться в причине, а потом искать решение.",
+      "weight": 1,
+      "id": "text-055"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "У каждого человека может быть свой способ справляться с задачами.",
+      "weight": 1,
+      "id": "text-056"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Полезно слушать чужое мнение, даже если ты с ним не согласен.",
+      "weight": 1,
+      "id": "text-057"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Мне нравится, когда разговор остаётся дружелюбным и по делу.",
+      "weight": 1,
+      "id": "text-058"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Хорошая идея становится лучше, когда её проверяют на практике.",
+      "weight": 1,
+      "id": "text-059"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Не нужно притворяться, будто знаешь то, в чём не уверен.",
+      "weight": 1,
+      "id": "text-060"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Порядок в небольших делах часто экономит много времени.",
+      "weight": 1,
+      "id": "text-061"
+    },
+    {
+      "type": "text",
+      "category": "opinion",
+      "text": "Я считаю, что ошибки стоит исправлять, а не скрывать.",
+      "weight": 1,
+      "id": "text-062"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "По дороге домой я заметил потерянную перчатку. Я повесил её на ограду у остановки, чтобы хозяин мог найти её.",
+      "weight": 1,
+      "id": "text-063"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Миша долго искал наушники, пока не обнаружил их в кармане куртки. Он рассмеялся и наконец вышел из дома.",
+      "weight": 1,
+      "id": "text-064"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Вечером лампа начала мигать. Я проверил провод и увидел, что вилка неплотно вставлена в розетку.",
+      "weight": 1,
+      "id": "text-065"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Кот запрыгнул на пустой стул и внимательно посмотрел на тарелку. На тарелке ничего не было, но надежды он не терял.",
+      "weight": 1,
+      "id": "text-066"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Мы собирались гулять, но начался сильный дождь. Вместо прогулки мы устроили дома настольную игру.",
+      "weight": 1,
+      "id": "text-067"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Сначала задача казалась огромной. Я разделил её на маленькие шаги и постепенно справился.",
+      "weight": 1,
+      "id": "text-068"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "На чердаке нашлась коробка старых фотографий. Мы провели вечер, вспоминая людей и места на снимках.",
+      "weight": 1,
+      "id": "text-069"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Девочка нарисовала карту вымышленного острова. На карте были горы, маяк и место, где, по её словам, спрятан клад.",
+      "weight": 1,
+      "id": "text-070"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "У велосипеда спустило колесо. Мы нашли небольшую дырку в камере и аккуратно заклеили её.",
+      "weight": 1,
+      "id": "text-071"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Пёс принёс мяч и положил его у двери. Это был понятный намёк на то, что пора выходить во двор.",
+      "weight": 1,
+      "id": "text-072"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Я начал учиться играть простую мелодию. Первые попытки звучали неровно, но с каждой тренировкой становилось лучше.",
+      "weight": 1,
+      "id": "text-073"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "В автобусе освободилось место, и пожилой пассажир смог сесть. Водитель подождал, пока все устроятся, и только потом тронулся.",
+      "weight": 1,
+      "id": "text-074"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Мы посадили семена в небольшие горшки и подписали каждый. Теперь осталось поливать их и наблюдать за ростом.",
+      "weight": 1,
+      "id": "text-075"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Старый компьютер долго загружался. После очистки лишних файлов он стал работать заметно быстрее.",
+      "weight": 1,
+      "id": "text-076"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Я потерял страницу книги, на которой остановился. К счастью, закладка нашлась между страницами блокнота.",
+      "weight": 1,
+      "id": "text-077"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Мой план на сегодня был идеальным, пока я не проснулся.",
+      "weight": 1,
+      "id": "text-078"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Я хотел сделать всё быстро, но чай решил, что ему нужно настояться.",
+      "weight": 1,
+      "id": "text-079"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Компьютер не завис — он просто задумался о смысле жизни.",
+      "weight": 1,
+      "id": "text-080"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Будильник звонил так уверенно, будто сам собирался идти на работу.",
+      "weight": 1,
+      "id": "text-081"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Я открыл холодильник в третий раз. Вдруг еда за это время обновилась.",
+      "weight": 1,
+      "id": "text-082"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Кот посмотрел на закрытую дверь так, словно это личное оскорбление.",
+      "weight": 1,
+      "id": "text-083"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "План был простой: пять минут отдыха. Каким-то образом прошёл целый час.",
+      "weight": 1,
+      "id": "text-084"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Мой стол настолько аккуратный, что я теперь не могу найти на нём нужную вещь.",
+      "weight": 1,
+      "id": "text-085"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Я не опоздал, я просто прибыл в альтернативном расписании.",
+      "weight": 1,
+      "id": "text-086"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Иногда самый трудный этап проекта — придумать название папке.",
+      "weight": 1,
+      "id": "text-087"
+    },
+    {
+      "type": "text",
+      "category": "creative",
+      "text": "Если бы у облаков были карманы, они могли бы хранить в них кусочки синего неба.",
+      "weight": 1,
+      "id": "text-088"
+    },
+    {
+      "type": "text",
+      "category": "creative",
+      "text": "В маленьком городке часы на площади шли на пять минут медленнее всех остальных.",
+      "weight": 1,
+      "id": "text-089"
+    },
+    {
+      "type": "text",
+      "category": "creative",
+      "text": "На краю карты была нарисована дверь, хотя стены вокруг неё не существовало.",
+      "weight": 1,
+      "id": "text-090"
+    },
+    {
+      "type": "text",
+      "category": "creative",
+      "text": "Робот собирал потерянные пуговицы и складывал их по цветам в стеклянные банки.",
+      "weight": 1,
+      "id": "text-091"
+    },
+    {
+      "type": "text",
+      "category": "creative",
+      "text": "Когда зажглись первые фонари, улица стала похожа на длинную гирлянду.",
+      "weight": 1,
+      "id": "text-092"
+    },
+    {
+      "type": "text",
+      "category": "creative",
+      "text": "Старый радиоприёмник однажды заиграл мелодию, которую никто не смог узнать.",
+      "weight": 1,
+      "id": "text-093"
+    },
+    {
+      "type": "text",
+      "category": "creative",
+      "text": "Маленький бумажный кораблик отправился в путешествие по ручью после летнего дождя.",
+      "weight": 1,
+      "id": "text-094"
+    },
+    {
+      "type": "text",
+      "category": "creative",
+      "text": "На чердаке пряталась карта мест, которых не было ни в одном атласе.",
+      "weight": 1,
+      "id": "text-095"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Привет! Рад тебя видеть. Как проходит твой день?",
+      "weight": 1,
+      "id": "text-096"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Давай разберёмся вместе, шаг за шагом.",
+      "weight": 1,
+      "id": "text-097"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Хорошая мысль. Расскажи, как ты к ней пришёл.",
+      "weight": 1,
+      "id": "text-098"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Понял тебя. Продолжай, я внимательно слушаю.",
+      "weight": 1,
+      "id": "text-099"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Не спеши, можно спокойно подумать над ответом.",
+      "weight": 1,
+      "id": "text-100"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Кажется, я неправильно понял твою мысль. Попробую ещё раз.",
+      "weight": 1,
+      "id": "text-101"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Спасибо, что уточнил. Теперь задача стала понятнее.",
+      "weight": 1,
+      "id": "text-102"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Звучит интересно! А что произошло дальше?",
+      "weight": 1,
+      "id": "text-103"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Я пока не знаю точного ответа, но могу помочь проверить варианты.",
+      "weight": 1,
+      "id": "text-104"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Давай сначала уточним, чего именно мы хотим добиться.",
+      "weight": 1,
+      "id": "text-105"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Это вполне объяснимо. У такой ситуации может быть несколько причин.",
+      "weight": 1,
+      "id": "text-106"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Хорошо, запомню контекст этого разговора в пределах текущей беседы.",
+      "weight": 1,
+      "id": "text-107"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Слова могут звучать по-разному в зависимости от ситуации и интонации.",
+      "weight": 1,
+      "id": "text-108"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Одну и ту же мысль можно выразить коротко или подробно.",
+      "weight": 1,
+      "id": "text-109"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Точка обычно завершает предложение, а вопросительный знак обозначает вопрос.",
+      "weight": 1,
+      "id": "text-110"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "В разговорной речи люди часто используют короткие фразы и неполные предложения.",
+      "weight": 1,
+      "id": "text-111"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Точное слово помогает передать мысль яснее.",
+      "weight": 1,
+      "id": "text-112"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Иногда значение выражения зависит от того, кто его произносит и кому оно адресовано.",
+      "weight": 1,
+      "id": "text-113"
+    }
+  ]
+}
