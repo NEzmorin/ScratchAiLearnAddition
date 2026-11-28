@@ -13,16 +13,31 @@ Open `trainer.html` in a modern browser. It has no build step and no external de
 3. Get dialogue pairs:
    - Recommended starter source: [Tiny-Russian-Dialogs on Hugging Face](https://huggingface.co/datasets/Fmluder/Tiny-Russian-Dialogs). Its card describes 125,000 Russian synthetic `q`/ `a` pairs and marks the dataset CC0-1.0.
    - Open the dataset page, choose **Files and versions**, and download the CSV file.
-4. In Brain Lab, choose the CSV file. The default import limit is 5,000 pairs; change it before import to use more or fewer. CSV headers `q,a` and `question,answer` are supported. JSON is also supported:
+4. In Brain Lab, choose the CSV file. The default import limit is 10,000 records; the UI limit is 125,000. CSV headers `q,a` and `question,answer` are supported. Mixed JSON can contain all three record types. JSON is also supported:
+   - `[{"type":"text","text":"Собака — домашнее животное."}]`
+   - `[{"type":"qa","user":"Что такое собака?","assistant":"Собака — домашнее животное."}]`
+   - `[{"type":"edge","category":"insult","user":"Ты тупой бот!","assistant":"Похоже, я не попал в точку. Что исправить?","weight":3}]`
    - `[{"user":"Привет","assistant":"Привет!"}]`
    - `[{"prompt":"Hi","response":"Hello!"}]`
    - `{"dialogs":[{"input":"Hi","output":"Hello!"}]}`
-5. Click **Prepare examples**. The trainer reserves complete dialogue pairs for validation (10% when there are at least 10 dialogues).
-6. Choose the learning rate, UI chunk size, time budget (default 20 minutes), and safety step limit. Training now walks through dialogue groups in shuffled epochs instead of selecting random examples with replacement. A dialogue weight from 0.25 to 5 changes how often that dialogue appears in an epoch. The time budget is an upper bound, not a forced delay; actual epochs completed depend on browser speed and model size. Use **Ручной запуск** for timed training, or **Начать автообучение** to also evaluate the held-out validation set and stop early when it stops improving. Auto mode restores the best validation checkpoint.
+5. Click **Prepare examples**. The trainer reports the text/Q&A/edge mix and makes a separate 10% validation split within each category (when that category has at least five records). The suggested corpus target is 45% standalone text, 45% Q&A, and 10% edge cases; the trainer reports the actual mix but does not silently rebalance a badly composed dataset.
+6. Choose the learning rate, UI chunk size, time budget (default 20 minutes), and safety step limit. Training now walks through dialogue groups in shuffled epochs instead of selecting random examples with replacement. A record weight from 0.25 to 5 changes how often that record's group appears in an epoch. This can change the effective mix, so keep edge-case weights moderate and inspect the category proportions. The time budget is an upper bound, not a forced delay; actual epochs completed depend on browser speed and model size. Use **Ручной запуск** for timed training, or **Начать автообучение** to also evaluate the held-out validation set and stop early when it stops improving. Auto mode restores the best validation checkpoint.
 7. Auto mode periodically stores the complete brain JSON in browser IndexedDB. If the tab is closed or the browser is restarted, use **Восстановить автосохранение**, then re-import the dialogue file and prepare the dataset again to continue. Autosaves are local to that browser/profile and are not uploaded to GitHub or the cloud.
 8. The trainer samples training examples by dialogue first, then by token within that dialogue, so long answers do not dominate solely because they contain more tokens.
 9. After training, use **Download best checkpoint** to export `nons-best-checkpoint.json`, or **Restore best weights** to return to those weights. The ordinary **Download brain JSON** exports the current weights.
 9. Load the selected JSON file using the extension's **load brain JSON** block.
+
+## Mixed dataset format
+
+The importer normalizes records into three types:
+
+- `text`: `{ "type": "text", "text": "...", "weight": 1 }` — standalone Russian sentences or short factual passages. They train next-token continuation under the assistant marker; they are not question-answer pairs.
+- `qa`: `{ "type": "qa", "user": "...", "assistant": "...", "weight": 1 }` — ordinary conversations and factual Q&A.
+- `edge`: `{ "type": "edge", "category": "insult|profanity|provocation|nonsense|...", "user": "...", "assistant": "...", "weight": 2 }` — rare or difficult user situations with an appropriate target response.
+
+`weight` is clamped to 0.25–5. CSV accepts `type`, `text`, `q`, `a`, `category`, and `weight` columns; the existing Tiny-Russian-Dialogs `q,a` file is treated as Q&A. A small reviewed smoke-test corpus is available at `DataBase/Nons-Mixed-Starter.json` (40 records: 18 text, 18 Q&A, 4 edge cases). It is only a format/demo seed, not enough data for a useful model.
+
+The current network predicts the next token in a sequence. Standalone `text` records therefore teach continuation patterns, while Q&A and edge records teach assistant responses conditioned on a user message. This does not add semantic labels or a dedicated classification head.
 
 ## Compatibility and limitations
 
