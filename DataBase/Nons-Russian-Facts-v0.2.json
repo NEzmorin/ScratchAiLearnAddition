@@ -48,7 +48,9 @@
     "nasa_planets": "https://science.nasa.gov/solar-system/planets/",
     "energy_basics": "https://www1.eere.energy.gov/education/pdfs/basics_primaryscienceteacher.pdf",
     "openstax_math": "https://openstax.org/subjects/math",
-    "cs_unplugged": "https://www.csunplugged.org/en/"
+    "cs_unplugged": "https://www.csunplugged.org/en/",
+    "nasa_solar_system": "https://science.nasa.gov/solar-system/solar-system-facts/",
+    "purdue_chem": "https://www.chem.purdue.edu/gchelp/atoms/elements"
   },
   "records": [
     {
