@@ -32,7 +32,8 @@ Universal trainable language-model extension for TurboWarp.
 - One tanh hidden layer.
 - Softmax next-token output.
 - Backpropagation and Adam optimizer.
-- Random mini-batch sampling (one training example per optimizer step).
+- Random one-example Adam updates.
+- Conversational reply sampling masks padding/unknown/role tokens, samples from the top 20 candidates and applies a mild repeat penalty.
 
 This is a small educational neural language model, not a modern large language model. A low training loss does not guarantee coherent answers or generalization. Generation quality depends heavily on corpus size, diversity, vocabulary and model capacity.
 
