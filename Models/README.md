@@ -8,17 +8,18 @@ Open `trainer.html` in a modern browser. It has no build step and no external de
 
 ## Workflow
 
-1. Load a brain JSON exported by the AI Trainer extension (`ScratchAiLearnAddition.Brain`, version 1).
-2. Get dialogue pairs:
+1. You can import the CSV/TSV/JSON dialogue file **before or after** loading a brain. The file picker and JSON import are available immediately.
+2. Load a brain JSON exported by the AI Trainer extension (`ScratchAiLearnAddition.Brain`, version 1).
+3. Get dialogue pairs:
    - Recommended starter source: [Tiny-Russian-Dialogs on Hugging Face](https://huggingface.co/datasets/Fmluder/Tiny-Russian-Dialogs). Its card describes 125,000 Russian synthetic `q`/ `a` pairs and marks the dataset CC0-1.0.
    - Open the dataset page, choose **Files and versions**, and download the CSV file.
-3. In Brain Lab, choose the CSV file. The default import limit is 5,000 pairs; change it before import to use more or fewer. CSV headers `q,a` and `question,answer` are supported. JSON is also supported:
+4. In Brain Lab, choose the CSV file. The default import limit is 5,000 pairs; change it before import to use more or fewer. CSV headers `q,a` and `question,answer` are supported. JSON is also supported:
    - `[{"user":"Привет","assistant":"Привет!"}]`
    - `[{"prompt":"Hi","response":"Hello!"}]`
    - `{"dialogs":[{"input":"Hi","output":"Hello!"}]}`
-4. Click **Prepare examples**. The trainer reserves complete dialogue pairs for validation (10% when there are at least 10 dialogues).
-5. Choose the number of optimizer steps, learning rate, and UI chunk size; start training.
-6. Download `nons-brain-trained.json`. Load that file using the extension's **load brain JSON** block.
+5. Click **Prepare examples**. The trainer reserves complete dialogue pairs for validation (10% when there are at least 10 dialogues).
+6. Choose the number of optimizer steps, learning rate, and UI chunk size; start training.
+7. Download `nons-brain-trained.json`. Load that file using the extension's **load brain JSON** block.
 
 ## Compatibility and limitations
 
