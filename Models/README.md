@@ -9,14 +9,16 @@ Open `trainer.html` in a modern browser. It has no build step and no external de
 ## Workflow
 
 1. Load a brain JSON exported by the AI Trainer extension (`ScratchAiLearnAddition.Brain`, version 1).
-2. Import dialogue pairs as JSON or CSV. For a ready Russian starter corpus, the [Tiny-Russian-Dialogs dataset](https://huggingface.co/datasets/Fmluder/Tiny-Russian-Dialogs) provides 125,000 synthetic `q`/`a` pairs and is marked CC0-1.0. Download its CSV from the dataset's Files tab, then load it into Brain Lab. The trainer defaults to importing at most 5,000 pairs; change the limit before import to use more or fewer. Accepted JSON forms:
+2. Get dialogue pairs:
+   - Recommended starter source: [Tiny-Russian-Dialogs on Hugging Face](https://huggingface.co/datasets/Fmluder/Tiny-Russian-Dialogs). Its card describes 125,000 Russian synthetic `q`/ `a` pairs and marks the dataset CC0-1.0.
+   - Open the dataset page, choose **Files and versions**, and download the CSV file.
+3. In Brain Lab, choose the CSV file. The default import limit is 5,000 pairs; change it before import to use more or fewer. CSV headers `q,a` and `question,answer` are supported. JSON is also supported:
    - `[{"user":"Привет","assistant":"Привет!"}]`
    - `[{"prompt":"Hi","response":"Hello!"}]`
    - `{"dialogs":[{"input":"Hi","output":"Hello!"}]}`
-CSV headers `q,a` or `question,answer` are supported; JSON accepts these forms:
-   - `[{"user":"Привет","assistant":"Привет!"}]` The trainer reserves complete dialogue pairs for validation (10% when there are at least 10 dialogues).
-4. Choose the number of optimizer steps, learning rate, and UI chunk size; start training.
-5. Download `nons-brain-trained.json`. Load that file using the extension's **load brain JSON** block.
+4. Click **Prepare examples**. The trainer reserves complete dialogue pairs for validation (10% when there are at least 10 dialogues).
+5. Choose the number of optimizer steps, learning rate, and UI chunk size; start training.
+6. Download `nons-brain-trained.json`. Load that file using the extension's **load brain JSON** block.
 
 ## Compatibility and limitations
 
