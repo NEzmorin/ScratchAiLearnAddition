@@ -1,0 +1,3114 @@
+{
+  "name": "Non's Russian Everyday Language v0.2",
+  "version": "0.2",
+  "language": "ru",
+  "description": "An additional curated batch of varied Russian standalone language samples for next-token language-model training. Includes everyday situations, opinions, conversations, humor, short narratives, hobbies, planning, problem solving and other natural-language contexts.",
+  "record_type": "text",
+  "records_count": 439,
+  "batch": "everyday-language-002",
+  "categories": {
+    "everyday": 20,
+    "feelings": 20,
+    "opinions": 20,
+    "descriptions": 20,
+    "mini_story": 20,
+    "humor": 20,
+    "conversation": 20,
+    "hobbies": 20,
+    "cooking": 20,
+    "learning": 20,
+    "planning": 20,
+    "problem_solving": 20,
+    "friendship": 20,
+    "digital_life": 20,
+    "nature_observation": 20,
+    "travel": 20,
+    "work_school": 20,
+    "creativity": 20,
+    "language": 20,
+    "leisure": 20,
+    "routines": 20,
+    "community": 20
+  },
+  "notes": [
+    "This file is additive; it does not replace v0.1 or the factual sentence dataset.",
+    "Each record is a standalone assistant-side text sample for next-token training.",
+    "The examples are authored synthetic text, not externally sourced factual claims.",
+    "Deduplicated against all text records currently in Nons-Russian-Facts-v0.2 and Nons-Russian-Everyday-Language-v0.1 using normalized text comparison."
+  ],
+  "records": [
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Утром я открыл окно и несколько минут слушал, как просыпается двор.",
+      "weight": 1,
+      "id": "everyday-2-everyday-001"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Сегодня список дел оказался длиннее, чем я ожидал, поэтому я выбрал самое важное.",
+      "weight": 1,
+      "id": "everyday-2-everyday-002"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Перед выходом я проверил погоду, положил телефон в карман и выключил свет.",
+      "weight": 1,
+      "id": "everyday-2-everyday-003"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "На полке лежали книги, зарядка, блокнот и чашка, которую давно пора было помыть.",
+      "weight": 1,
+      "id": "everyday-2-everyday-004"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Я переставил лампу ближе к столу, и работать стало заметно удобнее.",
+      "weight": 1,
+      "id": "everyday-2-everyday-005"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "В магазине было людно, поэтому я быстро взял нужные продукты и пошёл к кассе.",
+      "weight": 1,
+      "id": "everyday-2-everyday-006"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "После обеда я разобрал бумаги и наконец нашёл нужную квитанцию.",
+      "weight": 1,
+      "id": "everyday-2-everyday-007"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Вечером дома стало тихо, и я смог спокойно закончить начатое.",
+      "weight": 1,
+      "id": "everyday-2-everyday-008"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Я поставил чайник, достал кружку и открыл окно, чтобы проветрить комнату.",
+      "weight": 1,
+      "id": "everyday-2-everyday-009"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Сегодня автобус пришёл раньше расписания, и мне не пришлось долго ждать.",
+      "weight": 1,
+      "id": "everyday-2-everyday-010"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "На столе осталось свободное место после того, как я убрал лишние вещи.",
+      "weight": 1,
+      "id": "everyday-2-everyday-011"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Я забыл купить хлеб, но заметил это только тогда, когда вернулся домой.",
+      "weight": 1,
+      "id": "everyday-2-everyday-012"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "У входной двери стояла мокрая обувь, поэтому я расстелил рядом старую газету.",
+      "weight": 1,
+      "id": "everyday-2-everyday-013"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Планы немного изменились, но свободный вечер всё равно удалось сохранить.",
+      "weight": 1,
+      "id": "everyday-2-everyday-014"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Я решил сначала закончить маленькую задачу, чтобы не держать её в голове.",
+      "weight": 1,
+      "id": "everyday-2-everyday-015"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "В комнате было душно, и короткое проветривание сразу помогло.",
+      "weight": 1,
+      "id": "everyday-2-everyday-016"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Пакет оказался тяжелее, чем выглядел, поэтому я нёс его двумя руками.",
+      "weight": 1,
+      "id": "everyday-2-everyday-017"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Сегодня я вышел на десять минут раньше и дошёл до остановки без спешки.",
+      "weight": 1,
+      "id": "everyday-2-everyday-018"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "На холодильнике висел список покупок, написанный вчера вечером.",
+      "weight": 1,
+      "id": "everyday-2-everyday-019"
+    },
+    {
+      "type": "text",
+      "category": "everyday",
+      "text": "Когда я вернулся, в прихожей пахло свежим воздухом после открытого окна.",
+      "weight": 1,
+      "id": "everyday-2-everyday-020"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Я немного волнуюсь перед началом, хотя понимаю, что подготовился достаточно хорошо.",
+      "weight": 1,
+      "id": "everyday-2-feelings-001"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Иногда приятно просто посидеть в тишине и никуда не торопиться.",
+      "weight": 1,
+      "id": "everyday-2-feelings-002"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Мне стало легче, когда удалось спокойно объяснить, что именно меня беспокоит.",
+      "weight": 1,
+      "id": "everyday-2-feelings-003"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "После долгой прогулки появилось приятное чувство усталости.",
+      "weight": 1,
+      "id": "everyday-2-feelings-004"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Я обрадовался неожиданному сообщению от старого знакомого.",
+      "weight": 1,
+      "id": "everyday-2-feelings-005"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Небольшая неудача расстроила меня, но настроение постепенно улучшилось.",
+      "weight": 1,
+      "id": "everyday-2-feelings-006"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Мне любопытно узнать, чем закончится эта история.",
+      "weight": 1,
+      "id": "everyday-2-feelings-007"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Сначала я сердился, однако позже понял, что неправильно оценил ситуацию.",
+      "weight": 1,
+      "id": "everyday-2-feelings-008"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Бывает трудно выбрать одно решение, когда оба варианта кажутся хорошими.",
+      "weight": 1,
+      "id": "everyday-2-feelings-009"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Я горжусь тем, что не бросил дело после первой ошибки.",
+      "weight": 1,
+      "id": "everyday-2-feelings-010"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Неожиданная похвала подняла мне настроение на весь день.",
+      "weight": 1,
+      "id": "everyday-2-feelings-011"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Сегодня я чувствую себя спокойнее, чем вчера.",
+      "weight": 1,
+      "id": "everyday-2-feelings-012"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Мне неловко перебивать собеседника, поэтому я стараюсь дождаться паузы.",
+      "weight": 1,
+      "id": "everyday-2-feelings-013"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Иногда неизвестность пугает сильнее, чем сама возможная проблема.",
+      "weight": 1,
+      "id": "everyday-2-feelings-014"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Я устал от шума и хочу немного побыть в спокойной обстановке.",
+      "weight": 1,
+      "id": "everyday-2-feelings-015"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Удачно выполненная задача подарила уверенность в следующих шагах.",
+      "weight": 1,
+      "id": "everyday-2-feelings-016"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Я удивился, когда простой совет оказался настолько полезным.",
+      "weight": 1,
+      "id": "everyday-2-feelings-017"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Разочарование прошло быстрее, когда я переключился на другое занятие.",
+      "weight": 1,
+      "id": "everyday-2-feelings-018"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Мне приятно, что человек внимательно выслушал мою мысль.",
+      "weight": 1,
+      "id": "everyday-2-feelings-019"
+    },
+    {
+      "type": "text",
+      "category": "feelings",
+      "text": "Даже небольшой прогресс может поддержать интерес к большому проекту.",
+      "weight": 1,
+      "id": "everyday-2-feelings-020"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "По-моему, хороший план должен оставлять место для неожиданных обстоятельств.",
+      "weight": 1,
+      "id": "everyday-2-opinions-001"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Я считаю, что объяснение становится полезнее, если в нём есть конкретный пример.",
+      "weight": 1,
+      "id": "everyday-2-opinions-002"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Не всякая сложная задача требует сложного решения.",
+      "weight": 1,
+      "id": "everyday-2-opinions-003"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Мне больше нравится спокойный разговор, в котором никто не пытается перекричать остальных.",
+      "weight": 1,
+      "id": "everyday-2-opinions-004"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Иногда короткий ответ лучше длинного, если вопрос был простым.",
+      "weight": 1,
+      "id": "everyday-2-opinions-005"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "На мой взгляд, полезно сначала проверить факт, а потом делать уверенный вывод.",
+      "weight": 1,
+      "id": "everyday-2-opinions-006"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Красивое оформление приятно видеть, но удобство важнее украшений.",
+      "weight": 1,
+      "id": "everyday-2-opinions-007"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Я бы не стал судить о человеке по одной случайной ошибке.",
+      "weight": 1,
+      "id": "everyday-2-opinions-008"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Хорошая идея заслуживает проверки, даже если сначала кажется необычной.",
+      "weight": 1,
+      "id": "everyday-2-opinions-009"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Мне кажется разумным сравнить несколько вариантов перед покупкой.",
+      "weight": 1,
+      "id": "everyday-2-opinions-010"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Лучше признать, что чего-то не знаешь, чем придумывать ответ.",
+      "weight": 1,
+      "id": "everyday-2-opinions-011"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Я предпочитаю небольшие понятные шаги огромному плану без действий.",
+      "weight": 1,
+      "id": "everyday-2-opinions-012"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Не обязательно соглашаться с собеседником, чтобы разговаривать уважительно.",
+      "weight": 1,
+      "id": "everyday-2-opinions-013"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "По-моему, юмор удачнее, когда смешно всем участникам разговора.",
+      "weight": 1,
+      "id": "everyday-2-opinions-014"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Полезная привычка не должна превращаться в источник постоянного стресса.",
+      "weight": 1,
+      "id": "everyday-2-opinions-015"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Я думаю, что пример иногда объясняет правило лучше, чем длинное определение.",
+      "weight": 1,
+      "id": "everyday-2-opinions-016"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Не всякая популярная вещь подходит каждому человеку.",
+      "weight": 1,
+      "id": "everyday-2-opinions-017"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Мне нравится, когда программа делает одну задачу понятно и надёжно.",
+      "weight": 1,
+      "id": "everyday-2-opinions-018"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Перед важным решением стоит отделить проверенные сведения от предположений.",
+      "weight": 1,
+      "id": "everyday-2-opinions-019"
+    },
+    {
+      "type": "text",
+      "category": "opinions",
+      "text": "Я бы оценивал результат не только по скорости, но и по качеству.",
+      "weight": 1,
+      "id": "everyday-2-opinions-020"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Узкая тропинка шла между высокими травами и постепенно терялась за холмом.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-001"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Старая деревянная дверь открывалась с тихим скрипом.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-002"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "На поверхности озера отражались облака, похожие на длинные белые полосы.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-003"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Небольшая мастерская была заставлена инструментами, коробками и деталями.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-004"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "В комнате стоял мягкий свет настольной лампы.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-005"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Уличный музыкант играл негромкую мелодию возле станции.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-006"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "На стекле появились мелкие капли после вечернего дождя.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-007"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Пустая площадка выглядела непривычно просторной ранним утром.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-008"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Кот устроился на подоконнике и следил за движением птиц во дворе.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-009"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "В старом блокноте сохранились заметки, рисунки и несколько засохших листьев.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-010"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Длинная очередь медленно двигалась к окну кассы.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-011"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "На берегу лежали гладкие камешки разных оттенков.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-012"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Небольшой фонтан шумел посреди площади.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-013"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Из открытой двери доносился запах свежей выпечки.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-014"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "У велосипеда блестела новая цепь, а на раме остались следы пыли.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-015"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "На стене висела карта с отмеченными цветными линиями.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-016"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Парк после дождя пах влажной землёй и листвой.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-017"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "В коробке аккуратно лежали кабели, переходники и запасные батарейки.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-018"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "Солнечные пятна медленно перемещались по полу.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-019"
+    },
+    {
+      "type": "text",
+      "category": "descriptions",
+      "text": "На горизонте виднелись крыши домов и верхушки деревьев.",
+      "weight": 1,
+      "id": "everyday-2-descriptions-020"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Я вышел из дома без зонта, но дождь начался только тогда, когда я уже дошёл до магазина.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-001"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Мы долго искали нужную улицу, пока не заметили маленькую табличку за деревом.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-002"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Сосед попросил полить цветы на выходных и оставил подробную записку.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-003"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Я нашёл старую фотографию между страницами книги и долго вспоминал тот день.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-004"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Поезд задержали, поэтому пассажиры успели познакомиться и обменяться историями.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-005"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "На лестнице лежала потерянная перчатка; я повесил её на перила, чтобы хозяин заметил.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-006"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Друг принёс сломанный фонарик, и мы вместе нашли отошедший контакт.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-007"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Ключ не подходил к замку, пока я не заметил, что держу его другой стороной.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-008"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Мы собирались посмотреть фильм, но разговор оказался настолько интересным, что вечер прошёл без него.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-009"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Утром я обнаружил на столе записку с коротким пожеланием удачного дня.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-010"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Мальчик долго строил башню из кубиков, а потом сам придумал, как сделать основание устойчивее.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-011"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Я оставил книгу в кафе, но сотрудник убрал её на полку потерянных вещей.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-012"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Когда свет погас, мы нашли фонарик и продолжили настольную игру.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-013"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "По дороге домой я заметил новый книжный магазин и решил зайти туда в другой раз.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-014"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Сначала задача казалась запутанной, но схема на листе помогла увидеть порядок действий.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-015"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Мы опоздали на начало экскурсии, зато успели присоединиться к следующей группе.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-016"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Старый компьютер долго загружался, поэтому я решил проверить свободное место на диске.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-017"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Кот спрятал игрушку под диван, а затем сам же долго пытался достать её лапой.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-018"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "Я приготовил слишком много теста и разделил его на две части для разных пирогов.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-019"
+    },
+    {
+      "type": "text",
+      "category": "mini_story",
+      "text": "В конце прогулки мы нашли тихую площадку, где можно было отдохнуть и посмотреть на закат.",
+      "weight": 1,
+      "id": "everyday-2-mini_story-020"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Будильник прозвенел так уверенно, будто лично отвечал за мой подъём.",
+      "weight": 1,
+      "id": "everyday-2-humor-001"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Мой план был простым: ничего не забыть. Первым делом я забыл сам план.",
+      "weight": 1,
+      "id": "everyday-2-humor-002"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Компьютер попросил перезагрузку, а я попросил его сначала закончить мысль.",
+      "weight": 1,
+      "id": "everyday-2-humor-003"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Кружка стоит на столе так давно, что уже могла бы платить за аренду.",
+      "weight": 1,
+      "id": "everyday-2-humor-004"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Я хотел быстро навести порядок, но обнаружил коробку старых фотографий и пропал на час.",
+      "weight": 1,
+      "id": "everyday-2-humor-005"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Кот посмотрел на закрытую дверь так, словно это была личная техническая ошибка.",
+      "weight": 1,
+      "id": "everyday-2-humor-006"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Сегодня я победил прокрастинацию: целых пять минут думал, с чего начать.",
+      "weight": 1,
+      "id": "everyday-2-humor-007"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Мой список дел стал таким длинным, что ему скоро понадобится собственный список дел.",
+      "weight": 1,
+      "id": "everyday-2-humor-008"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Иногда холодильник открывают не за едой, а за вдохновением.",
+      "weight": 1,
+      "id": "everyday-2-humor-009"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Я поставил таймер на десять минут и теперь очень внимательно наблюдаю, как проходит время.",
+      "weight": 1,
+      "id": "everyday-2-humor-010"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Пульт снова исчез. Кажется, диван собирает коллекцию бытовых предметов.",
+      "weight": 1,
+      "id": "everyday-2-humor-011"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Я решил экономить бумагу и записал напоминание на руке, но забыл, на какой именно.",
+      "weight": 1,
+      "id": "everyday-2-humor-012"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Чай остыл, пока я выбирал идеальную кружку для чая.",
+      "weight": 1,
+      "id": "everyday-2-humor-013"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Мой рюкзак хранит столько случайных вещей, что однажды сам попросит инвентаризацию.",
+      "weight": 1,
+      "id": "everyday-2-humor-014"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Я открыл инструкцию, чтобы узнать, как правильно открыть инструкцию.",
+      "weight": 1,
+      "id": "everyday-2-humor-015"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "План на выходные звучал отлично, пока не наступила суббота.",
+      "weight": 1,
+      "id": "everyday-2-humor-016"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Клавиатура знает обо мне слишком много по количеству случайных нажатий.",
+      "weight": 1,
+      "id": "everyday-2-humor-017"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Я хотел сделать одно маленькое дело, а в итоге переставил половину комнаты.",
+      "weight": 1,
+      "id": "everyday-2-humor-018"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Когда я говорю «сейчас», иногда даже часы не понимают, о каком времени речь.",
+      "weight": 1,
+      "id": "everyday-2-humor-019"
+    },
+    {
+      "type": "text",
+      "category": "humor",
+      "text": "Сложнее всего найти вещь, которую ты только что положил в надёжное место.",
+      "weight": 1,
+      "id": "everyday-2-humor-020"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Звучит интересно. А что тебе в этой идее нравится больше всего?",
+      "weight": 1,
+      "id": "everyday-2-conversation-002"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Погоди, я хочу правильно понять твою мысль. Ты предлагаешь начать с первого шага?",
+      "weight": 1,
+      "id": "everyday-2-conversation-003"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Спасибо, что рассказал. Теперь ситуация стала понятнее.",
+      "weight": 1,
+      "id": "everyday-2-conversation-004"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Давай разберём это спокойно, без спешки.",
+      "weight": 1,
+      "id": "everyday-2-conversation-005"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Хороший вопрос. Тут есть несколько деталей, которые стоит уточнить.",
+      "weight": 1,
+      "id": "everyday-2-conversation-006"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Можешь привести пример? Так мне будет проще понять, что ты имеешь в виду.",
+      "weight": 1,
+      "id": "everyday-2-conversation-007"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Я не уверен, что правильно понял последнюю часть. Повторишь её другими словами?",
+      "weight": 1,
+      "id": "everyday-2-conversation-008"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "О, это неожиданно! И что произошло после этого?",
+      "weight": 1,
+      "id": "everyday-2-conversation-009"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Не обязательно решать всё сразу. Можно начать с самого простого.",
+      "weight": 1,
+      "id": "everyday-2-conversation-010"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Похоже, у нас появился план. Давай проверим, не забыли ли мы важную деталь.",
+      "weight": 1,
+      "id": "everyday-2-conversation-011"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Я слушаю. Продолжай, мне интересно.",
+      "weight": 1,
+      "id": "everyday-2-conversation-012"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Согласен, этот вариант стоит рассмотреть подробнее.",
+      "weight": 1,
+      "id": "everyday-2-conversation-013"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "А какой результат ты хотел бы получить в конце?",
+      "weight": 1,
+      "id": "everyday-2-conversation-014"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Давай сравним эти два варианта и выберем тот, который лучше подходит.",
+      "weight": 1,
+      "id": "everyday-2-conversation-015"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Понимаю, почему это могло тебя рассмешить.",
+      "weight": 1,
+      "id": "everyday-2-conversation-016"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Хорошо, тогда изменим подход и попробуем иначе.",
+      "weight": 1,
+      "id": "everyday-2-conversation-017"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Кажется, мы нашли причину. Осталось проверить наше предположение.",
+      "weight": 1,
+      "id": "everyday-2-conversation-018"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Спасибо за уточнение. Теперь я понял, о чём речь.",
+      "weight": 1,
+      "id": "everyday-2-conversation-019"
+    },
+    {
+      "type": "text",
+      "category": "conversation",
+      "text": "Можем вернуться к этому позже, а пока обсудим следующую часть.",
+      "weight": 1,
+      "id": "everyday-2-conversation-020"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "По выходным я иногда собираю модели из небольших пластиковых деталей.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-001"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Мне нравится фотографировать необычные отражения в витринах и лужах.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-002"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "В настольных играх я особенно ценю неожиданные решения и честные правила.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-003"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Я начал учиться играть на гитаре и пока тренирую простые аккорды.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-004"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Коллекционирование открыток помогает мне узнавать о разных городах.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-005"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "В свободное время я рисую карты вымышленных мест.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-006"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Мне интересно наблюдать за птицами и записывать, какие виды встречаются в парке.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-007"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Я иногда чиню старые электронные устройства, если поломка выглядит простой.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-008"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Недавно я попробовал лепить из глины и понял, что это требует терпения.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-009"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Велосипедные прогулки помогают мне переключиться после работы.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-010"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Я люблю головоломки, где нужно заметить небольшую закономерность.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-011"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Для нового рецепта я обычно сначала читаю список ингредиентов.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-012"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Мне нравится выращивать зелень на подоконнике.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-013"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Вечером я иногда читаю научно-популярные статьи.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-014"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Я сохраняю интересные идеи для будущих рисунков в отдельной папке.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-015"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Настольный теннис оказался сложнее, чем я ожидал, но играть весело.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-016"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Я учусь монтировать короткие видео и пробую разные переходы.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-017"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Некоторые книги хочется перечитывать, потому что со временем замечаешь новые детали.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-018"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Я люблю прогулки по незнакомым районам, если есть время изучить окрестности.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-019"
+    },
+    {
+      "type": "text",
+      "category": "hobbies",
+      "text": "Недавно я начал собирать небольшой конструктор без подсказок.",
+      "weight": 1,
+      "id": "everyday-2-hobbies-020"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Перед приготовлением супа я нарезал овощи и разложил их по отдельным мискам.",
+      "weight": 1,
+      "id": "everyday-2-cooking-001"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Если тесто слишком липнет к рукам, можно дать ему немного постоять.",
+      "weight": 1,
+      "id": "everyday-2-cooking-002"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Запечённые яблоки хорошо сочетаются с корицей.",
+      "weight": 1,
+      "id": "everyday-2-cooking-003"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Я добавил в салат немного лимонного сока вместо готового соуса.",
+      "weight": 1,
+      "id": "everyday-2-cooking-004"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Чтобы рис не слипался, я сначала промыл его холодной водой.",
+      "weight": 1,
+      "id": "everyday-2-cooking-005"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "На сковороде тихо шипело масло, когда я выложил нарезанные овощи.",
+      "weight": 1,
+      "id": "everyday-2-cooking-006"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Свежая зелень сделала обычный бутерброд ароматнее.",
+      "weight": 1,
+      "id": "everyday-2-cooking-007"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Я проверил готовность картофеля вилкой и вернул кастрюлю на плиту ещё на пару минут.",
+      "weight": 1,
+      "id": "everyday-2-cooking-008"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Для простого завтрака хватило яйца, помидора и кусочка хлеба.",
+      "weight": 1,
+      "id": "everyday-2-cooking-009"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Слишком солёный соус можно попробовать смягчить дополнительной порцией несолёных ингредиентов.",
+      "weight": 1,
+      "id": "everyday-2-cooking-010"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Я поставил готовый пирог остывать на решётку.",
+      "weight": 1,
+      "id": "everyday-2-cooking-011"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "В рецепте не оказалось точного времени, поэтому я следил за цветом и текстурой блюда.",
+      "weight": 1,
+      "id": "everyday-2-cooking-012"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Овсяная каша стала гуще после нескольких минут на слабом огне.",
+      "weight": 1,
+      "id": "everyday-2-cooking-013"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Я убрал остатки еды в контейнер и подписал дату приготовления.",
+      "weight": 1,
+      "id": "everyday-2-cooking-014"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Перед нарезкой овощей я вымыл доску и нож.",
+      "weight": 1,
+      "id": "everyday-2-cooking-015"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Домашний лимонад получился освежающим благодаря мяте и небольшому количеству сахара.",
+      "weight": 1,
+      "id": "everyday-2-cooking-016"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Небольшая щепотка специй заметно изменила вкус блюда.",
+      "weight": 1,
+      "id": "everyday-2-cooking-017"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Я разогрел духовку заранее, чтобы не ждать, когда форма уже будет заполнена.",
+      "weight": 1,
+      "id": "everyday-2-cooking-018"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "Хлеб лучше нарезать после того, как он немного остынет.",
+      "weight": 1,
+      "id": "everyday-2-cooking-019"
+    },
+    {
+      "type": "text",
+      "category": "cooking",
+      "text": "На кухне стало уютно, когда запах свежего супа разошёлся по комнате.",
+      "weight": 1,
+      "id": "everyday-2-cooking-020"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Я лучше запоминаю новую тему, когда объясняю её своими словами.",
+      "weight": 1,
+      "id": "everyday-2-learning-001"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "После чтения параграфа полезно закрыть книгу и попробовать пересказать главное.",
+      "weight": 1,
+      "id": "everyday-2-learning-002"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Небольшие перерывы помогают мне сохранять внимание во время долгой работы.",
+      "weight": 1,
+      "id": "everyday-2-learning-003"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Если правило непонятно, я ищу простой пример и проверяю его на нескольких случаях.",
+      "weight": 1,
+      "id": "everyday-2-learning-004"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Я записываю вопросы по теме, чтобы не забыть задать их позже.",
+      "weight": 1,
+      "id": "everyday-2-learning-005"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Ошибки в упражнении показывают, какую часть темы стоит повторить.",
+      "weight": 1,
+      "id": "everyday-2-learning-006"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Сначала я разбираю общий принцип, а затем перехожу к исключениям.",
+      "weight": 1,
+      "id": "everyday-2-learning-007"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Мне проще учить слова, если я встречаю их в предложениях.",
+      "weight": 1,
+      "id": "everyday-2-learning-008"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Короткая схема помогла мне увидеть связь между несколькими понятиями.",
+      "weight": 1,
+      "id": "everyday-2-learning-009"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Я сравнил два объяснения и заметил, что они описывают один и тот же процесс.",
+      "weight": 1,
+      "id": "everyday-2-learning-010"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Перед контрольной я решил повторить сложные задания, а не только знакомые.",
+      "weight": 1,
+      "id": "everyday-2-learning-011"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Когда я читаю вслух, мне легче заметить неудачные формулировки.",
+      "weight": 1,
+      "id": "everyday-2-learning-012"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Я разделил большую тему на маленькие части и изучаю их по очереди.",
+      "weight": 1,
+      "id": "everyday-2-learning-013"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Новый термин становится понятнее, если рядом есть определение и пример.",
+      "weight": 1,
+      "id": "everyday-2-learning-014"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Сегодня я узнал не так много, как планировал, но понял одну важную вещь.",
+      "weight": 1,
+      "id": "everyday-2-learning-015"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Полезно проверять себя без подсказок, а не просто перечитывать ответы.",
+      "weight": 1,
+      "id": "everyday-2-learning-016"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Я объяснил задачу другу и сам заметил, где раньше ошибался.",
+      "weight": 1,
+      "id": "everyday-2-learning-017"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Для повторения я составил карточки с вопросами на одной стороне и ответами на другой.",
+      "weight": 1,
+      "id": "everyday-2-learning-018"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Иногда полезно вернуться к старой теме и посмотреть на неё свежим взглядом.",
+      "weight": 1,
+      "id": "everyday-2-learning-019"
+    },
+    {
+      "type": "text",
+      "category": "learning",
+      "text": "Я стараюсь отличать то, что точно знаю, от того, что только предполагаю.",
+      "weight": 1,
+      "id": "everyday-2-learning-020"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "На завтра я оставил только три главные задачи, чтобы не перегружать расписание.",
+      "weight": 1,
+      "id": "everyday-2-planning-001"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Сначала нужно собрать материалы, а уже потом начинать сборку.",
+      "weight": 1,
+      "id": "everyday-2-planning-002"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Я разделил проект на этапы и отметил, какие задачи зависят друг от друга.",
+      "weight": 1,
+      "id": "everyday-2-planning-003"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Перед поездкой стоит проверить билеты, документы и время отправления.",
+      "weight": 1,
+      "id": "everyday-2-planning-004"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Если задача занимает больше часа, я стараюсь разбить её на несколько частей.",
+      "weight": 1,
+      "id": "everyday-2-planning-005"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Мы договорились встретиться после обеда и заранее выбрали удобное место.",
+      "weight": 1,
+      "id": "everyday-2-planning-006"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Я оставил небольшой запас времени на случай задержки транспорта.",
+      "weight": 1,
+      "id": "everyday-2-planning-007"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "План изменился после нового сообщения, поэтому я перенёс встречу на другой день.",
+      "weight": 1,
+      "id": "everyday-2-planning-008"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Для начала проекта мне нужны блокнот, компьютер и список требований.",
+      "weight": 1,
+      "id": "everyday-2-planning-009"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Я отметил завершённые пункты, чтобы видеть реальный прогресс.",
+      "weight": 1,
+      "id": "everyday-2-planning-010"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Сегодня лучше закончить текущую работу, чем начинать сразу три новых дела.",
+      "weight": 1,
+      "id": "everyday-2-planning-011"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Перед покупкой я сравню характеристики и проверю, подходит ли устройство по размеру.",
+      "weight": 1,
+      "id": "everyday-2-planning-012"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Мы распределили обязанности так, чтобы никто не выполнял одну и ту же работу дважды.",
+      "weight": 1,
+      "id": "everyday-2-planning-013"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Я записал сроки рядом с задачами и выделил самые срочные.",
+      "weight": 1,
+      "id": "everyday-2-planning-014"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Если останется свободное время, я займусь дополнительной частью проекта.",
+      "weight": 1,
+      "id": "everyday-2-planning-015"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Сначала проверим основную функцию, а после этого добавим дополнительные возможности.",
+      "weight": 1,
+      "id": "everyday-2-planning-016"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Я подготовил запасной вариант на случай, если первый план не сработает.",
+      "weight": 1,
+      "id": "everyday-2-planning-017"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "В конце дня я посмотрю, что удалось выполнить и что нужно перенести.",
+      "weight": 1,
+      "id": "everyday-2-planning-018"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Лучше заранее договориться о формате файла, чтобы потом не переделывать работу.",
+      "weight": 1,
+      "id": "everyday-2-planning-019"
+    },
+    {
+      "type": "text",
+      "category": "planning",
+      "text": "Я сохранил копию документа перед тем, как вносить крупные изменения.",
+      "weight": 1,
+      "id": "everyday-2-planning-020"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Программа перестала отвечать, поэтому я сначала проверил, не завис ли весь браузер.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-001"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Если устройство не включается, стоит проверить питание и соединение кабеля.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-002"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Я повторил действия по одному и обнаружил, на каком шаге появляется ошибка.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-003"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Вместо того чтобы менять всё сразу, я изменил только один параметр.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-004"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Проблема оказалась не в файле, а в неправильном названии папки.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-005"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Мы сравнили рабочую и нерабочую версии, чтобы найти отличие.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-006"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Я сохранил сообщение об ошибке, потому что в нём была полезная подсказка.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-007"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "После перезапуска проблема исчезла, но я всё равно проверю причину.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-008"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Сначала нужно убедиться, что данные действительно загружены полностью.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-009"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Я проверил настройки и заметил, что нужная функция была отключена.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-010"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Когда решение не помогает, полезно вернуться к последнему известному рабочему состоянию.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-011"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Мы проверили соединение на другом устройстве и исключили неисправность сети.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-012"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Я убрал лишние элементы из тестового примера, чтобы найти источник ошибки.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-013"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Ошибку удалось повторить, поэтому теперь её проще исследовать.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-014"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Перед исправлением я сделал резервную копию файла.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-015"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Небольшой тест показал, что проблема возникает только при пустом вводе.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-016"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Я проверил тип данных и понял, почему программа не принимала значение.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-017"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Вместо догадок мы составили список проверок и прошли его по порядку.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-018"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "После изменения кода нужно проверить не только новый случай, но и старые функции.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-019"
+    },
+    {
+      "type": "text",
+      "category": "problem_solving",
+      "text": "Решение оказалось простым: я использовал неправильный путь к файлу.",
+      "weight": 1,
+      "id": "everyday-2-problem_solving-020"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Друг предложил помочь с проектом, хотя у него самого было много дел.",
+      "weight": 1,
+      "id": "everyday-2-friendship-001"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Мы можем не соглашаться друг с другом и всё равно оставаться хорошими друзьями.",
+      "weight": 1,
+      "id": "everyday-2-friendship-002"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Я стараюсь отвечать на сообщения, когда у меня появляется свободное время.",
+      "weight": 1,
+      "id": "everyday-2-friendship-003"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Иногда поддержка — это просто внимательно выслушать человека.",
+      "weight": 1,
+      "id": "everyday-2-friendship-004"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Мы давно не виделись, поэтому разговор затянулся до позднего вечера.",
+      "weight": 1,
+      "id": "everyday-2-friendship-005"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Хороший друг может честно сказать, что идея нуждается в доработке.",
+      "weight": 1,
+      "id": "everyday-2-friendship-006"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Я поблагодарил знакомого за помощь и предложил встретиться на выходных.",
+      "weight": 1,
+      "id": "everyday-2-friendship-007"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Мы поделились воспоминаниями и нашли несколько забавных совпадений.",
+      "weight": 1,
+      "id": "everyday-2-friendship-008"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Не стоит обещать то, что не получится выполнить.",
+      "weight": 1,
+      "id": "everyday-2-friendship-009"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Я извинился за резкий тон и объяснил, что был раздражён другой ситуацией.",
+      "weight": 1,
+      "id": "everyday-2-friendship-010"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Иногда человеку нужен совет, а иногда он просто хочет рассказать о своём дне.",
+      "weight": 1,
+      "id": "everyday-2-friendship-011"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Мы решили вместе потренироваться, чтобы не бросить занятие через неделю.",
+      "weight": 1,
+      "id": "everyday-2-friendship-012"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Долгая дружба держится не только на общих интересах, но и на уважении.",
+      "weight": 1,
+      "id": "everyday-2-friendship-013"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Я спросил, нужна ли помощь, прежде чем вмешиваться в чужое дело.",
+      "weight": 1,
+      "id": "everyday-2-friendship-014"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Небольшое сообщение может показать человеку, что о нём помнят.",
+      "weight": 1,
+      "id": "everyday-2-friendship-015"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Мы договорились говорить прямо, если что-то начинает мешать совместной работе.",
+      "weight": 1,
+      "id": "everyday-2-friendship-016"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Старый приятель прислал фотографию места, где мы когда-то гуляли.",
+      "weight": 1,
+      "id": "everyday-2-friendship-017"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Я радовался не только собственной победе, но и успеху друга.",
+      "weight": 1,
+      "id": "everyday-2-friendship-018"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Совместная прогулка помогла нам обсудить то, на что раньше не хватало времени.",
+      "weight": 1,
+      "id": "everyday-2-friendship-019"
+    },
+    {
+      "type": "text",
+      "category": "friendship",
+      "text": "Если я неправильно понял слова собеседника, лучше переспросить, а не обижаться.",
+      "weight": 1,
+      "id": "everyday-2-friendship-020"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Перед загрузкой файла я проверил его формат и размер.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-001"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "В новой версии приложения изменилось расположение нескольких кнопок.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-002"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Я сохранил важные документы в отдельную папку и сделал резервную копию.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-003"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Слишком много открытых вкладок мешало быстро находить нужную страницу.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-004"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Пароль лучше не отправлять в обычном сообщении.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-005"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Я отключил уведомления на время, чтобы сосредоточиться на задаче.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-006"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Фотографии стали занимать меньше места после уменьшения их разрешения.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-007"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Перед установкой программы я проверил, откуда её скачиваю.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-008"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Обновление завершилось успешно, и устройство перезапустилось.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-009"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Я переименовал файл так, чтобы из названия было понятно его содержимое.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-010"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Видеозвонок прерывался из-за нестабильного интернет-соединения.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-011"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "На сайте оказалось две версии документа, поэтому я сравнил даты обновления.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-012"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Я использую отдельную папку для временных файлов, которые скоро удалю.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-013"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Скриншот помог показать проблему точнее, чем длинное описание.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-014"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "После очистки кэша страница начала загружаться правильно.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-015"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Нужно проверить разрешения приложения, прежде чем давать ему доступ к микрофону.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-016"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Я отправил ссылку на документ, а не несколько одинаковых вложений.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-017"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Файл с понятным названием легче найти через несколько недель.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-018"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Я включил двухфакторную защиту для важной учётной записи.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-019"
+    },
+    {
+      "type": "text",
+      "category": "digital_life",
+      "text": "Перед закрытием редактора я убедился, что последние изменения сохранены.",
+      "weight": 1,
+      "id": "everyday-2-digital_life-020"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "После дождя на листьях блестели маленькие капли воды.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-001"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "Ветер постепенно разогнал облака, и над домами появилось голубое небо.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-002"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "Воробьи собирали крошки возле скамейки и быстро улетали от прохожих.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-003"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "Осенью дорожки покрываются листьями разных оттенков жёлтого и красного.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-004"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "Утром трава была влажной от росы.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-005"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "На берегу реки можно было заметить следы птиц на мягком песке.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-006"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "Вечером воздух стал прохладнее, хотя днём было тепло.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-007"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "Сосны шумели на ветру, и этот звук напоминал далёкий прибой.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-008"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "После нескольких солнечных дней на клумбе раскрылись новые цветы.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-009"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "Над полем медленно двигалась тень от большой тучи.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-010"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "На поверхности пруда плавали опавшие листья.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-011"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "Вдалеке послышался гром, и мы решили вернуться домой до дождя.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-012"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "Небольшая ящерица быстро скрылась между камнями.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-013"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "На рассвете небо постепенно меняло цвет от серого к розовому.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-014"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "Ветки дерева слегка качались, но сильного ветра почти не было.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-015"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "На снегу осталась цепочка следов, ведущая к кустам.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-016"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "В саду пахло влажной землёй и свежескошенной травой.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-017"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "После заката на небе стали заметны первые яркие звёзды.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-018"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "В луже отражался фонарь, и круги от капель медленно расходились в стороны.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-019"
+    },
+    {
+      "type": "text",
+      "category": "nature_observation",
+      "text": "В прохладный день солнечный луч нагрел каменную ступеньку.",
+      "weight": 1,
+      "id": "everyday-2-nature_observation-020"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Мы приехали на вокзал заранее и спокойно нашли нужную платформу.",
+      "weight": 1,
+      "id": "everyday-2-travel-001"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "В незнакомом городе я сначала изучаю карту, а потом выбираю маршрут.",
+      "weight": 1,
+      "id": "everyday-2-travel-002"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Узкая улица вывела нас к небольшой площади с фонтаном.",
+      "weight": 1,
+      "id": "everyday-2-travel-003"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "В рюкзак я положил воду, документы, зарядное устройство и лёгкую куртку.",
+      "weight": 1,
+      "id": "everyday-2-travel-004"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Поездка оказалась короче, чем я ожидал, потому что дорога была свободной.",
+      "weight": 1,
+      "id": "everyday-2-travel-005"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Мы остановились у смотровой площадки, чтобы сделать несколько фотографий.",
+      "weight": 1,
+      "id": "everyday-2-travel-006"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Местный житель подсказал короткий путь к музею.",
+      "weight": 1,
+      "id": "everyday-2-travel-007"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "В автобусе было свободное место возле окна.",
+      "weight": 1,
+      "id": "everyday-2-travel-008"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Я проверил расписание обратного транспорта, прежде чем уходить далеко от центра.",
+      "weight": 1,
+      "id": "everyday-2-travel-009"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "На карте оказалось несколько улиц с похожими названиями.",
+      "weight": 1,
+      "id": "everyday-2-travel-010"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Мы выбрали пеший маршрут, чтобы посмотреть на старые здания.",
+      "weight": 1,
+      "id": "everyday-2-travel-011"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "В маленьком кафе нам подсказали, где попробовать местное блюдо.",
+      "weight": 1,
+      "id": "everyday-2-travel-012"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Дорога проходила через лес, и за окном постоянно менялся пейзаж.",
+      "weight": 1,
+      "id": "everyday-2-travel-013"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Я сохранил адрес гостиницы в телефоне на случай, если пропадёт интернет.",
+      "weight": 1,
+      "id": "everyday-2-travel-014"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "В музее разрешалось фотографировать, но вспышку использовать было нельзя.",
+      "weight": 1,
+      "id": "everyday-2-travel-015"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Мы сделали остановку у реки и немного отдохнули перед продолжением пути.",
+      "weight": 1,
+      "id": "everyday-2-travel-016"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Билет был электронным, поэтому распечатывать его не понадобилось.",
+      "weight": 1,
+      "id": "everyday-2-travel-017"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Погода испортилась, и мы изменили маршрут в пользу крытых мест.",
+      "weight": 1,
+      "id": "everyday-2-travel-018"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "На обратном пути я заметил улицу, которую хотел посетить ещё утром.",
+      "weight": 1,
+      "id": "everyday-2-travel-019"
+    },
+    {
+      "type": "text",
+      "category": "travel",
+      "text": "Небольшое путешествие помогло сменить обстановку и отвлечься от привычных дел.",
+      "weight": 1,
+      "id": "everyday-2-travel-020"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Перед началом занятия преподаватель попросил открыть тетради на новой странице.",
+      "weight": 1,
+      "id": "everyday-2-work_school-001"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Мы распределили части презентации между участниками команды.",
+      "weight": 1,
+      "id": "everyday-2-work_school-002"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Я перечитал письмо перед отправкой и исправил несколько неточных формулировок.",
+      "weight": 1,
+      "id": "everyday-2-work_school-003"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "На доске оставили пример, который помог разобраться с домашним заданием.",
+      "weight": 1,
+      "id": "everyday-2-work_school-004"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Встреча началась вовремя, и каждый успел рассказать о своей части проекта.",
+      "weight": 1,
+      "id": "everyday-2-work_school-005"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Я уточнил требования к работе, чтобы не тратить время на ненужные детали.",
+      "weight": 1,
+      "id": "everyday-2-work_school-006"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Коллега показал более короткий способ выполнить повторяющуюся задачу.",
+      "weight": 1,
+      "id": "everyday-2-work_school-007"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "После обсуждения мы записали итоговые решения и ответственных за следующие шаги.",
+      "weight": 1,
+      "id": "everyday-2-work_school-008"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "В библиотеке было тихо, поэтому я смог подготовить материал без отвлечений.",
+      "weight": 1,
+      "id": "everyday-2-work_school-009"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Я отправил черновик заранее, чтобы получить замечания до окончательного срока.",
+      "weight": 1,
+      "id": "everyday-2-work_school-010"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "На уроке мы сравнивали разные способы решения одной задачи.",
+      "weight": 1,
+      "id": "everyday-2-work_school-011"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "В группе оказалось полезно заранее договориться о правилах совместной работы.",
+      "weight": 1,
+      "id": "everyday-2-work_school-012"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Я разделил выступление на вступление, основную часть и короткий вывод.",
+      "weight": 1,
+      "id": "everyday-2-work_school-013"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "После проверки стало понятно, какие разделы документа нужно дополнить.",
+      "weight": 1,
+      "id": "everyday-2-work_school-014"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Сегодня я закончил задание раньше и помог однокласснику разобраться с примером.",
+      "weight": 1,
+      "id": "everyday-2-work_school-015"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Для проекта понадобились не только текст, но и схема с пояснениями.",
+      "weight": 1,
+      "id": "everyday-2-work_school-016"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Я записал важные даты в календарь, чтобы не пропустить срок сдачи.",
+      "weight": 1,
+      "id": "everyday-2-work_school-017"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "На совещании мы обсуждали проблему, а не искали виноватого.",
+      "weight": 1,
+      "id": "everyday-2-work_school-018"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Перерыв помог участникам вернуться к работе с новыми силами.",
+      "weight": 1,
+      "id": "everyday-2-work_school-019"
+    },
+    {
+      "type": "text",
+      "category": "work_school",
+      "text": "Преподаватель предложил объяснить решение несколькими разными способами.",
+      "weight": 1,
+      "id": "everyday-2-work_school-020"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Я придумал город, в котором улицы меняют направление каждую ночь.",
+      "weight": 1,
+      "id": "everyday-2-creativity-001"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "В черновике появилась идея для истории о роботе, который собирает забытые мелодии.",
+      "weight": 1,
+      "id": "everyday-2-creativity-002"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Сначала я нарисовал несколько вариантов персонажа, а затем выбрал самый простой.",
+      "weight": 1,
+      "id": "everyday-2-creativity-003"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Для вымышленного мира я составил карту рек, гор и маленьких поселений.",
+      "weight": 1,
+      "id": "everyday-2-creativity-004"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Мне хочется написать короткую историю, где обычная вещь становится главным героем.",
+      "weight": 1,
+      "id": "everyday-2-creativity-005"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Я смешал два цвета и получил оттенок, который не планировал использовать.",
+      "weight": 1,
+      "id": "everyday-2-creativity-006"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Вместо длинного вступления я начал рассказ с неожиданного события.",
+      "weight": 1,
+      "id": "everyday-2-creativity-007"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Для игры я придумал комнату, в которой каждая дверь ведёт в разное время суток.",
+      "weight": 1,
+      "id": "everyday-2-creativity-008"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Иногда случайная заметка становится основой для целого проекта.",
+      "weight": 1,
+      "id": "everyday-2-creativity-009"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Я изменил название главы, потому что новое лучше передавало её настроение.",
+      "weight": 1,
+      "id": "everyday-2-creativity-010"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "В эскизе осталось свободное место, и я добавил туда маленькую деталь.",
+      "weight": 1,
+      "id": "everyday-2-creativity-011"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Мне нравится придумывать необычные названия для вымышленных мест.",
+      "weight": 1,
+      "id": "everyday-2-creativity-012"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Новая мелодия началась с трёх простых нот, которые случайно совпали.",
+      "weight": 1,
+      "id": "everyday-2-creativity-013"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Я решил описать знакомую улицу так, будто её видит путешественник из другой эпохи.",
+      "weight": 1,
+      "id": "everyday-2-creativity-014"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Для комикса я сначала набросал ключевые сцены, а потом добавил диалоги.",
+      "weight": 1,
+      "id": "everyday-2-creativity-015"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Этот персонаж говорит мало, зато внимательно замечает детали вокруг.",
+      "weight": 1,
+      "id": "everyday-2-creativity-016"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Я заменил привычный финал на более спокойный и открытый.",
+      "weight": 1,
+      "id": "everyday-2-creativity-017"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Вдохновение пришло во время обычной прогулки, когда я заметил интересную тень.",
+      "weight": 1,
+      "id": "everyday-2-creativity-018"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Вымышленная история стала убедительнее после добавления небольших бытовых подробностей.",
+      "weight": 1,
+      "id": "everyday-2-creativity-019"
+    },
+    {
+      "type": "text",
+      "category": "creativity",
+      "text": "Я сохранил несколько неиспользованных идей, потому что они могут пригодиться позже.",
+      "weight": 1,
+      "id": "everyday-2-creativity-020"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Одно и то же слово может иметь несколько значений в зависимости от контекста.",
+      "weight": 1,
+      "id": "everyday-2-language-001"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Вопросительная интонация иногда меняет смысл фразы даже без изменения слов.",
+      "weight": 1,
+      "id": "everyday-2-language-002"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Короткое предложение не обязательно бывает простым по смыслу.",
+      "weight": 1,
+      "id": "everyday-2-language-003"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "В русском языке окончание слова часто помогает понять его роль в предложении.",
+      "weight": 1,
+      "id": "everyday-2-language-004"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "При пересказе важно сохранить главную мысль, а не повторять каждое слово.",
+      "weight": 1,
+      "id": "everyday-2-language-005"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Синонимы близки по значению, но не всегда подходят в одинаковых ситуациях.",
+      "weight": 1,
+      "id": "everyday-2-language-006"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Точная формулировка помогает избежать лишних недоразумений.",
+      "weight": 1,
+      "id": "everyday-2-language-007"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "В разговоре люди иногда опускают слова, которые легко восстановить из контекста.",
+      "weight": 1,
+      "id": "everyday-2-language-008"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Запятая может изменить структуру предложения и его прочтение.",
+      "weight": 1,
+      "id": "everyday-2-language-009"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Незнакомое выражение проще понять, если рассмотреть слова вокруг него.",
+      "weight": 1,
+      "id": "everyday-2-language-010"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Повтор одного слова можно заменить местоимением, если понятно, о чём идёт речь.",
+      "weight": 1,
+      "id": "everyday-2-language-011"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Прямая речь передаёт слова собеседника, а косвенная пересказывает их содержание.",
+      "weight": 1,
+      "id": "everyday-2-language-012"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Вежливая просьба обычно звучит мягче прямого приказа.",
+      "weight": 1,
+      "id": "everyday-2-language-013"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Значение фразы может зависеть от интонации и отношений между собеседниками.",
+      "weight": 1,
+      "id": "everyday-2-language-014"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "При редактировании текста полезно убрать слова, которые не добавляют смысла.",
+      "weight": 1,
+      "id": "everyday-2-language-015"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Сравнение помогает показать сходство и различия между предметами.",
+      "weight": 1,
+      "id": "everyday-2-language-016"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Небольшой абзац обычно раскрывает одну основную мысль.",
+      "weight": 1,
+      "id": "everyday-2-language-017"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Хороший заголовок подсказывает тему, но не раскрывает весь текст целиком.",
+      "weight": 1,
+      "id": "everyday-2-language-018"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Некоторые заимствованные слова со временем становятся привычной частью языка.",
+      "weight": 1,
+      "id": "everyday-2-language-019"
+    },
+    {
+      "type": "text",
+      "category": "language",
+      "text": "Для понятного объяснения лучше выбирать слова, знакомые предполагаемому читателю.",
+      "weight": 1,
+      "id": "everyday-2-language-020"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "После ужина я включил спокойную музыку и занялся пазлом.",
+      "weight": 1,
+      "id": "everyday-2-leisure-001"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "В выходной приятно проснуться без будильника и не смотреть сразу на часы.",
+      "weight": 1,
+      "id": "everyday-2-leisure-002"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Мы решили устроить вечер настольных игр и приготовили чай.",
+      "weight": 1,
+      "id": "everyday-2-leisure-003"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Небольшая прогулка после долгого дня помогла проветрить голову.",
+      "weight": 1,
+      "id": "everyday-2-leisure-004"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Я выбрал фильм по описанию, но больше всего мне понравилась музыка.",
+      "weight": 1,
+      "id": "everyday-2-leisure-005"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Вечером я пересмотрел старые фотографии и нашёл несколько забытых снимков.",
+      "weight": 1,
+      "id": "everyday-2-leisure-006"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Сегодня я предпочёл остаться дома и почитать книгу.",
+      "weight": 1,
+      "id": "everyday-2-leisure-007"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "На площади проходила небольшая ярмарка с изделиями местных мастеров.",
+      "weight": 1,
+      "id": "everyday-2-leisure-008"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Мы долго выбирали музыку для поездки, пока не составили общий плейлист.",
+      "weight": 1,
+      "id": "everyday-2-leisure-009"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Уютный вечер получился благодаря простым вещам: тёплому свету, чаю и интересной книге.",
+      "weight": 1,
+      "id": "everyday-2-leisure-010"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Я поставил телефон на беззвучный режим и сосредоточился на отдыхе.",
+      "weight": 1,
+      "id": "everyday-2-leisure-011"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "После тренировки мы немного посидели на скамейке и обсудили планы.",
+      "weight": 1,
+      "id": "everyday-2-leisure-012"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "В воскресенье я решил приготовить новый десерт.",
+      "weight": 1,
+      "id": "everyday-2-leisure-013"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Мне нравится смотреть, как меняется город в разные времена года.",
+      "weight": 1,
+      "id": "everyday-2-leisure-014"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Мы нашли старую настольную игру и вспомнили правила по инструкции.",
+      "weight": 1,
+      "id": "everyday-2-leisure-015"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Час без уведомлений оказался приятнее, чем я ожидал.",
+      "weight": 1,
+      "id": "everyday-2-leisure-016"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Я включил документальный фильм, чтобы узнать больше о незнакомой теме.",
+      "weight": 1,
+      "id": "everyday-2-leisure-017"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Прогулка по вечернему парку стала хорошим завершением дня.",
+      "weight": 1,
+      "id": "everyday-2-leisure-018"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Иногда лучший отдых — это занятие, которое не требует спешки.",
+      "weight": 1,
+      "id": "everyday-2-leisure-019"
+    },
+    {
+      "type": "text",
+      "category": "leisure",
+      "text": "Я оставил свободный вечер без планов и решил действовать по настроению.",
+      "weight": 1,
+      "id": "everyday-2-leisure-020"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Перед сном я проверяю, закрыты ли окна и выключен ли свет на кухне.",
+      "weight": 1,
+      "id": "everyday-2-routines-001"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Я стараюсь держать рабочее место в порядке, чтобы не искать нужные вещи.",
+      "weight": 1,
+      "id": "everyday-2-routines-002"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Каждое утро я наполняю бутылку водой и ставлю её рядом с компьютером.",
+      "weight": 1,
+      "id": "everyday-2-routines-003"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "После прогулки я вытираю обувь и оставляю её сушиться у двери.",
+      "weight": 1,
+      "id": "everyday-2-routines-004"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Я записываю важные мысли сразу, пока не отвлёкся на другие дела.",
+      "weight": 1,
+      "id": "everyday-2-routines-005"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Раз в неделю я просматриваю папку загрузок и удаляю ненужные файлы.",
+      "weight": 1,
+      "id": "everyday-2-routines-006"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Я стараюсь не откладывать короткие ответы на сообщения на несколько дней.",
+      "weight": 1,
+      "id": "everyday-2-routines-007"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Перед выходом из дома я проверяю ключи, кошелёк и телефон.",
+      "weight": 1,
+      "id": "everyday-2-routines-008"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "В конце недели я разбираю заметки и переношу полезное в общий список.",
+      "weight": 1,
+      "id": "everyday-2-routines-009"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Я ставлю напоминание, если знаю, что могу забыть о встрече.",
+      "weight": 1,
+      "id": "everyday-2-routines-010"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "После приготовления еды я сразу мою часть посуды, чтобы потом не копить её.",
+      "weight": 1,
+      "id": "everyday-2-routines-011"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Я проветриваю комнату утром и вечером, если позволяет погода.",
+      "weight": 1,
+      "id": "everyday-2-routines-012"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Перед покупкой я проверяю, не осталось ли нужной вещи дома.",
+      "weight": 1,
+      "id": "everyday-2-routines-013"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Я делаю небольшую разминку после долгой работы за столом.",
+      "weight": 1,
+      "id": "everyday-2-routines-014"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Важные файлы я храню в папках с понятными названиями.",
+      "weight": 1,
+      "id": "everyday-2-routines-015"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Я стараюсь оставлять зарядку в одном и том же месте.",
+      "weight": 1,
+      "id": "everyday-2-routines-016"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Перед началом работы я закрываю лишние вкладки и убираю отвлекающие окна.",
+      "weight": 1,
+      "id": "everyday-2-routines-017"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Я проверяю календарь вечером, чтобы утром не искать расписание.",
+      "weight": 1,
+      "id": "everyday-2-routines-018"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Если вещь сломалась, я сначала откладываю её отдельно, чтобы не забыть починить.",
+      "weight": 1,
+      "id": "everyday-2-routines-019"
+    },
+    {
+      "type": "text",
+      "category": "routines",
+      "text": "Небольшая привычка становится проще, когда для неё выбрано постоянное время.",
+      "weight": 1,
+      "id": "everyday-2-routines-020"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Соседи вместе убрали листья с дорожки возле подъезда.",
+      "weight": 1,
+      "id": "everyday-2-community-001"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "На собрании жители предложили поставить дополнительную скамейку во дворе.",
+      "weight": 1,
+      "id": "everyday-2-community-002"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Я придержал дверь для человека, который нёс тяжёлые сумки.",
+      "weight": 1,
+      "id": "everyday-2-community-003"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "В библиотеке собирают книги для небольшого обменного стенда.",
+      "weight": 1,
+      "id": "everyday-2-community-004"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Волонтёры разложили воду и перчатки перед началом уборки парка.",
+      "weight": 1,
+      "id": "everyday-2-community-005"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "На площадке повесили объявление о ремонте детских качелей.",
+      "weight": 1,
+      "id": "everyday-2-community-006"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Мы договорились не оставлять коробки возле общего входа.",
+      "weight": 1,
+      "id": "everyday-2-community-007"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "В соседнем доме организовали сбор вещей для благотворительного пункта.",
+      "weight": 1,
+      "id": "everyday-2-community-008"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Прохожий подсказал туристам дорогу до ближайшей остановки.",
+      "weight": 1,
+      "id": "everyday-2-community-009"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Во дворе стало чище после того, как жители поставили дополнительные урны.",
+      "weight": 1,
+      "id": "everyday-2-community-010"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Участники клуба поделились инструментами для общего проекта.",
+      "weight": 1,
+      "id": "everyday-2-community-011"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Я сообщил управляющей компании о перегоревшей лампе в подъезде.",
+      "weight": 1,
+      "id": "everyday-2-community-012"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "На школьной ярмарке каждый класс подготовил свой небольшой стол.",
+      "weight": 1,
+      "id": "everyday-2-community-013"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Сосед вернул найденные ключи владельцу через консьержа.",
+      "weight": 1,
+      "id": "everyday-2-community-014"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Мы выбрали время, когда большинству участников удобно прийти на встречу.",
+      "weight": 1,
+      "id": "everyday-2-community-015"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Местный клуб пригласил всех желающих на бесплатный мастер-класс.",
+      "weight": 1,
+      "id": "everyday-2-community-016"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Во время обсуждения каждый смог высказать предложение без перебивания.",
+      "weight": 1,
+      "id": "everyday-2-community-017"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Я помог донести коробки до пункта приёма макулатуры.",
+      "weight": 1,
+      "id": "everyday-2-community-018"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Общий чат оказался полезен для быстрых объявлений о важных изменениях.",
+      "weight": 1,
+      "id": "everyday-2-community-019"
+    },
+    {
+      "type": "text",
+      "category": "community",
+      "text": "Небольшое совместное дело помогло познакомиться с людьми из соседних квартир.",
+      "weight": 1,
+      "id": "everyday-2-community-020"
+    }
+  ]
+}
