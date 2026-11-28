@@ -608,11 +608,11 @@
         if (id === eosId) break;
         const token = this.vocab[id] || "";
         if (token === "<user>" || token === "<assistant>" || token === "<pad>" || token === "<unk>") {
-          dynamicIds = dynamicIds.slice(-(dynamicCapacity - 1)).concat([id]);
+          dynamicIds = dynamicIds.concat([id]).slice(-dynamicCapacity);
           continue;
         }
         if (token) pieces.push(token);
-        dynamicIds = dynamicIds.slice(-(dynamicCapacity - 1)).concat([id]);
+        dynamicIds = dynamicIds.concat([id]).slice(-dynamicCapacity);
       }
 
       this.lastGenerated = pieces.join(" ").replace(/\\s+([.,!?;:])/g, "$1");
