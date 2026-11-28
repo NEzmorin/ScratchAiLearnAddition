@@ -38,6 +38,8 @@
       this.vocab = [];
       this.tokenToId = Object.create(null);
       this.examples = [];
+      this.validationExamples = [];
+      this.validationLoss = 0;
       this.model = null;
       this.loss = 0;
       this.trainLoss = 0;
@@ -88,7 +90,8 @@
           { opcode: "downloadBrain", blockType: Scratch.BlockType.COMMAND, text: "скачать файл мозга" },
           { opcode: "reset", blockType: Scratch.BlockType.COMMAND, text: "сбросить модель" },
           "---",
-          { opcode: "getLoss", blockType: Scratch.BlockType.REPORTER, text: "контрольная ошибка корпуса" },
+          { opcode: "getLoss", blockType: Scratch.BlockType.REPORTER, text: "ошибка обучения" },
+          { opcode: "getValidationLoss", blockType: Scratch.BlockType.REPORTER, text: "ошибка проверки (новые данные)" },
           { opcode: "getBatchLoss", blockType: Scratch.BlockType.REPORTER, text: "ошибка случайных примеров" },
           { opcode: "getVocabSize", blockType: Scratch.BlockType.REPORTER, text: "размер словаря" },
           { opcode: "getExampleCount", blockType: Scratch.BlockType.REPORTER, text: "количество примеров" },
@@ -292,6 +295,8 @@
         if (this.examples.length >= this.maxExamples) break;
       }
       if (!this.examples.length) return this.setError("Не удалось подготовить обучающие примеры");
+      this.splitValidationSet();
+      this.validationLoss = 0;
       this.model = null;
       this.steps = 0;
       this.loss = 0;
@@ -304,11 +309,14 @@
       this.rawTexts = [];
       this.rawDialogs = [];
       this.examples = [];
+      this.validationExamples = [];
+      this.validationLoss = 0;
       this.vocab = [];
       this.tokenToId = Object.create(null);
       this.model = null;
       this.loss = 0;
       this.trainLoss = 0;
+      this.validationLoss = 0;
       this.steps = 0;
       this.status = "Тексты очищены";
       this.error = "";
@@ -367,10 +375,12 @@
         }
         if (this.examples.length >= this.maxExamples) break;
       }
+      this.splitValidationSet();
       this.model = null;
       this.steps = 0;
       this.loss = 0;
       this.trainLoss = 0;
+      this.validationLoss = 0;
       this.status = "Данные подготовлены";
       this.error = "";
     }
@@ -480,15 +490,14 @@
       return loss;
     }
 
-    // Evaluate the same deterministic subset after each training call.
-    // This makes the displayed corpus loss comparable between runs.
-    evaluateLoss() {
-      if (!this.model || !this.examples.length) return 0;
-      const sampleCount = Math.min(this.examples.length, 2000);
+    // Deterministic loss over a fixed set of examples.
+    evaluateLoss(source = this.examples) {
+      if (!this.model || !source.length) return 0;
+      const sampleCount = Math.min(source.length, 2000);
       let total = 0;
       for (let i = 0; i < sampleCount; i++) {
-        const index = sampleCount === 1 ? 0 : Math.floor(i * (this.examples.length - 1) / (sampleCount - 1));
-        const example = this.examples[index];
+        const index = sampleCount === 1 ? 0 : Math.floor(i * (source.length - 1) / (sampleCount - 1));
+        const example = source[index];
         const probs = this.forward(example.input).probs;
         total += -Math.log(Math.max(1e-12, probs[example.target]));
       }
@@ -507,9 +516,19 @@
         this.steps++;
       }
       this.trainLoss = total / count;
-      this.loss = this.evaluateLoss();
+      this.loss = this.evaluateLoss(this.examples);
+      this.validationLoss = this.evaluateLoss(this.validationExamples);
       this.status = "Обучение выполнено";
       this.error = "";
+    }
+
+    splitValidationSet() {
+      // Hold out the final 10% of prepared examples. This is a first diagnostic
+      // split; dialogue-level splitting is preferable for rigorous evaluation.
+      this.validationExamples = [];
+      if (this.examples.length < 10) return;
+      const holdoutCount = Math.max(1, Math.floor(this.examples.length * 0.1));
+      this.validationExamples = this.examples.splice(this.examples.length - holdoutCount, holdoutCount);
     }
 
     encodePrompt(prompt) {
@@ -631,7 +650,7 @@
         vocab: this.vocab,
         contextSize: this.contextSize,
         model: this.model,
-        training: { steps: this.steps, loss: this.loss, trainLoss: this.trainLoss, learningRate: this.learningRate },
+        training: { steps: this.steps, loss: this.loss, trainLoss: this.trainLoss, validationLoss: this.validationLoss, learningRate: this.learningRate },
         settings: { systemPrompt: this.systemPrompt }
       });
     }
@@ -654,6 +673,8 @@
         this.steps = data.training ? Number(data.training.steps) || 0 : 0;
         this.loss = data.training ? Number(data.training.loss) || 0 : 0;
         this.trainLoss = data.training ? Number(data.training.trainLoss) || 0 : 0;
+        this.validationLoss = data.training ? Number(data.training.validationLoss) || 0 : 0;
+        this.validationExamples = [];
         this.systemPrompt = data.settings && typeof data.settings.systemPrompt === "string" ? data.settings.systemPrompt : "";
         this.status = "Модель загружена";
         this.error = "";
@@ -687,6 +708,8 @@
       this.examples = [];
       this.loss = 0;
       this.trainLoss = 0;
+      this.validationLoss = 0;
+      this.validationExamples = [];
       this.steps = 0;
       this.lastPrediction = "";
       this.lastGenerated = "";
@@ -695,6 +718,7 @@
     }
 
     getLoss() { return this.loss; }
+    getValidationLoss() { return this.validationLoss; }
     getBatchLoss() { return this.trainLoss; }
     getVocabSize() { return this.vocab.length; }
     getExampleCount() { return this.examples.length; }
