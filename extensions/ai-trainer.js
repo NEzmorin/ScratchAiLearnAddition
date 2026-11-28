@@ -34,6 +34,7 @@
   class AITrainer {
     constructor() {
       this.rawTexts = [];
+      this.rawDialogs = [];
       this.vocab = [];
       this.tokenToId = Object.create(null);
       this.examples = [];
@@ -69,6 +70,9 @@
           { opcode: "splitAndAdd", blockType: Scratch.BlockType.COMMAND, text: "разделить на предложения и добавить [TEXT]", arguments: { TEXT: { type: Scratch.ArgumentType.STRING, defaultValue: "Кошка спит. Собака гуляет! Солнце светит." } } },
           { opcode: "clearTexts", blockType: Scratch.BlockType.COMMAND, text: "очистить тексты обучения" },
           { opcode: "importCorpus", blockType: Scratch.BlockType.COMMAND, text: "импортировать корпус JSON [JSON]", arguments: { JSON: { type: Scratch.ArgumentType.STRING, defaultValue: "{}" } } },
+          { opcode: "addDialogue", blockType: Scratch.BlockType.COMMAND, text: "добавить диалог пользователь [USER] ассистент [ASSISTANT]", arguments: { USER: { type: Scratch.ArgumentType.STRING, defaultValue: "Привет!" }, ASSISTANT: { type: Scratch.ArgumentType.STRING, defaultValue: "Привет! Как дела?" } } },
+          { opcode: "importDialogs", blockType: Scratch.BlockType.COMMAND, text: "импортировать диалоги JSON [JSON]", arguments: { JSON: { type: Scratch.ArgumentType.STRING, defaultValue: "[{\"user\":\"Привет\",\"assistant\":\"Здравствуйте!\"}]" } } },
+          { opcode: "prepareDialogs", blockType: Scratch.BlockType.COMMAND, text: "подготовить диалоги контекст [CONTEXT]", arguments: { CONTEXT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 12 } } },
           { opcode: "prepare", blockType: Scratch.BlockType.COMMAND, text: "подготовить данные контекст [CONTEXT]", arguments: { CONTEXT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 4 } } },
           { opcode: "createModel", blockType: Scratch.BlockType.COMMAND, text: "создать модель embedding [EMBED] hidden [HIDDEN]", arguments: { EMBED: { type: Scratch.ArgumentType.NUMBER, defaultValue: 12 }, HIDDEN: { type: Scratch.ArgumentType.NUMBER, defaultValue: 32 } } },
           { opcode: "train", blockType: Scratch.BlockType.COMMAND, text: "обучить модель шагов [STEPS] скорость [LR]", arguments: { STEPS: { type: Scratch.ArgumentType.NUMBER, defaultValue: 100 }, LR: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.01 } } },
@@ -136,8 +140,87 @@
       }
     }
 
+    addDialogue(args) {
+      const user = String(args.USER || "").trim().slice(0, 10000);
+      const assistant = String(args.ASSISTANT || "").trim().slice(0, 10000);
+      if (!user || !assistant) return this.setError("В диалоге нужны и сообщение пользователя, и ответ ассистента");
+      if (this.rawDialogs.length >= 10000) return this.setError("Достигнут лимит в 10 000 диалогов");
+      this.rawDialogs.push({ user, assistant });
+      this.status = "Диалог добавлен";
+      this.error = "";
+    }
+
+    importDialogs(args) {
+      try {
+        const data = JSON.parse(String(args.JSON || "[]"));
+        const items = Array.isArray(data) ? data : (Array.isArray(data.dialogs) ? data.dialogs : null);
+        if (!items) throw new Error("Ожидается массив диалогов или объект с полем dialogs");
+        let added = 0;
+        for (const item of items) {
+          if (!item || typeof item !== "object") continue;
+          const user = item.user ?? item.prompt ?? item.input;
+          const assistant = item.assistant ?? item.response ?? item.output;
+          if (typeof user !== "string" || typeof assistant !== "string" || !user.trim() || !assistant.trim()) continue;
+          if (this.rawDialogs.length >= 10000) break;
+          this.rawDialogs.push({ user: user.trim().slice(0, 10000), assistant: assistant.trim().slice(0, 10000) });
+          added++;
+        }
+        if (!added) throw new Error("Не найдено ни одной пары user/assistant (поддерживаются prompt/response и input/output)");
+        this.status = "Импортировано диалогов: " + added;
+        this.error = "";
+      } catch (e) {
+        this.setError("Импорт диалогов: " + e.message);
+      }
+    }
+
+    prepareDialogs(args) {
+      const ctx = clamp(Math.floor(Number(args.CONTEXT) || 12), 1, 12);
+      if (!this.rawDialogs.length) return this.setError("Сначала добавьте или импортируйте диалоги");
+      const conversations = [];
+      const counts = new Map();
+      for (const pair of this.rawDialogs) {
+        const tokens = ["<user>", ...tokenize(pair.user), "<assistant>", ...tokenize(pair.assistant), "<eos>"];
+        if (tokens.length <= 3) continue;
+        conversations.push(tokens);
+        for (const token of tokens) counts.set(token, (counts.get(token) || 0) + 1);
+      }
+      const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+      const vocab = ["<pad>", "<unk>", "<eos>"];
+      for (const [token] of sorted) {
+        if (!vocab.includes(token)) vocab.push(token);
+        if (vocab.length >= this.maxVocab) break;
+      }
+      this.vocab = vocab;
+      this.tokenToId = Object.create(null);
+      vocab.forEach((token, index) => { this.tokenToId[token] = index; });
+      this.contextSize = ctx;
+      this.examples = [];
+      for (const tokens of conversations) {
+        const ids = tokens.map(token => this.tokenToId[token] === undefined ? 1 : this.tokenToId[token]);
+        const assistantMarker = this.tokenToId["<assistant>"];
+        const assistantStart = ids.lastIndexOf(assistantMarker) + 1;
+        for (let i = assistantStart; i < ids.length && this.examples.length < this.maxExamples; i++) {
+          const input = new Array(ctx).fill(0);
+          for (let j = 0; j < ctx; j++) {
+            const sourceIndex = i - ctx + j;
+            input[j] = sourceIndex < 0 ? 0 : ids[sourceIndex];
+          }
+          this.examples.push({ input, target: ids[i] });
+        }
+        if (this.examples.length >= this.maxExamples) break;
+      }
+      if (!this.examples.length) return this.setError("Не удалось подготовить обучающие примеры");
+      this.model = null;
+      this.steps = 0;
+      this.loss = 0;
+      this.trainLoss = 0;
+      this.status = "Диалоги подготовлены: " + this.rawDialogs.length + " пар; обучение только на ответах ассистента";
+      this.error = "";
+    }
+
     clearTexts() {
       this.rawTexts = [];
+      this.rawDialogs = [];
       this.examples = [];
       this.vocab = [];
       this.tokenToId = Object.create(null);
