@@ -18,9 +18,10 @@ Open `trainer.html` in a modern browser. It has no build step and no external de
    - `[{"prompt":"Hi","response":"Hello!"}]`
    - `{"dialogs":[{"input":"Hi","output":"Hello!"}]}`
 5. Click **Prepare examples**. The trainer reserves complete dialogue pairs for validation (10% when there are at least 10 dialogues).
-6. Choose the number of optimizer steps, learning rate, and UI chunk size; start training. Sampling now selects from the most likely 20 tokens and applies a mild repeat penalty while testing.
-7. The trainer samples training examples by dialogue first, then by token within that dialogue, so long answers do not dominate solely because they contain more tokens.
-8. After each training run, Brain Lab compares the held-out dialogue loss with the best checkpoint seen so far. Use **Download best checkpoint** to export `nons-best-checkpoint.json`, or **Restore best weights** to return to those weights. The ordinary **Download brain JSON** exports the current weights.
+6. Choose the number of optimizer steps, learning rate, and UI chunk size. Use **Ручной запуск** for one fixed run, or **Начать автообучение** to train in UI chunks and evaluate the held-out validation set at the configured interval. Auto mode stops after the configured number of checks without a meaningful validation-loss improvement, or when it reaches the step limit. It restores the best validation checkpoint at the end.
+7. Auto mode periodically stores the complete brain JSON in browser IndexedDB. If the tab is closed or the browser is restarted, use **Восстановить автосохранение**, then re-import the dialogue file and prepare the dataset again to continue. Autosaves are local to that browser/profile and are not uploaded to GitHub or the cloud.
+8. The trainer samples training examples by dialogue first, then by token within that dialogue, so long answers do not dominate solely because they contain more tokens.
+9. After training, use **Download best checkpoint** to export `nons-best-checkpoint.json`, or **Restore best weights** to return to those weights. The ordinary **Download brain JSON** exports the current weights.
 9. Load the selected JSON file using the extension's **load brain JSON** block.
 
 ## Compatibility and limitations
