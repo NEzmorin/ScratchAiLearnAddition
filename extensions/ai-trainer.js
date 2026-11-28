@@ -1,0 +1,418 @@
+// ScratchAiLearnAddition — AI Trainer v1.0.0
+// Standalone TurboWarp extension. Tiny trainable next-token language model.
+// Copyright (c) 2026. MIT license.
+
+(function (Scratch) {
+  "use strict";
+
+  if (!Scratch || !Scratch.extensions) throw new Error("TurboWarp extension API is required");
+
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const rand = (scale) => (Math.random() * 2 - 1) * scale;
+  const softmax = (logits) => {
+    let m = -Infinity;
+    for (let i = 0; i < logits.length; i++) if (logits[i] > m) m = logits[i];
+    const out = new Array(logits.length);
+    let sum = 0;
+    for (let i = 0; i < logits.length; i++) {
+      out[i] = Math.exp(clamp(logits[i] - m, -40, 40));
+      sum += out[i];
+    }
+    if (!sum || !Number.isFinite(sum)) return out.fill(1 / out.length);
+    for (let i = 0; i < out.length; i++) out[i] /= sum;
+    return out;
+  };
+
+  // Keeps words, numbers and punctuation as separate tokens.
+  // Lowercasing is deliberate for a compact first-version vocabulary.
+  const tokenize = (text) => {
+    const matches = String(text || "").toLocaleLowerCase("ru")
+      .match(/[a-zа-яё0-9]+|[^\s\p{L}\p{N}]/giu);
+    return matches || [];
+  };
+
+  class AITrainer {
+    constructor() {
+      this.rawTexts = [];
+      this.vocab = [];
+      this.tokenToId = Object.create(null);
+      this.examples = [];
+      this.model = null;
+      this.loss = 0;
+      this.steps = 0;
+      this.status = "Модель не создана";
+      this.error = "";
+      this.lastPrediction = "";
+      this.lastGenerated = "";
+      this.contextSize = 4;
+      this.embeddingSize = 12;
+      this.hiddenSize = 32;
+      this.learningRate = 0.01;
+      this.beta1 = 0.9;
+      this.beta2 = 0.999;
+      this.epsilon = 1e-8;
+      this.maxVocab = 1200;
+      this.maxExamples = 50000;
+    }
+
+    getInfo() {
+      return {
+        id: "scratchailearntrainer",
+        name: "AI Trainer",
+        color1: "#5267b8",
+        color2: "#40549e",
+        color3: "#31427f",
+        blocks: [
+          { opcode: "addText", blockType: Scratch.BlockType.COMMAND, text: "добавить текст для обучения [TEXT]", arguments: { TEXT: { type: Scratch.ArgumentType.STRING, defaultValue: "Привет! Это пример текста." } } },
+          { opcode: "clearTexts", blockType: Scratch.BlockType.COMMAND, text: "очистить тексты обучения" },
+          { opcode: "importCorpus", blockType: Scratch.BlockType.COMMAND, text: "импортировать корпус JSON [JSON]", arguments: { JSON: { type: Scratch.ArgumentType.STRING, defaultValue: "{}" } } },
+          { opcode: "prepare", blockType: Scratch.BlockType.COMMAND, text: "подготовить данные контекст [CONTEXT]", arguments: { CONTEXT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 4 } } },
+          { opcode: "createModel", blockType: Scratch.BlockType.COMMAND, text: "создать модель embedding [EMBED] hidden [HIDDEN]", arguments: { EMBED: { type: Scratch.ArgumentType.NUMBER, defaultValue: 12 }, HIDDEN: { type: Scratch.ArgumentType.NUMBER, defaultValue: 32 } } },
+          { opcode: "train", blockType: Scratch.BlockType.COMMAND, text: "обучить модель шагов [STEPS] скорость [LR]", arguments: { STEPS: { type: Scratch.ArgumentType.NUMBER, defaultValue: 100 }, LR: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.01 } } },
+          { opcode: "predict", blockType: Scratch.BlockType.COMMAND, text: "предсказать следующий токен после [PROMPT]", arguments: { PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "кот любит" } } },
+          { opcode: "generate", blockType: Scratch.BlockType.COMMAND, text: "сгенерировать токенов [COUNT] после [PROMPT] температура [TEMP]", arguments: { COUNT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 20 }, PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "кот" }, TEMP: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.8 } } },
+          { opcode: "exportBrain", blockType: Scratch.BlockType.REPORTER, text: "экспорт мозга JSON" },
+          { opcode: "loadBrain", blockType: Scratch.BlockType.COMMAND, text: "загрузить мозг JSON [JSON]", arguments: { JSON: { type: Scratch.ArgumentType.STRING, defaultValue: "{}" } } },
+          { opcode: "downloadBrain", blockType: Scratch.BlockType.COMMAND, text: "скачать файл мозга" },
+          { opcode: "reset", blockType: Scratch.BlockType.COMMAND, text: "сбросить модель" },
+          "---",
+          { opcode: "getLoss", blockType: Scratch.BlockType.REPORTER, text: "ошибка обучения" },
+          { opcode: "getVocabSize", blockType: Scratch.BlockType.REPORTER, text: "размер словаря" },
+          { opcode: "getExampleCount", blockType: Scratch.BlockType.REPORTER, text: "количество примеров" },
+          { opcode: "getSteps", blockType: Scratch.BlockType.REPORTER, text: "шаги обучения" },
+          { opcode: "getStatus", blockType: Scratch.BlockType.REPORTER, text: "статус модели" },
+          { opcode: "getError", blockType: Scratch.BlockType.REPORTER, text: "ошибка модели" },
+          { opcode: "getPrediction", blockType: Scratch.BlockType.REPORTER, text: "последнее предсказание" },
+          { opcode: "getGenerated", blockType: Scratch.BlockType.REPORTER, text: "последняя генерация" }
+        ]
+      };
+    }
+
+    setError(message) {
+      this.error = String(message);
+      this.status = "Ошибка";
+    }
+
+    addText(args) {
+      const text = String(args.TEXT || "").slice(0, 20000);
+      if (!text.trim()) return;
+      if (this.rawTexts.join("\n").length + text.length > 500000) {
+        this.setError("Общий размер текстов превышает 500 000 символов");
+        return;
+      }
+      this.rawTexts.push(text);
+      this.status = "Текст добавлен";
+      this.error = "";
+    }
+
+    clearTexts() {
+      this.rawTexts = [];
+      this.examples = [];
+      this.status = "Тексты очищены";
+      this.error = "";
+    }
+
+    importCorpus(args) {
+      try {
+        const data = JSON.parse(String(args.JSON || "{}"));
+        let texts = [];
+        if (Array.isArray(data)) texts = data.filter(x => typeof x === "string");
+        else if (Array.isArray(data.texts)) texts = data.texts.filter(x => typeof x === "string");
+        else if (Array.isArray(data.sentences)) texts = data.sentences.filter(x => typeof x === "string");
+        else if (typeof data.text === "string") texts = [data.text];
+        else if (Array.isArray(data.tokens)) texts = [data.tokens.join(" ")];
+        else throw new Error("Не найден массив texts/sentences или поле text/tokens");
+        for (const t of texts) this.addText({ TEXT: t });
+        this.status = "Корпус импортирован: " + texts.length + " текст(ов)";
+        this.error = "";
+      } catch (e) {
+        this.setError("Импорт корпуса: " + e.message);
+      }
+    }
+
+    prepare(args) {
+      const ctx = clamp(Math.floor(Number(args.CONTEXT) || 4), 1, 12);
+      if (!this.rawTexts.length) return this.setError("Сначала добавьте тексты");
+      const tokenized = [];
+      const counts = new Map();
+      for (const text of this.rawTexts) {
+        const tokens = tokenize(text);
+        if (!tokens.length) continue;
+        tokens.push("<eos>");
+        tokenized.push(tokens);
+        for (const token of tokens) counts.set(token, (counts.get(token) || 0) + 1);
+      }
+      const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+      const vocab = ["<pad>", "<unk>", "<eos>"];
+      for (const [token] of sorted) {
+        if (!vocab.includes(token)) vocab.push(token);
+        if (vocab.length >= this.maxVocab) break;
+      }
+      this.vocab = vocab;
+      this.tokenToId = Object.create(null);
+      vocab.forEach((t, i) => { this.tokenToId[t] = i; });
+      this.contextSize = ctx;
+      this.examples = [];
+      for (const tokens of tokenized) {
+        const ids = tokens.map(t => this.tokenToId[t] === undefined ? 1 : this.tokenToId[t]);
+        for (let i = 0; i < ids.length && this.examples.length < this.maxExamples; i++) {
+          const input = new Array(ctx).fill(0);
+          for (let j = 0; j < ctx; j++) {
+            const sourceIndex = i - ctx + j;
+            input[j] = sourceIndex < 0 ? 0 : ids[sourceIndex];
+          }
+          this.examples.push({ input, target: ids[i] });
+        }
+        if (this.examples.length >= this.maxExamples) break;
+      }
+      this.model = null;
+      this.steps = 0;
+      this.loss = 0;
+      this.status = "Данные подготовлены";
+      this.error = "";
+    }
+
+    createModel(args) {
+      if (!this.vocab.length || !this.examples.length) return this.setError("Сначала подготовьте данные");
+      const e = clamp(Math.floor(Number(args.EMBED) || 12), 4, 48);
+      const h = clamp(Math.floor(Number(args.HIDDEN) || 32), 8, 128);
+      const v = this.vocab.length;
+      const inputSize = this.contextSize * e;
+      const model = {
+        version: 1, contextSize: this.contextSize, embeddingSize: e, hiddenSize: h, vocabSize: v,
+        embeddings: Array.from({ length: v }, () => Array.from({ length: e }, () => rand(0.08))),
+        W1: Array.from({ length: h }, () => Array.from({ length: inputSize }, () => rand(Math.sqrt(2 / inputSize)))),
+        b1: new Array(h).fill(0),
+        W2: Array.from({ length: v }, () => Array.from({ length: h }, () => rand(Math.sqrt(2 / h)))),
+        b2: new Array(v).fill(0),
+        m: {}, vAdam: {}, t: 0
+      };
+      for (const key of ["embeddings", "W1", "b1", "W2", "b2"]) {
+        model.m[key] = model[key].map(row => Array.isArray(row) ? row.map(() => 0) : 0);
+        model.vAdam[key] = model[key].map(row => Array.isArray(row) ? row.map(() => 0) : 0);
+      }
+      this.embeddingSize = e;
+      this.hiddenSize = h;
+      this.model = model;
+      this.steps = 0;
+      this.loss = 0;
+      this.status = "Модель создана";
+      this.error = "";
+    }
+
+    forward(input) {
+      const m = this.model, e = m.embeddingSize, h = m.hiddenSize;
+      const x = [];
+      for (let p = 0; p < m.contextSize; p++) {
+        const id = input[p] >= 0 && input[p] < m.vocabSize ? input[p] : 1;
+        for (let k = 0; k < e; k++) x.push(m.embeddings[id][k]);
+      }
+      const hidden = new Array(h);
+      for (let i = 0; i < h; i++) {
+        let z = m.b1[i];
+        for (let j = 0; j < x.length; j++) z += m.W1[i][j] * x[j];
+        hidden[i] = Math.tanh(z);
+      }
+      const logits = new Array(m.vocabSize);
+      for (let i = 0; i < m.vocabSize; i++) {
+        let z = m.b2[i];
+        for (let j = 0; j < h; j++) z += m.W2[i][j] * hidden[j];
+        logits[i] = z;
+      }
+      return { x, hidden, probs: softmax(logits) };
+    }
+
+    trainOne(example, lr) {
+      const m = this.model, e = m.embeddingSize, h = m.hiddenSize, v = m.vocabSize;
+      const f = this.forward(example.input);
+      const probs = f.probs;
+      const loss = -Math.log(Math.max(1e-12, probs[example.target]));
+      const dLogits = probs.slice();
+      dLogits[example.target] -= 1;
+
+      const dW2 = Array.from({ length: v }, () => new Array(h).fill(0));
+      const db2 = dLogits.slice();
+      const dHidden = new Array(h).fill(0);
+      for (let i = 0; i < v; i++) for (let j = 0; j < h; j++) {
+        dW2[i][j] = dLogits[i] * f.hidden[j];
+        dHidden[j] += m.W2[i][j] * dLogits[i];
+      }
+      const dPre = dHidden.map((g, i) => g * (1 - f.hidden[i] * f.hidden[i]));
+      const dW1 = Array.from({ length: h }, () => new Array(f.x.length).fill(0));
+      const db1 = dPre.slice();
+      const dX = new Array(f.x.length).fill(0);
+      for (let i = 0; i < h; i++) for (let j = 0; j < f.x.length; j++) {
+        dW1[i][j] = dPre[i] * f.x[j];
+        dX[j] += m.W1[i][j] * dPre[i];
+      }
+      const dEmb = Array.from({ length: v }, () => new Array(e).fill(0));
+      for (let p = 0; p < m.contextSize; p++) {
+        const id = example.input[p] >= 0 && example.input[p] < v ? example.input[p] : 1;
+        for (let k = 0; k < e; k++) dEmb[id][k] += dX[p * e + k];
+      }
+
+      const grads = { embeddings: dEmb, W1: dW1, b1: db1, W2: dW2, b2: db2 };
+      m.t++;
+      const b1corr = 1 - Math.pow(this.beta1, m.t);
+      const b2corr = 1 - Math.pow(this.beta2, m.t);
+      for (const key of Object.keys(grads)) {
+        const grad = grads[key], param = m[key], mom = m.m[key], vel = m.vAdam[key];
+        for (let i = 0; i < grad.length; i++) {
+          if (Array.isArray(grad[i])) {
+            for (let j = 0; j < grad[i].length; j++) {
+              const g = clamp(grad[i][j], -5, 5);
+              mom[i][j] = this.beta1 * mom[i][j] + (1 - this.beta1) * g;
+              vel[i][j] = this.beta2 * vel[i][j] + (1 - this.beta2) * g * g;
+              param[i][j] -= lr * (mom[i][j] / b1corr) / (Math.sqrt(vel[i][j] / b2corr) + this.epsilon);
+            }
+          } else {
+            const g = clamp(grad[i], -5, 5);
+            mom[i] = this.beta1 * mom[i] + (1 - this.beta1) * g;
+            vel[i] = this.beta2 * vel[i] + (1 - this.beta2) * g * g;
+            param[i] -= lr * (mom[i] / b1corr) / (Math.sqrt(vel[i] / b2corr) + this.epsilon);
+          }
+        }
+      }
+      return loss;
+    }
+
+    train(args) {
+      if (!this.model) return this.setError("Сначала создайте модель");
+      const count = clamp(Math.floor(Number(args.STEPS) || 1), 1, 2000);
+      const lr = clamp(Number(args.LR) || 0.01, 0.000001, 0.1);
+      this.learningRate = lr;
+      let total = 0;
+      for (let i = 0; i < count; i++) {
+        const ex = this.examples[Math.floor(Math.random() * this.examples.length)];
+        total += this.trainOne(ex, lr);
+        this.steps++;
+      }
+      this.loss = total / count;
+      this.status = "Обучение выполнено";
+      this.error = "";
+    }
+
+    encodePrompt(prompt) {
+      const tokens = tokenize(prompt);
+      const ids = tokens.map(t => this.tokenToId[t] === undefined ? 1 : this.tokenToId[t]);
+      const input = new Array(this.contextSize).fill(0);
+      const start = Math.max(0, ids.length - this.contextSize);
+      const tail = ids.slice(start);
+      for (let i = 0; i < tail.length; i++) input[this.contextSize - tail.length + i] = tail[i];
+      return input;
+    }
+
+    predict(args) {
+      if (!this.model) return this.setError("Модель не создана или не загружена");
+      const input = this.encodePrompt(args.PROMPT);
+      const probs = this.forward(input).probs;
+      let best = 0;
+      for (let i = 1; i < probs.length; i++) if (probs[i] > probs[best]) best = i;
+      this.lastPrediction = this.vocab[best] || "";
+      this.status = "Предсказание готово";
+      this.error = "";
+    }
+
+    generate(args) {
+      if (!this.model) return this.setError("Модель не создана или не загружена");
+      const count = clamp(Math.floor(Number(args.COUNT) || 1), 1, 200);
+      const temp = clamp(Number(args.TEMP) || 0.8, 0.05, 3);
+      let text = String(args.PROMPT || "");
+      let input = this.encodePrompt(text);
+      const pieces = [];
+      for (let n = 0; n < count; n++) {
+        const f = this.forward(input);
+        const logits = f.probs.map(p => Math.log(Math.max(p, 1e-12)) / temp);
+        const p = softmax(logits);
+        let r = Math.random(), id = p.length - 1;
+        for (let i = 0; i < p.length; i++) { r -= p[i]; if (r <= 0) { id = i; break; } }
+        if (id === 2) break; // EOS
+        const token = this.vocab[id] || "";
+        if (token && token !== "<pad>" && token !== "<unk>") pieces.push(token);
+        input = input.slice(1).concat([id]);
+      }
+      const continuation = pieces.join(" ").replace(/\s+([.,!?;:])/g, "$1");
+      this.lastGenerated = continuation ? (text ? text + " " : "") + continuation : text;
+      this.status = "Генерация завершена";
+      this.error = "";
+    }
+
+    exportBrain() {
+      if (!this.model) return "";
+      return JSON.stringify({
+        format: "ScratchAiLearnAddition.Brain",
+        formatVersion: 1,
+        vocab: this.vocab,
+        contextSize: this.contextSize,
+        model: this.model,
+        training: { steps: this.steps, loss: this.loss, learningRate: this.learningRate }
+      });
+    }
+
+    loadBrain(args) {
+      try {
+        const data = JSON.parse(String(args.JSON || "{}"));
+        if (data.format !== "ScratchAiLearnAddition.Brain" || data.formatVersion !== 1) throw new Error("Неподдерживаемый формат мозга");
+        if (!Array.isArray(data.vocab) || !data.model) throw new Error("В файле отсутствуют словарь или веса");
+        const m = data.model;
+        if (m.vocabSize !== data.vocab.length || !Array.isArray(m.embeddings) || !Array.isArray(m.W1) || !Array.isArray(m.W2)) throw new Error("Повреждённая структура весов");
+        if (data.vocab.length > this.maxVocab || m.contextSize < 1 || m.contextSize > 12 || m.hiddenSize > 128 || m.embeddingSize > 48) throw new Error("Размер модели превышает лимиты этой версии");
+        this.vocab = data.vocab.slice();
+        this.tokenToId = Object.create(null);
+        this.vocab.forEach((t, i) => { this.tokenToId[t] = i; });
+        this.contextSize = m.contextSize;
+        this.embeddingSize = m.embeddingSize;
+        this.hiddenSize = m.hiddenSize;
+        this.model = m;
+        this.steps = data.training ? Number(data.training.steps) || 0 : 0;
+        this.loss = data.training ? Number(data.training.loss) || 0 : 0;
+        this.status = "Модель загружена";
+        this.error = "";
+      } catch (e) {
+        this.setError("Загрузка модели: " + e.message);
+      }
+    }
+
+    downloadBrain() {
+      const json = this.exportBrain();
+      if (!json) return this.setError("Сначала создайте или загрузите модель");
+      try {
+        const blob = new Blob([json], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "ai-model-brain.json";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        this.status = "Файл модели подготовлен";
+        this.error = "";
+      } catch (e) {
+        this.setError("Не удалось скачать файл: " + e.message);
+      }
+    }
+
+    reset() {
+      this.model = null;
+      this.vocab = [];
+      this.tokenToId = Object.create(null);
+      this.examples = [];
+      this.loss = 0;
+      this.steps = 0;
+      this.lastPrediction = "";
+      this.lastGenerated = "";
+      this.status = "Модель сброшена";
+      this.error = "";
+    }
+
+    getLoss() { return this.loss; }
+    getVocabSize() { return this.vocab.length; }
+    getExampleCount() { return this.examples.length; }
+    getSteps() { return this.steps; }
+    getStatus() { return this.status; }
+    getError() { return this.error; }
+    getPrediction() { return this.lastPrediction; }
+    getGenerated() { return this.lastGenerated; }
+  }
+
+  Scratch.extensions.register(new AITrainer());
+})(Scratch);
