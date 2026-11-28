@@ -1,0 +1,930 @@
+{
+  "name": "NON'S Russian QA v0.1",
+  "version": "0.1",
+  "language": "ru",
+  "description": "100 Russian question-answer examples derived from the reviewed facts in Nons-Russian-Facts-v0.2. This is a starter QA set, not a complete conversational corpus.",
+  "record_type": "qa",
+  "records_count": 100,
+  "categories": {
+    "biology": 16,
+    "plants": 9,
+    "geology": 8,
+    "water": 6,
+    "space": 10,
+    "physics": 10,
+    "chemistry": 8,
+    "math": 8,
+    "computing": 8,
+    "ecology": 6,
+    "weather": 6,
+    "ocean": 5
+  },
+  "source_dataset": "DataBase/Nons-Russian-Facts-v0.2.json",
+  "notes": [
+    "Questions are phrased to test understanding of the facts rather than copy the fact sentence verbatim.",
+    "All records use the Brain Lab mixed dataset format.",
+    "Review examples before large-scale training; keep a separate held-out test set."
+  ],
+  "records": [
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Кто такие млекопитающие?",
+      "assistant": "Млекопитающие — позвоночные животные. У них есть волосы или шерсть, а детёнышей они выкармливают молоком.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-001"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Киты относятся к рыбам?",
+      "assistant": "Нет. Киты — млекопитающие. Они живут в воде, но дышат атмосферным воздухом.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-002"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Летучая мышь — птица?",
+      "assistant": "Нет. Летучие мыши — млекопитающие, а не птицы.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-003"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Сколько ног обычно у взрослого насекомого?",
+      "assistant": "У большинства взрослых насекомых шесть ног.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-004"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Паук — это насекомое?",
+      "assistant": "Нет. Пауки относятся к паукообразным. У них обычно восемь ног.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-005"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Как рыбы получают кислород?",
+      "assistant": "Рыбы обычно извлекают кислород, растворённый в воде, с помощью жабр.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-006"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Кто такие земноводные?",
+      "assistant": "Земноводные — животные, которые у многих видов часть жизни проводят в воде, а часть — на суше.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-007"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Почему пингвин считается птицей, если он не летает?",
+      "assistant": "Пингвин относится к птицам: у него есть перья и другие признаки птиц. Он не летает, зато хорошо плавает.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-008"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "К какому семейству относятся собаки?",
+      "assistant": "Собаки относятся к семейству псовых.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-009"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "К какому семейству относятся домашние кошки?",
+      "assistant": "Домашние кошки относятся к семейству кошачьих.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-010"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Кто такой хорёк с точки зрения биологии?",
+      "assistant": "Хорёк — хищное млекопитающее из семейства куньих.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-011"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Курица — млекопитающее или птица?",
+      "assistant": "Курица — птица, а не млекопитающее.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-012"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Могут ли млекопитающие откладывать яйца?",
+      "assistant": "Да. Например, утконос и ехидны — яйцекладущие млекопитающие.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-013"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Для чего нужно сердце?",
+      "assistant": "Сердце — мышечный орган, который перекачивает кровь по кровеносной системе.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-014"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Что такое клетка в биологии?",
+      "assistant": "Клетка — основная структурная и функциональная единица живых организмов.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-015"
+    },
+    {
+      "type": "qa",
+      "category": "biology",
+      "user": "Чем позвоночные отличаются от беспозвоночных?",
+      "assistant": "У позвоночных есть позвоночный столб. У беспозвоночных позвоночного столба нет.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-016"
+    },
+    {
+      "type": "qa",
+      "category": "plants",
+      "user": "Что такое фотосинтез?",
+      "assistant": "Фотосинтез — процесс, в котором растения используют энергию света, воду и углекислый газ для образования сахаров.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-017"
+    },
+    {
+      "type": "qa",
+      "category": "plants",
+      "user": "Почему листья многих растений зелёные?",
+      "assistant": "Зелёный цвет многих листьев связан с хлорофиллом — пигментом, который поглощает свет для фотосинтеза.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-018"
+    },
+    {
+      "type": "qa",
+      "category": "plants",
+      "user": "Что поглощают корни растений из почвы?",
+      "assistant": "Корни многих растений поглощают воду и растворённые минеральные вещества.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-019"
+    },
+    {
+      "type": "qa",
+      "category": "plants",
+      "user": "Что находится внутри семени?",
+      "assistant": "Семя содержит зародыш растения и запас питательных веществ или структуры для их получения.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-020"
+    },
+    {
+      "type": "qa",
+      "category": "plants",
+      "user": "Грибы — это растения?",
+      "assistant": "Нет. Грибы образуют отдельное царство живых организмов и не относятся к растениям.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-021"
+    },
+    {
+      "type": "qa",
+      "category": "plants",
+      "user": "Как появляется плод у цветкового растения?",
+      "assistant": "Плод развивается из цветка и часто содержит семена.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-022"
+    },
+    {
+      "type": "qa",
+      "category": "plants",
+      "user": "Что такое опыление?",
+      "assistant": "Опыление — это перенос пыльцы с тычинки на рыльце пестика или к семязачатку растения.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-023"
+    },
+    {
+      "type": "qa",
+      "category": "plants",
+      "user": "Что такое транспирация?",
+      "assistant": "Транспирация — испарение воды с поверхности листьев и других надземных частей растения.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-024"
+    },
+    {
+      "type": "qa",
+      "category": "plants",
+      "user": "Чем отличаются ксилема и флоэма?",
+      "assistant": "Ксилема проводит воду и минеральные вещества от корней, а флоэма переносит сахара и другие органические вещества по растению.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-025"
+    },
+    {
+      "type": "qa",
+      "category": "geology",
+      "user": "Камень — живой организм?",
+      "assistant": "Нет. Камни и горные породы не являются живыми организмами.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-026"
+    },
+    {
+      "type": "qa",
+      "category": "geology",
+      "user": "Из чего состоит горная порода?",
+      "assistant": "Горная порода состоит из одного или нескольких минералов либо минерального вещества.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-027"
+    },
+    {
+      "type": "qa",
+      "category": "geology",
+      "user": "Что такое минерал?",
+      "assistant": "Минерал — природное неорганическое твёрдое вещество с определённым химическим составом и внутренним строением.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-028"
+    },
+    {
+      "type": "qa",
+      "category": "geology",
+      "user": "Чем магма отличается от лавы?",
+      "assistant": "Магма — расплавленная горная масса под поверхностью Земли. Лавой называют магму, вышедшую на поверхность.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-029"
+    },
+    {
+      "type": "qa",
+      "category": "geology",
+      "user": "Что такое землетрясение?",
+      "assistant": "Землетрясение возникает при внезапном смещении пород вдоль разлома и высвобождении накопленной энергии.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-030"
+    },
+    {
+      "type": "qa",
+      "category": "geology",
+      "user": "Как появляются вулканы?",
+      "assistant": "Вулканы могут образовываться там, где магма поднимается из глубин Земли к поверхности.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-031"
+    },
+    {
+      "type": "qa",
+      "category": "geology",
+      "user": "Чем выветривание отличается от эрозии?",
+      "assistant": "Выветривание разрушает или изменяет породу на месте, а эрозия связана с разрушением и переносом материала водой, ветром, льдом или силой тяжести.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-032"
+    },
+    {
+      "type": "qa",
+      "category": "geology",
+      "user": "Из чего состоит почва?",
+      "assistant": "Почва включает минеральные частицы, органическое вещество, воду, воздух и живые организмы.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-033"
+    },
+    {
+      "type": "qa",
+      "category": "water",
+      "user": "В каких состояниях встречается вода?",
+      "assistant": "Вода встречается в твёрдом, жидком и газообразном состояниях.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-034"
+    },
+    {
+      "type": "qa",
+      "category": "water",
+      "user": "Что такое водяной пар?",
+      "assistant": "Водяной пар — это вода в газообразном состоянии.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-035"
+    },
+    {
+      "type": "qa",
+      "category": "water",
+      "user": "Что происходит при испарении?",
+      "assistant": "При испарении жидкая вода превращается в водяной пар.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-036"
+    },
+    {
+      "type": "qa",
+      "category": "water",
+      "user": "Как образуются облака?",
+      "assistant": "Облака образуются, когда водяной пар конденсируется в мельчайшие капли воды или кристаллы льда.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-037"
+    },
+    {
+      "type": "qa",
+      "category": "water",
+      "user": "Что описывает круговорот воды?",
+      "assistant": "Круговорот воды описывает непрерывное движение воды между поверхностью Земли и атмосферой.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-038"
+    },
+    {
+      "type": "qa",
+      "category": "water",
+      "user": "При какой температуре замерзает чистая вода?",
+      "assistant": "При обычном атмосферном давлении чистая вода замерзает примерно при 0 °C.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-039"
+    },
+    {
+      "type": "qa",
+      "category": "space",
+      "user": "Что такое Солнце?",
+      "assistant": "Солнце — звезда в центре Солнечной системы.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-040"
+    },
+    {
+      "type": "qa",
+      "category": "space",
+      "user": "Сколько планет в Солнечной системе?",
+      "assistant": "В Солнечной системе восемь признанных планет.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-041"
+    },
+    {
+      "type": "qa",
+      "category": "space",
+      "user": "Какой по счёту от Солнца является Земля?",
+      "assistant": "Земля — третья планета от Солнца.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-042"
+    },
+    {
+      "type": "qa",
+      "category": "space",
+      "user": "Что такое Луна?",
+      "assistant": "Луна — естественный спутник Земли.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-043"
+    },
+    {
+      "type": "qa",
+      "category": "space",
+      "user": "В какой галактике находится Солнечная система?",
+      "assistant": "Солнечная система находится в галактике Млечный Путь.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-044"
+    },
+    {
+      "type": "qa",
+      "category": "space",
+      "user": "Плутон — обычная планета?",
+      "assistant": "Нет. Плутон классифицируется как карликовая планета.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-045"
+    },
+    {
+      "type": "qa",
+      "category": "space",
+      "user": "Какая планета самая большая в Солнечной системе?",
+      "assistant": "Юпитер — самая большая планета Солнечной системы.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-046"
+    },
+    {
+      "type": "qa",
+      "category": "space",
+      "user": "Почему Марс называют Красной планетой?",
+      "assistant": "Марс называют Красной планетой из-за богатой железом пыли на его поверхности.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-047"
+    },
+    {
+      "type": "qa",
+      "category": "space",
+      "user": "Почему на Земле сменяются день и ночь?",
+      "assistant": "Смена дня и ночи связана с вращением Земли вокруг собственной оси.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-048"
+    },
+    {
+      "type": "qa",
+      "category": "space",
+      "user": "Сколько времени солнечный свет идёт до Земли?",
+      "assistant": "Свет от Солнца достигает Земли примерно за восемь минут.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-049"
+    },
+    {
+      "type": "qa",
+      "category": "physics",
+      "user": "Может ли звук распространяться в вакууме?",
+      "assistant": "Нет. Звук распространяется как механическая волна и для этого ему нужна материальная среда.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-050"
+    },
+    {
+      "type": "qa",
+      "category": "physics",
+      "user": "Может ли свет идти через вакуум?",
+      "assistant": "Да. Свет может распространяться через вакуум космического пространства.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-051"
+    },
+    {
+      "type": "qa",
+      "category": "physics",
+      "user": "Что такое гравитация?",
+      "assistant": "Гравитация — взаимодействие, из-за которого тела с массой притягиваются друг к другу.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-052"
+    },
+    {
+      "type": "qa",
+      "category": "physics",
+      "user": "Что такое электрический ток?",
+      "assistant": "Электрический ток — упорядоченное движение электрических зарядов.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-053"
+    },
+    {
+      "type": "qa",
+      "category": "physics",
+      "user": "Что такое инерция?",
+      "assistant": "Инерция — свойство тела сохранять покой или равномерное прямолинейное движение, если результирующая сила равна нулю.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-054"
+    },
+    {
+      "type": "qa",
+      "category": "physics",
+      "user": "Как вычислить плотность вещества?",
+      "assistant": "Плотность равна массе, делённой на объём.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-055"
+    },
+    {
+      "type": "qa",
+      "category": "physics",
+      "user": "Что такое давление?",
+      "assistant": "Давление — это сила, распределённая на единицу площади поверхности.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-056"
+    },
+    {
+      "type": "qa",
+      "category": "physics",
+      "user": "Почему металлические предметы обычно проводят электричество?",
+      "assistant": "Металлы обычно хорошо проводят электрический ток благодаря подвижным электрическим зарядам.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-057"
+    },
+    {
+      "type": "qa",
+      "category": "physics",
+      "user": "Что такое отражение света?",
+      "assistant": "Отражение света происходит, когда свет возвращается от поверхности в исходную среду.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-058"
+    },
+    {
+      "type": "qa",
+      "category": "physics",
+      "user": "Как возникает эхо?",
+      "assistant": "Эхо возникает, когда звуковая волна отражается от поверхности и возвращается к слушателю.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-059"
+    },
+    {
+      "type": "qa",
+      "category": "chemistry",
+      "user": "Какова химическая формула воды?",
+      "assistant": "Формула воды — H₂O. Одна её молекула содержит два атома водорода и один атом кислорода.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-060"
+    },
+    {
+      "type": "qa",
+      "category": "chemistry",
+      "user": "Как обозначается кислород в периодической таблице?",
+      "assistant": "Кислород обозначается символом O.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-061"
+    },
+    {
+      "type": "qa",
+      "category": "chemistry",
+      "user": "Из чего состоит атом?",
+      "assistant": "Атом состоит из ядра и электронов.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-062"
+    },
+    {
+      "type": "qa",
+      "category": "chemistry",
+      "user": "Какой заряд у электрона?",
+      "assistant": "Электрон имеет отрицательный электрический заряд.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-063"
+    },
+    {
+      "type": "qa",
+      "category": "chemistry",
+      "user": "Какой заряд у протона?",
+      "assistant": "Протон имеет положительный электрический заряд.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-064"
+    },
+    {
+      "type": "qa",
+      "category": "chemistry",
+      "user": "Что показывает атомный номер элемента?",
+      "assistant": "Атомный номер равен числу протонов в ядре атома элемента.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-065"
+    },
+    {
+      "type": "qa",
+      "category": "chemistry",
+      "user": "Что такое химическая реакция?",
+      "assistant": "Химическая реакция приводит к перераспределению атомов между веществами.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-066"
+    },
+    {
+      "type": "qa",
+      "category": "chemistry",
+      "user": "Для чего нужен катализатор?",
+      "assistant": "Катализатор изменяет скорость химической реакции, не расходуясь в суммарном уравнении реакции.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-067"
+    },
+    {
+      "type": "qa",
+      "category": "math",
+      "user": "Сколько будет 7 плюс 8?",
+      "assistant": "7 плюс 8 равно 15.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-068"
+    },
+    {
+      "type": "qa",
+      "category": "math",
+      "user": "Сколько будет 7 умножить на 8?",
+      "assistant": "7 умножить на 8 равно 56.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-069"
+    },
+    {
+      "type": "qa",
+      "category": "math",
+      "user": "Ноль — положительное или отрицательное число?",
+      "assistant": "Ноль не является ни положительным, ни отрицательным числом.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-070"
+    },
+    {
+      "type": "qa",
+      "category": "math",
+      "user": "Что такое простое число?",
+      "assistant": "Простое число имеет ровно два положительных делителя: единицу и само себя.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-071"
+    },
+    {
+      "type": "qa",
+      "category": "math",
+      "user": "Является ли число 1 простым?",
+      "assistant": "Нет. Число 1 не является ни простым, ни составным.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-072"
+    },
+    {
+      "type": "qa",
+      "category": "math",
+      "user": "Что означает процент?",
+      "assistant": "Процент означает одну сотую часть целого.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-073"
+    },
+    {
+      "type": "qa",
+      "category": "math",
+      "user": "Чему равна сумма углов треугольника в обычной евклидовой геометрии?",
+      "assistant": "Сумма внутренних углов треугольника в евклидовой геометрии равна 180 градусам.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-074"
+    },
+    {
+      "type": "qa",
+      "category": "math",
+      "user": "Как найти площадь прямоугольника?",
+      "assistant": "Площадь прямоугольника равна произведению его длины на ширину.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-075"
+    },
+    {
+      "type": "qa",
+      "category": "computing",
+      "user": "Что делает компьютер?",
+      "assistant": "Компьютер выполняет программы — последовательности инструкций для обработки данных.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-076"
+    },
+    {
+      "type": "qa",
+      "category": "computing",
+      "user": "Что такое бит?",
+      "assistant": "Бит — базовая единица цифровой информации, которая может принимать значение 0 или 1.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-077"
+    },
+    {
+      "type": "qa",
+      "category": "computing",
+      "user": "Сколько бит обычно в одном байте?",
+      "assistant": "Один байт обычно состоит из восьми бит.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-078"
+    },
+    {
+      "type": "qa",
+      "category": "computing",
+      "user": "Что такое алгоритм?",
+      "assistant": "Алгоритм — конечная последовательность шагов для решения задачи или выполнения процесса.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-079"
+    },
+    {
+      "type": "qa",
+      "category": "computing",
+      "user": "Для чего нужна оперативная память?",
+      "assistant": "Оперативная память хранит данные, которые компьютер использует во время работы. Её содержимое обычно теряется при выключении питания.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-080"
+    },
+    {
+      "type": "qa",
+      "category": "computing",
+      "user": "Что такое операционная система?",
+      "assistant": "Операционная система управляет ресурсами компьютера и предоставляет приложениям общие службы.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-081"
+    },
+    {
+      "type": "qa",
+      "category": "computing",
+      "user": "Что такое компьютерная сеть?",
+      "assistant": "Компьютерная сеть соединяет устройства для обмена данными.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-082"
+    },
+    {
+      "type": "qa",
+      "category": "computing",
+      "user": "Что такое отладка программы?",
+      "assistant": "Отладка — процесс поиска и исправления ошибок в программе.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-083"
+    },
+    {
+      "type": "qa",
+      "category": "ecology",
+      "user": "Что такое экосистема?",
+      "assistant": "Экосистема включает живые организмы и неживые компоненты среды, которые взаимодействуют друг с другом.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-084"
+    },
+    {
+      "type": "qa",
+      "category": "ecology",
+      "user": "Кто такие производители в экосистеме?",
+      "assistant": "Производители создают органические вещества из неорганических, часто используя энергию света.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-085"
+    },
+    {
+      "type": "qa",
+      "category": "ecology",
+      "user": "Кто такие разлагатели?",
+      "assistant": "Разлагатели перерабатывают остатки мёртвых организмов и возвращают вещества в окружающую среду.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-086"
+    },
+    {
+      "type": "qa",
+      "category": "ecology",
+      "user": "Что показывает пищевая цепь?",
+      "assistant": "Пищевая цепь показывает один из возможных путей передачи энергии между организмами.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-087"
+    },
+    {
+      "type": "qa",
+      "category": "ecology",
+      "user": "Что такое биоразнообразие?",
+      "assistant": "Биоразнообразие включает разнообразие видов, генов и экосистем.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-088"
+    },
+    {
+      "type": "qa",
+      "category": "ecology",
+      "user": "Что означает слово «симбиоз»?",
+      "assistant": "Симбиоз — тесное взаимодействие организмов разных видов. Его результаты могут быть полезны обоим партнёрам или только одному.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-089"
+    },
+    {
+      "type": "qa",
+      "category": "weather",
+      "user": "Чем погода отличается от климата?",
+      "assistant": "Погода описывает состояние атмосферы в определённом месте и в определённое время. Климат описывает характерные погодные условия региона за длительный период.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-090"
+    },
+    {
+      "type": "qa",
+      "category": "weather",
+      "user": "Что такое ветер?",
+      "assistant": "Ветер — это движение воздуха относительно поверхности Земли.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-091"
+    },
+    {
+      "type": "qa",
+      "category": "weather",
+      "user": "Из чего состоит туман?",
+      "assistant": "Туман состоит из мелких капель воды или кристаллов льда у поверхности земли.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-092"
+    },
+    {
+      "type": "qa",
+      "category": "weather",
+      "user": "Как появляется роса?",
+      "assistant": "Роса образуется, когда водяной пар конденсируется на охлаждённых поверхностях.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-093"
+    },
+    {
+      "type": "qa",
+      "category": "weather",
+      "user": "Что такое молния?",
+      "assistant": "Молния — мощный электрический разряд в атмосфере или между облаком и землёй.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-094"
+    },
+    {
+      "type": "qa",
+      "category": "weather",
+      "user": "Почему в Северном и Южном полушариях времена года обычно противоположны?",
+      "assistant": "Потому что времена года связаны прежде всего с наклоном земной оси, и полушария по-разному наклонены к Солнцу в течение года.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-095"
+    },
+    {
+      "type": "qa",
+      "category": "ocean",
+      "user": "Из-за чего происходят приливы и отливы?",
+      "assistant": "Приливы и отливы связаны главным образом с гравитационным воздействием Луны, а также Солнца.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-096"
+    },
+    {
+      "type": "qa",
+      "category": "ocean",
+      "user": "Что такое океаническое течение?",
+      "assistant": "Океаническое течение — движение больших масс воды, переносящее воду и тепло на большие расстояния.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-097"
+    },
+    {
+      "type": "qa",
+      "category": "ocean",
+      "user": "Перемещается ли вся вода вместе с морской волной на большое расстояние?",
+      "assistant": "Нет. Морская волна переносит энергию, а вода обычно не перемещается на такое же расстояние вместе с волной.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-098"
+    },
+    {
+      "type": "qa",
+      "category": "ocean",
+      "user": "Кто строит коралловые рифы?",
+      "assistant": "Коралловые рифы создаются колониями маленьких животных — коралловых полипов.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-099"
+    },
+    {
+      "type": "qa",
+      "category": "ocean",
+      "user": "Что такое планктон?",
+      "assistant": "Планктон включает организмы, которые дрейфуют в воде и не могут самостоятельно противостоять течениям.",
+      "weight": 1,
+      "source": "Nons-Russian-Facts-v0.2",
+      "id": "qa-100"
+    }
+  ]
+}
