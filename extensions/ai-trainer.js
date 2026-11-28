@@ -46,6 +46,7 @@
       this.error = "";
       this.lastPrediction = "";
       this.lastGenerated = "";
+      this.systemPrompt = "";
       this.lastSplitCount = 0;
       this.contextSize = 4;
       this.embeddingSize = 12;
@@ -79,6 +80,8 @@
           { opcode: "train", blockType: Scratch.BlockType.COMMAND, text: "обучить модель шагов [STEPS] скорость [LR]", arguments: { STEPS: { type: Scratch.ArgumentType.NUMBER, defaultValue: 100 }, LR: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.01 } } },
           { opcode: "predict", blockType: Scratch.BlockType.COMMAND, text: "предсказать следующий токен после [PROMPT]", arguments: { PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "кот любит" } } },
           { opcode: "generate", blockType: Scratch.BlockType.COMMAND, text: "сгенерировать токенов [COUNT] после [PROMPT] температура [TEMP]", arguments: { COUNT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 20 }, PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "кот" }, TEMP: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.8 } } },
+          { opcode: "setSystemPrompt", blockType: Scratch.BlockType.COMMAND, text: "задать системный промпт [PROMPT]", arguments: { PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "Ты NON’S. Отвечай приятно, дружелюбно и понятно." } } },
+          { opcode: "clearSystemPrompt", blockType: Scratch.BlockType.COMMAND, text: "очистить системный промпт" },
           { opcode: "generateReply", blockType: Scratch.BlockType.COMMAND, text: "ответить токенов [COUNT] на [PROMPT] температура [TEMP]", arguments: { COUNT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 20 }, PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "Привет! Как дела?" }, TEMP: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.8 } } },
           { opcode: "exportBrain", blockType: Scratch.BlockType.REPORTER, text: "экспорт мозга JSON" },
           { opcode: "loadBrain", blockType: Scratch.BlockType.COMMAND, text: "загрузить мозг JSON [JSON]", arguments: { JSON: { type: Scratch.ArgumentType.STRING, defaultValue: "{}" } } },
@@ -94,7 +97,8 @@
           { opcode: "getStatus", blockType: Scratch.BlockType.REPORTER, text: "статус модели" },
           { opcode: "getError", blockType: Scratch.BlockType.REPORTER, text: "ошибка модели" },
           { opcode: "getPrediction", blockType: Scratch.BlockType.REPORTER, text: "последнее предсказание" },
-          { opcode: "getGenerated", blockType: Scratch.BlockType.REPORTER, text: "последняя генерация" }
+          { opcode: "getGenerated", blockType: Scratch.BlockType.REPORTER, text: "последняя генерация" },
+          { opcode: "getSystemPrompt", blockType: Scratch.BlockType.REPORTER, text: "текущий системный промпт" }
         ]
       };
     }
@@ -553,17 +557,69 @@
       this.error = "";
     }
 
+    setSystemPrompt(args) {
+      this.systemPrompt = String(args.PROMPT || "").trim().slice(0, 4000);
+      this.status = this.systemPrompt ? "Системный промпт установлен" : "Системный промпт пуст";
+      this.error = "";
+    }
+
+    clearSystemPrompt() {
+      this.systemPrompt = "";
+      this.status = "Системный промпт очищен";
+      this.error = "";
+    }
+
     generateReply(args) {
       if (!this.model) return this.setError("Модель не создана или не загружена");
       const prompt = String(args.PROMPT || "").trim();
-      const markedPrompt = "<user> " + prompt + " <assistant>";
-      this.generate({ PROMPT: markedPrompt, COUNT: args.COUNT, TEMP: args.TEMP });
-      if (!this.error) {
-        const prefix = markedPrompt;
-        this.lastGenerated = this.lastGenerated.startsWith(prefix)
-          ? this.lastGenerated.slice(prefix.length).trim()
-          : this.lastGenerated;
-        this.status = "Ответ сгенерирован";
+      if (!prompt) return this.setError("Введите сообщение пользователя");
+      const count = clamp(Math.floor(Number(args.COUNT) || 1), 1, 200);
+      const temp = clamp(Number(args.TEMP) || 0.8, 0.05, 3);
+      const ctx = this.contextSize;
+
+      // Reserve up to one third of the tiny context window for the tail of
+      // the system prompt. The remaining positions hold the user message
+      // and the rolling assistant continuation.
+      const rawSystem = tokenize(this.systemPrompt);
+      const knownSystem = rawSystem
+        .filter(token => this.tokenToId[token] !== undefined)
+        .slice(-Math.max(1, Math.floor(ctx / 3)));
+      const systemIds = knownSystem.map(token => this.tokenToId[token]);
+      const dynamicCapacity = Math.max(1, ctx - systemIds.length);
+      const conversationTokens = ["<user>", ...tokenize(prompt), "<assistant>"];
+      const conversationIds = conversationTokens.map(token =>
+        this.tokenToId[token] === undefined ? 1 : this.tokenToId[token]
+      );
+      let dynamicIds = conversationIds.slice(-dynamicCapacity);
+      const pieces = [];
+      const eosId = this.tokenToId["<eos>"] === undefined ? 2 : this.tokenToId["<eos>"];
+
+      for (let n = 0; n < count; n++) {
+        const input = systemIds.concat(dynamicIds);
+        while (input.length < ctx) input.unshift(0);
+        const probs = this.forward(input.slice(-ctx)).probs;
+        const logits = probs.map(p => Math.log(Math.max(p, 1e-12)) / temp);
+        const distribution = softmax(logits);
+        let random = Math.random(), id = distribution.length - 1;
+        for (let i = 0; i < distribution.length; i++) {
+          random -= distribution[i];
+          if (random <= 0) { id = i; break; }
+        }
+        if (id === eosId) break;
+        const token = this.vocab[id] || "";
+        if (token === "<user>" || token === "<assistant>" || token === "<pad>" || token === "<unk>") {
+          dynamicIds = dynamicIds.slice(-(dynamicCapacity - 1)).concat([id]);
+          continue;
+        }
+        if (token) pieces.push(token);
+        dynamicIds = dynamicIds.slice(-(dynamicCapacity - 1)).concat([id]);
+      }
+
+      this.lastGenerated = pieces.join(" ").replace(/\\s+([.,!?;:])/g, "$1");
+      this.status = "Ответ сгенерирован";
+      this.error = "";
+      if (this.systemPrompt && !knownSystem.length) {
+        this.status = "Ответ сгенерирован; токены системного промпта отсутствуют в словаре модели";
       }
     }
 
@@ -575,7 +631,8 @@
         vocab: this.vocab,
         contextSize: this.contextSize,
         model: this.model,
-        training: { steps: this.steps, loss: this.loss, trainLoss: this.trainLoss, learningRate: this.learningRate }
+        training: { steps: this.steps, loss: this.loss, trainLoss: this.trainLoss, learningRate: this.learningRate },
+        settings: { systemPrompt: this.systemPrompt }
       });
     }
 
@@ -597,6 +654,7 @@
         this.steps = data.training ? Number(data.training.steps) || 0 : 0;
         this.loss = data.training ? Number(data.training.loss) || 0 : 0;
         this.trainLoss = data.training ? Number(data.training.trainLoss) || 0 : 0;
+        this.systemPrompt = data.settings && typeof data.settings.systemPrompt === "string" ? data.settings.systemPrompt : "";
         this.status = "Модель загружена";
         this.error = "";
       } catch (e) {
@@ -646,6 +704,7 @@
     getError() { return this.error; }
     getPrediction() { return this.lastPrediction; }
     getGenerated() { return this.lastGenerated; }
+    getSystemPrompt() { return this.systemPrompt; }
   }
 
   Scratch.extensions.register(new AITrainer());
