@@ -1,0 +1,2078 @@
+{
+  "name": "NON'S Russian Facts v0.2",
+  "version": "0.2",
+  "language": "ru",
+  "record_type": "text",
+  "description": "Curated Russian factual sentences for NON'S from grouped educational references. Starter corpus; review and expand before large-scale training.",
+  "records_count": 289,
+  "batch_02_count": 185,
+  "categories": {
+    "biology": 55,
+    "plants": 29,
+    "geology": 29,
+    "water": 11,
+    "space": 33,
+    "physics": 26,
+    "chemistry": 20,
+    "math": 22,
+    "computing": 23,
+    "ecology": 15,
+    "weather": 16,
+    "ocean": 10
+  },
+  "sources": {
+    "smithsonian_mammals": "https://animals.sandiegozoo.org/animals/mammals",
+    "smithsonian_ferret": "https://nationalzoo.si.edu/animals/black-footed-ferret",
+    "sandiego_fennec": "https://animals.sandiegozoo.org/animals/fennec-fox",
+    "nasa_solar": "https://science.nasa.gov/solar-system/solar-system-facts/",
+    "nasa_earth": "https://science.nasa.gov/earth/facts/",
+    "nasa_moon": "https://science.nasa.gov/moon/facts/",
+    "usgs_rocks": "https://www.usgs.gov/faqs/what-difference-between-a-rock-and-a-mineral",
+    "usgs_earthmaterials": "https://www.usgs.gov/educational-resources/earth-materials-scavenger-hunt-activity",
+    "noaa_water": "https://www.noaa.gov/education/resource-collections/freshwater/water-cycle",
+    "natgeo_photo": "https://education.nationalgeographic.org/resource/photosynthesis/",
+    "natgeo_chloro": "https://education.nationalgeographic.org/resource/chlorophyll/",
+    "smithsonian_animals": "https://naturalhistory.si.edu/explore/animals",
+    "noaa_marine_life": "https://www.noaa.gov/education/resource-collections/marine-life",
+    "smithsonian_food_web": "https://learninglab.si.edu/standards/LS2.B/2430",
+    "smithsonian_plant_parts": "https://serc.si.edu/node/39150",
+    "usgs_geoscience": "https://www.usgs.gov/youth-and-education-in-science/what-geoscience",
+    "usgs_subduction": "https://www.usgs.gov/special-topics/subduction-zone-science/science/introduction-subduction-zones-amazing-events",
+    "usgs_earthquakes": "https://www.usgs.gov/programs/earthquake-hazards/science-earthquakes",
+    "noaa_weather_education": "https://www.weather.gov/crp/weather_education",
+    "noaa_thunderstorms": "https://www.weather.gov/spotterguide/ingredients",
+    "noaa_ocean_currents": "https://www.noaa.gov/education/resource-collections/ocean-coasts/ocean-currents",
+    "noaa_ocean_waves": "https://oceanservice.noaa.gov/facts/wavesinocean.html",
+    "noaa_estuaries": "https://oceanservice.noaa.gov/education/tutorial_estuaries/est01_whatis.html",
+    "noaa_coral_reefs": "https://www.noaa.gov/education/resource-collections/marine-life/coral-reef-ecosystems",
+    "nasa_planets": "https://science.nasa.gov/solar-system/planets/",
+    "energy_basics": "https://www1.eere.energy.gov/education/pdfs/basics_primaryscienceteacher.pdf",
+    "openstax_math": "https://openstax.org/subjects/math",
+    "cs_unplugged": "https://www.csunplugged.org/en/"
+  },
+  "records": [
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Млекопитающие — позвоночные животные, у которых есть волосы или шерсть и которые выкармливают детёнышей молоком.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Киты относятся к млекопитающим, хотя постоянно живут в воде.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Летучие мыши — млекопитающие, а не птицы.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У большинства взрослых насекомых шесть ног.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Пауки относятся к паукообразным, а не к насекомым.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У пауков обычно восемь ног.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Рыбы дышат кислородом, растворённым в воде, обычно с помощью жабр.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Земноводные могут жить часть жизни в воде, а часть — на суше.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Птицы имеют перья, клюв и откладывают яйца.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Пингвины — птицы, хотя они не умеют летать и хорошо плавают.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Собаки относятся к семейству псовых.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Домашние кошки относятся к семейству кошачьих.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Хорьки относятся к семейству куньих и отряду хищных млекопитающих.",
+      "weight": 1,
+      "source": "smithsonian_ferret"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Хорьки — хищные млекопитающие; в природе они охотятся на мелких животных.",
+      "weight": 1,
+      "source": "smithsonian_ferret"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Черноногие хорьки в основном активны ночью и проводят много времени в норах луговых собачек.",
+      "weight": 1,
+      "source": "smithsonian_ferret"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Лиса-фенек — самый маленький вид лисиц.",
+      "weight": 1,
+      "source": "sandiego_fennec"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Большие уши фенека помогают ему отдавать лишнее тепло и обнаруживать добычу.",
+      "weight": 1,
+      "source": "sandiego_fennec"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Дельфины — морские млекопитающие.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Курица — птица, а не млекопитающее.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Яйцекладущие млекопитающие, например утконос и ехидны, откладывают яйца.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Кровь переносит по организму кислород, питательные вещества и продукты обмена.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Сердце — мышечный орган, который перекачивает кровь по кровеносной системе.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Клетка — основная структурная и функциональная единица живых организмов.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Некоторые организмы состоят из одной клетки, а многие животные и растения — из множества клеток.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Бактерии — микроскопические организмы; многие из них состоят из одной клетки.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Растения используют энергию света в процессе фотосинтеза.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Во время фотосинтеза растения используют воду и углекислый газ для образования сахаров.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "При фотосинтезе многие растения выделяют кислород.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Хлорофилл — зелёный пигмент, который поглощает свет для фотосинтеза.",
+      "weight": 1,
+      "source": "natgeo_chloro"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Зелёный цвет многих листьев связан с хлорофиллом.",
+      "weight": 1,
+      "source": "natgeo_chloro"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Корни многих растений поглощают воду и растворённые минеральные вещества из почвы.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Листья многих растений участвуют в фотосинтезе.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Семя содержит зародыш растения и запас питательных веществ или структуры для их получения.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Прорастание семени обычно требует подходящих условий влажности, температуры и доступа кислорода.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Грибы не относятся к растениям; они образуют отдельное царство живых организмов.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Плод у цветковых растений развивается из цветка и часто содержит семена.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Опыление — перенос пыльцы с тычинки на рыльце пестика или к семязачатку у растений.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Пчёлы и другие насекомые могут переносить пыльцу между цветками.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Вода испаряется с поверхности листьев растений в процессе транспирации.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Камни и горные породы не являются живыми организмами.",
+      "weight": 1,
+      "source": "usgs_earthmaterials"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Горная порода состоит из одного или нескольких минералов либо минерального вещества.",
+      "weight": 1,
+      "source": "usgs_rocks"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Минерал — природное неорганическое твёрдое вещество с определённым химическим составом и внутренним строением.",
+      "weight": 1,
+      "source": "usgs_rocks"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Гранит — горная порода, состоящая из нескольких минералов, в том числе кварца и полевых шпатов.",
+      "weight": 1,
+      "source": "usgs_rocks"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Базальт — распространённая вулканическая горная порода.",
+      "weight": 1,
+      "source": "usgs_rocks"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Песок состоит из отдельных зёрен минерального или горного материала.",
+      "weight": 1,
+      "source": "usgs_earthmaterials"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Магма — расплавленная горная масса под поверхностью Земли.",
+      "weight": 1,
+      "source": "usgs_rocks"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Лава — магма, которая вышла на поверхность Земли.",
+      "weight": 1,
+      "source": "usgs_rocks"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Осадочные породы могут образовываться при накоплении, уплотнении и цементации осадков.",
+      "weight": 1,
+      "source": "usgs_rocks"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Метаморфические породы образуются при изменении уже существующих пород под действием температуры, давления или химически активных сред.",
+      "weight": 1,
+      "source": "usgs_rocks"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Кварц — распространённый минерал, который встречается во многих горных породах.",
+      "weight": 1,
+      "source": "usgs_rocks"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "Вода встречается в твёрдом, жидком и газообразном состояниях.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "Лёд — твёрдое состояние воды.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "Водяной пар — вода в газообразном состоянии.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "Испарение превращает жидкую воду в водяной пар.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "Конденсация превращает водяной пар в жидкие капли воды.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "Облака образуются, когда водяной пар конденсируется в мельчайшие капли воды или кристаллы льда.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "Осадки выпадают из атмосферы в виде дождя, снега, града и других форм.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "Круговорот воды описывает непрерывное движение воды между поверхностью Земли и атмосферой.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "Вода может переходить из твёрдого состояния в жидкое при таянии.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "При сублимации лёд или снег переходит непосредственно в водяной пар, минуя жидкую фазу.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "water",
+      "text": "При обычном атмосферном давлении чистая вода замерзает примерно при 0 °C.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Солнце — звезда в центре Солнечной системы.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "В Солнечной системе восемь планет.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Земля — третья планета от Солнца.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Земля обращается вокруг Солнца.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Луна — естественный спутник Земли.",
+      "weight": 1,
+      "source": "nasa_moon"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Луна обращается вокруг Земли.",
+      "weight": 1,
+      "source": "nasa_moon"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Солнечная система находится в галактике Млечный Путь.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Млечный Путь — спиральная галактика с перемычкой.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Плутон классифицируется как карликовая планета.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Марс — одна из четырёх каменистых планет внутренней части Солнечной системы.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Юпитер — самая большая планета Солнечной системы.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Сатурн известен своей заметной системой колец.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "На Земле есть жидкая вода на поверхности, что отличает её от известных нам других планет Солнечной системы.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Земля вращается вокруг собственной оси.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Смена дня и ночи связана с вращением Земли вокруг своей оси.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Звук распространяется в виде механических волн и для этого ему нужна материальная среда.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Свет может распространяться через вакуум космического пространства.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Гравитация — взаимодействие, из-за которого тела с массой притягиваются друг к другу.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Температура характеризует тепловое состояние вещества и связана со средней энергией хаотического движения его частиц.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "При нагревании многие вещества расширяются, хотя величина расширения зависит от материала и условий.",
+      "weight": 1,
+      "source": "usgs_rocks"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Электрический ток — упорядоченное движение электрических зарядов.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Магнит имеет северный и южный полюса.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Энергия может переходить из одной формы в другую.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Вода имеет химическую формулу H₂O: одна молекула содержит два атома водорода и один атом кислорода.",
+      "weight": 1,
+      "source": "noaa_water"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Кислород — химический элемент с символом O.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Углекислый газ имеет химическую формулу CO₂.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Атом состоит из ядра и электронов.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Ядро атома содержит протоны и нейтроны, кроме обычного ядра водорода-1, в котором нейтрона нет.",
+      "weight": 1,
+      "source": "natgeo_photo"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Ноль не является ни положительным, ни отрицательным числом.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Сумма чисел 7 и 8 равна 15.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Произведение 7 и 8 равно 56.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Умножение можно понимать как повторное сложение одинаковых слагаемых для натуральных чисел.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Квадрат числа получается умножением этого числа на само себя.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Периметр прямоугольника равен удвоенной сумме его длины и ширины.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Площадь прямоугольника равна произведению его длины на ширину.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Компьютер выполняет программы — последовательности инструкций для обработки данных.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Бит — базовая единица цифровой информации, которая может принимать значение 0 или 1.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Байт обычно состоит из восьми бит.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Клавиатура — устройство ввода информации в компьютер.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Монитор — устройство вывода визуальной информации.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Оперативная память хранит данные, которые компьютер использует во время работы; её содержимое обычно теряется при выключении питания.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Файл — именованная область хранения данных.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Алгоритм — конечная последовательность шагов для решения задачи или выполнения процесса.",
+      "weight": 1,
+      "source": "nasa_solar"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Животные относятся к эукариотам: их клетки содержат оформленное ядро.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У позвоночных животных есть внутренний скелет с позвоночным столбом.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У беспозвоночных животных нет позвоночного столба.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Большинство млекопитающих дышит воздухом с помощью лёгких.",
+      "weight": 1,
+      "source": "smithsonian_mammals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У рептилий обычно сухая кожа, покрытая чешуями или щитками.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Лягушки относятся к земноводным, а не к рептилиям.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Головастики многих видов лягушек развиваются в воде и постепенно превращаются во взрослых животных.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У взрослых лягушек обычно есть четыре конечности, хотя строение тела зависит от вида.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Тело насекомого обычно разделено на голову, грудь и брюшко.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Жуки — отряд насекомых с передними крыльями, превращёнными в твёрдые надкрылья.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Бабочки проходят полное превращение: яйцо, личинка, куколка и взрослая особь.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Стрекозы проводят ранние стадии жизни в воде.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Осьминоги относятся к моллюскам, хотя у них нет наружной раковины.",
+      "weight": 1,
+      "source": "noaa_marine_life"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У осьминога три сердца: два перекачивают кровь через жабры, а одно — к остальным органам.",
+      "weight": 1,
+      "source": "noaa_marine_life"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Многие головоногие моллюски могут выпускать чернильное облако для защиты.",
+      "weight": 1,
+      "source": "noaa_marine_life"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Морские звёзды относятся к иглокожим, а не к рыбам.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Морские черепахи дышат атмосферным воздухом с помощью лёгких.",
+      "weight": 1,
+      "source": "noaa_marine_life"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Крокодилы относятся к рептилиям и проводят значительную часть жизни в воде или рядом с ней.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Страусы — нелетающие птицы с длинными сильными ногами.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Хобот слона помогает ему захватывать предметы, пить воду и ощущать запахи.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Горб верблюда служит для хранения жира, а не запаса воды.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Медоносные пчёлы могут сообщать сородичам о направлении и расстоянии до источника пищи с помощью танца.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Многие летучие мыши ориентируются и находят добычу с помощью эхолокации.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Киты дышат воздухом через дыхало на верхней части головы.",
+      "weight": 1,
+      "source": "noaa_marine_life"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Дельфины используют эхолокацию, чтобы обнаруживать объекты под водой.",
+      "weight": 1,
+      "source": "noaa_marine_life"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "Дождевые черви обмениваются газами через влажную поверхность тела.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У жирафов, как и у большинства других млекопитающих, обычно семь шейных позвонков.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У пингвинов плотное водоотталкивающее оперение помогает сохранять тепло в воде.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У многих рыб плавательный пузырь помогает регулировать плавучесть.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "biology",
+      "text": "У акул скелет состоит преимущественно из хряща, а не из костной ткани.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Экосистема включает живые организмы и неживые компоненты среды, которые взаимодействуют друг с другом.",
+      "weight": 1,
+      "source": "smithsonian_food_web"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Среда обитания — место, где организм находит условия и ресурсы для жизни.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Производители создают органические вещества из неорганических, часто используя энергию света.",
+      "weight": 1,
+      "source": "smithsonian_food_web"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Потребители получают энергию, питаясь другими организмами или их частями.",
+      "weight": 1,
+      "source": "smithsonian_food_web"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Разлагатели перерабатывают остатки мёртвых организмов и возвращают вещества в окружающую среду.",
+      "weight": 1,
+      "source": "smithsonian_food_web"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Пищевая цепь показывает один из возможных путей передачи энергии между организмами.",
+      "weight": 1,
+      "source": "smithsonian_food_web"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Пищевая сеть объединяет множество связанных пищевых цепей в экосистеме.",
+      "weight": 1,
+      "source": "smithsonian_food_web"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Энергия обычно передаётся по пищевой цепи от производителей к потребителям разных уровней.",
+      "weight": 1,
+      "source": "smithsonian_food_web"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Вещество в экосистемах может многократно переходить между организмами, почвой, водой и атмосферой.",
+      "weight": 1,
+      "source": "smithsonian_food_web"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Биоразнообразие включает разнообразие видов, генов и экосистем.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Опылители переносят пыльцу между цветками и помогают многим растениям размножаться.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Симбиоз — тесное взаимодействие организмов разных видов; его результаты могут быть полезны обоим партнёрам или только одному.",
+      "weight": 1,
+      "source": "noaa_marine_life"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Лишайник состоит из гриба и фотосинтезирующего партнёра, обычно водоросли или цианобактерии.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Приспособления организмов формируются в ходе эволюции и могут повышать шансы выживания и размножения.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "ecology",
+      "text": "Естественный отбор действует на наследуемые различия между организмами в определённых условиях среды.",
+      "weight": 1,
+      "source": "smithsonian_animals"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Стебель поддерживает надземные части многих растений и участвует в переносе воды и растворённых веществ.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Ксилема проводит воду и минеральные вещества от корней к другим частям растения.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Флоэма переносит сахара и другие органические вещества между частями растения.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Устьица — небольшие поры на поверхности листьев, регулирующие газообмен и потерю воды.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Хлоропласты — клеточные структуры, в которых у растений происходит фотосинтез.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Не все растения имеют цветки: например, мхи и папоротники размножаются спорами.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Хвойные растения обычно образуют семена в шишках.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Папоротники не образуют цветков и семян; они размножаются спорами.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Мхи обычно не имеют настоящих корней, стеблей и листьев в том же смысле, что и сосудистые растения.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Однолетние растения завершают жизненный цикл за один сезон или год.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Многолетние растения живут дольше двух лет и могут цвести в разные сезоны.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Плод защищает семена и у многих растений помогает распространять их.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Некоторые семена распространяются ветром благодаря лёгким или крылатым оболочкам.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "У картофеля клубень — это видоизменённый подземный побег, в котором запасаются питательные вещества.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "plants",
+      "text": "Луковица — подземный орган растения с укороченным стеблем и мясистыми запасающими листьями.",
+      "weight": 1,
+      "source": "smithsonian_plant_parts"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Литосфера Земли включает земную кору и верхнюю часть мантии.",
+      "weight": 1,
+      "source": "usgs_geoscience"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Литосфера разделена на крупные и малые тектонические плиты, которые медленно движутся.",
+      "weight": 1,
+      "source": "usgs_subduction"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "На границах тектонических плит часто происходят землетрясения и вулканические процессы.",
+      "weight": 1,
+      "source": "usgs_earthquakes"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Землетрясение возникает при внезапном смещении пород вдоль разлома и высвобождении накопленной энергии.",
+      "weight": 1,
+      "source": "usgs_earthquakes"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Сейсмические волны переносят энергию землетрясения через толщу Земли.",
+      "weight": 1,
+      "source": "usgs_earthquakes"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Вулканы могут образовываться там, где магма поднимается из глубин Земли к поверхности.",
+      "weight": 1,
+      "source": "usgs_geoscience"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Пепел при вулканическом извержении состоит из мелких частиц горной породы и стекла, а не из продуктов сгорания.",
+      "weight": 1,
+      "source": "usgs_geoscience"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Эрозия — разрушение и перенос горных пород и почвы водой, ветром, льдом или силой тяжести.",
+      "weight": 1,
+      "source": "usgs_geoscience"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Выветривание разрушает или изменяет горные породы на месте.",
+      "weight": 1,
+      "source": "usgs_geoscience"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Окаменелости сохраняют остатки или следы древних организмов в геологических материалах.",
+      "weight": 1,
+      "source": "usgs_geoscience"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Слои осадочных пород могут сохранять сведения об условиях, существовавших во время их образования.",
+      "weight": 1,
+      "source": "usgs_geoscience"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Почва состоит из минеральных частиц, органического вещества, воды, воздуха и живых организмов.",
+      "weight": 1,
+      "source": "usgs_geoscience"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Глина состоит из очень мелких минеральных частиц и при увлажнении часто становится пластичной.",
+      "weight": 1,
+      "source": "usgs_earthmaterials"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Пемза — лёгкая вулканическая порода с множеством пузырьков, оставшихся от газов в лаве.",
+      "weight": 1,
+      "source": "usgs_earthmaterials"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Мрамор образуется при преобразовании известняка или доломита под действием температуры и давления.",
+      "weight": 1,
+      "source": "usgs_earthmaterials"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Уголь образовался из древнего растительного материала, который изменялся в течение геологического времени.",
+      "weight": 1,
+      "source": "usgs_geoscience"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Песчаник — осадочная порода, состоящая преимущественно из сцементированных песчинок.",
+      "weight": 1,
+      "source": "usgs_earthmaterials"
+    },
+    {
+      "type": "text",
+      "category": "geology",
+      "text": "Почва может постепенно формироваться из выветренной породы и органических остатков.",
+      "weight": 1,
+      "source": "usgs_geoscience"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Погода описывает состояние атмосферы в определённом месте и в определённое время.",
+      "weight": 1,
+      "source": "noaa_weather_education"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Климат описывает характерные погодные условия региона за длительный период.",
+      "weight": 1,
+      "source": "noaa_weather_education"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Влажность воздуха показывает, сколько водяного пара содержится в воздухе.",
+      "weight": 1,
+      "source": "noaa_weather_education"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Туман состоит из мелких капель воды или кристаллов льда, находящихся у поверхности земли.",
+      "weight": 1,
+      "source": "noaa_weather_education"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Роса образуется, когда водяной пар конденсируется на охлаждённых поверхностях.",
+      "weight": 1,
+      "source": "noaa_weather_education"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Иней состоит из кристаллов льда, которые образуются на холодных поверхностях.",
+      "weight": 1,
+      "source": "noaa_weather_education"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Ветер — это движение воздуха относительно поверхности Земли.",
+      "weight": 1,
+      "source": "noaa_weather_education"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Различия атмосферного давления способствуют возникновению ветра.",
+      "weight": 1,
+      "source": "noaa_weather_education"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Гроза обычно связана с кучево-дождевыми облаками и электрическими разрядами.",
+      "weight": 1,
+      "source": "noaa_thunderstorms"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Молния — мощный электрический разряд в атмосфере или между облаком и землёй.",
+      "weight": 1,
+      "source": "noaa_thunderstorms"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Гром возникает из-за быстрого нагревания и расширения воздуха вдоль канала молнии.",
+      "weight": 1,
+      "source": "noaa_thunderstorms"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Снег образуется из кристаллов льда, которые формируются в холодных облаках.",
+      "weight": 1,
+      "source": "noaa_weather_education"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Град состоит из слоёв льда и образуется в мощных грозовых облаках.",
+      "weight": 1,
+      "source": "noaa_thunderstorms"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Ураган — очень сильный тропический циклон; в разных регионах для таких систем используют разные названия.",
+      "weight": 1,
+      "source": "noaa_weather_education"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "Времена года связаны прежде всего с наклоном земной оси относительно плоскости орбиты.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "weather",
+      "text": "В Северном и Южном полушариях времена года обычно противоположны.",
+      "weight": 1,
+      "source": "nasa_earth"
+    },
+    {
+      "type": "text",
+      "category": "ocean",
+      "text": "Средняя солёность океанской воды составляет примерно 35 граммов растворённых солей на килограмм воды.",
+      "weight": 1,
+      "source": "noaa_estuaries"
+    },
+    {
+      "type": "text",
+      "category": "ocean",
+      "text": "При смешивании речной и морской воды в эстуариях образуется вода с промежуточной солёностью.",
+      "weight": 1,
+      "source": "noaa_estuaries"
+    },
+    {
+      "type": "text",
+      "category": "ocean",
+      "text": "Приливы и отливы связаны главным образом с гравитационным воздействием Луны и также Солнца.",
+      "weight": 1,
+      "source": "noaa_estuaries"
+    },
+    {
+      "type": "text",
+      "category": "ocean",
+      "text": "Океанические течения переносят воду и тепло на большие расстояния.",
+      "weight": 1,
+      "source": "noaa_ocean_currents"
+    },
+    {
+      "type": "text",
+      "category": "ocean",
+      "text": "Ветер часто создаёт поверхностные волны на океане и озёрах.",
+      "weight": 1,
+      "source": "noaa_ocean_waves"
+    },
+    {
+      "type": "text",
+      "category": "ocean",
+      "text": "Морская волна переносит энергию; вода при этом не перемещается на такое же расстояние вместе с волной.",
+      "weight": 1,
+      "source": "noaa_ocean_waves"
+    },
+    {
+      "type": "text",
+      "category": "ocean",
+      "text": "Эстуарий — прибрежная область, где пресная речная вода смешивается с солёной морской водой.",
+      "weight": 1,
+      "source": "noaa_estuaries"
+    },
+    {
+      "type": "text",
+      "category": "ocean",
+      "text": "Коралловые рифы создаются колониями маленьких животных — коралловых полипов.",
+      "weight": 1,
+      "source": "noaa_coral_reefs"
+    },
+    {
+      "type": "text",
+      "category": "ocean",
+      "text": "Рифы служат местом обитания, укрытием и источником пищи для множества морских видов.",
+      "weight": 1,
+      "source": "noaa_coral_reefs"
+    },
+    {
+      "type": "text",
+      "category": "ocean",
+      "text": "Планктон включает организмы, которые дрейфуют в воде и не могут самостоятельно противостоять течениям.",
+      "weight": 1,
+      "source": "noaa_marine_life"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Меркурий — ближайшая к Солнцу планета.",
+      "weight": 1,
+      "source": "nasa_planets"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Венера имеет очень плотную атмосферу, состоящую преимущественно из углекислого газа.",
+      "weight": 1,
+      "source": "nasa_planets"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Марс называют Красной планетой из-за богатой железом пыли на его поверхности.",
+      "weight": 1,
+      "source": "nasa_planets"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Юпитер — газовый гигант и крупнейшая планета Солнечной системы.",
+      "weight": 1,
+      "source": "nasa_planets"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Сатурн — газовый гигант, окружённый системой колец из льда и каменистых частиц.",
+      "weight": 1,
+      "source": "nasa_planets"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Уран вращается почти на боку относительно плоскости своей орбиты.",
+      "weight": 1,
+      "source": "nasa_planets"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Нептун — самая далёкая от Солнца из восьми признанных планет Солнечной системы.",
+      "weight": 1,
+      "source": "nasa_planets"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Международная космическая станция движется по орбите вокруг Земли.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Астронавты на орбите испытывают состояние микрогравитации, а не полное отсутствие гравитации.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Астероиды — небольшие каменистые или металлические тела, обращающиеся вокруг Солнца.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Кометы содержат лёд, пыль и каменистый материал; при приближении к Солнцу у них может появляться хвост.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Хвост кометы обычно направлен от Солнца под действием солнечного излучения и солнечного ветра.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Метеороид — небольшой каменный или металлический объект в космосе.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Светящийся след метеора возникает, когда космическая частица входит в атмосферу и взаимодействует с газом.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Метеорит — часть космического тела, которая достигла поверхности планеты или другого небесного тела.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Звёзды излучают энергию благодаря термоядерным реакциям в их недрах.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Свет от Солнца достигает Земли примерно за восемь минут.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "space",
+      "text": "Полярные сияния возникают, когда заряженные частицы взаимодействуют с газами верхней атмосферы.",
+      "weight": 1,
+      "source": "nasa_solar_system"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Инерция — свойство тела сохранять состояние покоя или равномерного прямолинейного движения, если результирующая сила равна нулю.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Сила может изменить скорость, направление движения или форму тела.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Трение возникает при взаимодействии соприкасающихся поверхностей и препятствует их относительному скольжению.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Масса характеризует инертность тела, а вес связан с силой, с которой тело действует на опору или подвес.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Плотность вещества равна отношению массы к объёму.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Давление равно силе, распределённой на единицу площади поверхности.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Тепло передаётся от более тёплого тела к более холодному при их тепловом взаимодействии.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Теплопроводность описывает передачу тепловой энергии через вещество.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Металлы обычно хорошо проводят электрический ток благодаря подвижным зарядам.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Резина и сухое дерево обычно являются электрическими изоляторами.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "В электрической цепи ток может течь, когда есть замкнутый путь и источник напряжения.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "В последовательной электрической цепи через все элементы проходит один и тот же ток.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "В параллельной цепи элементы подключены к общим двум узлам и имеют одинаковое напряжение.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Отражение света происходит, когда свет возвращается от поверхности в исходную среду.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Преломление света — изменение направления распространения света при переходе между средами.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Белый свет можно разложить на спектр цветов с помощью призмы.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Чем выше частота звуковой волны, тем выше воспринимаемая высота звука при прочих равных условиях.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "physics",
+      "text": "Эхо возникает, когда звуковая волна отражается от поверхности и возвращается к слушателю.",
+      "weight": 1,
+      "source": "energy_basics"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Периодическая таблица упорядочивает химические элементы по атомному номеру.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Атомный номер элемента равен числу протонов в ядре его атома.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Изотопы одного элемента имеют одинаковое число протонов, но разное число нейтронов.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Электроны имеют отрицательный электрический заряд.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Протоны имеют положительный электрический заряд.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Нейтроны не имеют электрического заряда.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Химическая реакция приводит к перераспределению атомов между веществами.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "При обычной химической реакции атомные ядра не превращаются в ядра других элементов.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Раствор — однородная смесь растворителя и одного или нескольких растворённых веществ.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Соль может растворяться в воде, образуя раствор ионов.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Кислоты в водных растворах увеличивают концентрацию ионов водорода.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Щёлочи в воде дают гидроксид-ионы или принимают протоны в соответствии с определением Бренстеда — Лоури.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Шкала pH используется для характеристики кислотности и щёлочности водного раствора.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Ржавчина образуется при коррозии железа в присутствии воды и кислорода.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "chemistry",
+      "text": "Катализатор изменяет скорость химической реакции, не расходуясь в суммарном уравнении реакции.",
+      "weight": 1,
+      "source": "purdue_chem"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Простое число имеет ровно два положительных делителя: единицу и само себя.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Число 1 не является ни простым, ни составным.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Составное натуральное число имеет больше двух положительных делителей.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Чётное целое число делится на два без остатка.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Нечётное целое число не делится на два без остатка.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Обыкновенная дробь записывается с помощью числителя и знаменателя.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Знаменатель дроби не может быть равен нулю.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Десятичная дробь использует десятичную запятую или точку для записи дробной части числа.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Процент означает одну сотую часть целого.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Среднее арифметическое набора чисел получают, разделив их сумму на количество чисел.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "В евклидовой геометрии сумма внутренних углов треугольника равна 180 градусам.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Прямой угол равен 90 градусам.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Диаметр окружности проходит через её центр и равен двум радиусам.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Координатная плоскость позволяет задавать положение точки парой чисел.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "math",
+      "text": "Уравнение — это равенство, содержащее одно или несколько неизвестных значений.",
+      "weight": 1,
+      "source": "openstax_math"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Процессор выполняет машинные инструкции и управляет работой многих компонентов компьютера.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Операционная система управляет ресурсами компьютера и предоставляет приложениям общие службы.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Программное обеспечение — это программы и связанные с ними данные и инструкции.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Аппаратное обеспечение включает физические компоненты компьютера.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Компьютерная сеть соединяет устройства для обмена данными.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Интернет — глобальная сеть взаимосвязанных компьютерных сетей.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Маршрутизатор пересылает пакеты данных между сетями.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Протокол задаёт правила обмена данными между устройствами или программами.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Шифрование преобразует данные так, чтобы прочитать их без ключа было трудно или невозможно.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "В программировании переменная связывает имя с хранимым значением.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Условный оператор позволяет программе выбирать действие в зависимости от условия.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Цикл в программе повторяет набор инструкций.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Функция объединяет инструкции в именованный блок, который можно вызывать из разных мест программы.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Отладка — процесс поиска и исправления ошибок в программе.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    },
+    {
+      "type": "text",
+      "category": "computing",
+      "text": "Резервная копия помогает восстановить данные после случайного удаления или повреждения.",
+      "weight": 1,
+      "source": "cs_unplugged"
+    }
+  ]
+}
