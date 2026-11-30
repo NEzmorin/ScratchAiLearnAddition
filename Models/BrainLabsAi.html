@@ -2666,10 +2666,17 @@ function createBrain(texts, e, h, c) {
 }
 function extendVocab(brain, texts) {
     const m = brain.model, known = new Set(brain.vocab), counts = new Map();
-    for (const t of texts)
-        for (const tok of (0, exports.tokenize)(t))
-            if (!known.has(tok))
-                counts.set(tok, (counts.get(tok) || 0) + 1);
+    if (texts instanceof Map) {
+        for (const [tok, amount] of texts) {
+            const value = Math.max(0, Number(amount) || 0);
+            if (!known.has(tok) && value > 0) counts.set(tok, value);
+        }
+    }
+    else {
+        for (const t of texts)
+            for (const tok of (0, exports.tokenize)(t))
+                if (!known.has(tok)) counts.set(tok, (counts.get(tok) || 0) + 1);
+    }
     const room = Math.max(0, exports.MAX_VOCAB - brain.vocab.length);
     const additions = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru')).slice(0, room);
     const e = m.embeddingSize, h = m.hiddenSize;
@@ -3301,6 +3308,216 @@ exports.DEFAULT_CONFIG = {
     temperature: 0.7, topK: 20, repPenalty: 1.15, dialogLimit: 10000,
 };
 const IDLE = { running: false, mode: null, done: 0, elapsed: 0, budget: 0, epoch: 1, speed: 0, ema: 0, lr: 0, phase: '', maxSteps: 0 };
+
+const STREAM_MAX_FILES = 100;
+const STREAM_MAX_FILE_BYTES = 512 * 1024 * 1024;
+const STREAM_MAX_TOTAL_BYTES = 1536 * 1024 * 1024;
+const STREAM_MAX_UNIQUE_TOKENS = 50000;
+const STREAM_SAMPLE_PER_TYPE = 60;
+const STREAM_MAX_JSON_BYTES = 16 * 1024 * 1024;
+const yieldToBrowser = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function* readDatasetLines(file) {
+    if (!file || typeof file.stream !== 'function') throw new Error('Для потокового чтения нужен актуальный Chrome или Edge.');
+    const reader = file.stream().getReader();
+    const decoder = new TextDecoder('utf-8');
+    let rest = '';
+    try {
+        while (true) {
+            const part = await reader.read();
+            if (part.done) break;
+            rest += decoder.decode(part.value, { stream: true });
+            if (rest.length > 1024 * 1024 && rest.indexOf('\n') < 0) throw new Error(file.name + ': строка больше 1 МБ.');
+            let at;
+            while ((at = rest.indexOf('\n')) >= 0) {
+                let line = rest.slice(0, at);
+                rest = rest.slice(at + 1);
+                if (line.endsWith('\r')) line = line.slice(0, -1);
+                yield line;
+            }
+        }
+        rest += decoder.decode();
+        if (rest.length) yield rest.endsWith('\r') ? rest.slice(0, -1) : rest;
+    }
+    finally { try { reader.releaseLock(); } catch (_) { } }
+}
+function csvHasOpenQuote(source) {
+    let quoted = false;
+    for (let i = 0; i < source.length; i++) {
+        if (source[i] === '"') {
+            if (quoted && source[i + 1] === '"') { i++; continue; }
+            quoted = !quoted;
+        }
+    }
+    return quoted;
+}
+function parseStreamCsvRow(source, delimiter) {
+    const out = [];
+    let cell = '', quoted = false;
+    for (let i = 0; i < source.length; i++) {
+        const ch = source[i];
+        if (quoted) {
+            if (ch === '"' && source[i + 1] === '"') { cell += '"'; i++; }
+            else if (ch === '"') quoted = false;
+            else cell += ch;
+        }
+        else if (ch === '"' && cell.length === 0) quoted = true;
+        else if (ch === delimiter) { out.push(cell); cell = ''; }
+        else cell += ch;
+    }
+    out.push(cell);
+    return out;
+}
+function detectStreamCsvDelimiter(header, fileName) {
+    if (/\.tsv$/i.test(fileName)) return '\t';
+    const counts = [',', ';', '\t'].map((d) => {
+        let quoted = false, count = 0;
+        for (let i = 0; i < header.length; i++) {
+            if (header[i] === '"') {
+                if (quoted && header[i + 1] === '"') { i++; continue; }
+                quoted = !quoted;
+            }
+            else if (!quoted && header[i] === d) count++;
+        }
+        return { d, count };
+    });
+    counts.sort((a, b) => b.count - a.count);
+    return counts[0].d;
+}
+function streamCsvRecord(row, headers) {
+    const find = (names) => headers.findIndex((x) => names.includes(x));
+    const qi = find(['q', 'question', 'user', 'prompt', 'input', 'instruction']);
+    const ai = find(['a', 'answer', 'assistant', 'response', 'output', 'completion']);
+    const ti = find(['text', 'sentence', 'content', 'body', 'joke']);
+    const yi = find(['type', 'kind', 'record_type']);
+    const ci = find(['category', 'tag', 'label']);
+    const wi = find(['weight', 'priority', 'importance', 'sample_weight']);
+    if (ti >= 0) return brain_1.normalizeItem({ type: yi >= 0 ? row[yi] : 'text', text: row[ti], category: ci >= 0 ? row[ci] : 'text', weight: wi >= 0 ? row[wi] : 1 });
+    if (qi >= 0 && ai >= 0) return brain_1.normalizeItem({ type: yi >= 0 ? row[yi] : 'qa', user: row[qi], assistant: row[ai], category: ci >= 0 ? row[ci] : 'qa', weight: wi >= 0 ? row[wi] : 1 });
+    return null;
+}
+async function* readDatasetFile(file) {
+    const name = String(file.name || '').toLowerCase();
+    const ext = name.slice(name.lastIndexOf('.') + 1);
+    if (ext === 'json') {
+        if (file.size > STREAM_MAX_JSON_BYTES) throw new Error(file.name + ': JSON больше 16 МБ. Используй JSONL или CSV.');
+        const parsed = JSON.parse(await file.text());
+        const items = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.records) ? parsed.records : Array.isArray(parsed?.dialogs) ? parsed.dialogs : [];
+        for (const item of items) { const record = brain_1.normalizeItem(item); if (record) yield record; }
+        return;
+    }
+    if (ext === 'jsonl' || ext === 'ndjson') {
+        for await (const line of readDatasetLines(file)) {
+            if (!line.trim()) continue;
+            try {
+                const item = JSON.parse(line);
+                const record = typeof item === 'string' ? brain_1.normalizeItem({ type: 'text', text: item }) : brain_1.normalizeItem(item);
+                if (record) yield record;
+            }
+            catch (_) { /* Ignore malformed JSONL rows. */ }
+        }
+        return;
+    }
+    if (ext === 'txt') {
+        for await (const line of readDatasetLines(file)) { const record = brain_1.normalizeItem({ type: 'text', text: line }); if (record) yield record; }
+        return;
+    }
+    if (ext === 'csv' || ext === 'tsv') {
+        let header = null, delimiter = ext === 'tsv' ? '\t' : ',', pending = '';
+        for await (const line of readDatasetLines(file)) {
+            pending = pending ? pending + '\n' + line : line;
+            if (pending.length > 1024 * 1024) throw new Error(file.name + ': CSV-запись больше 1 МБ.');
+            if (csvHasOpenQuote(pending)) continue;
+            if (!header) {
+                delimiter = detectStreamCsvDelimiter(pending, file.name);
+                header = parseStreamCsvRow(pending, delimiter).map((x) => x.trim().toLowerCase().replace(/^["']|["']$/g, ''));
+            }
+            else { const record = streamCsvRecord(parseStreamCsvRow(pending, delimiter), header); if (record) yield record; }
+            pending = '';
+        }
+        if (pending.trim()) {
+            if (!header) {
+                delimiter = detectStreamCsvDelimiter(pending, file.name);
+                header = parseStreamCsvRow(pending, delimiter).map((x) => x.trim().toLowerCase().replace(/^["']|["']$/g, ''));
+            }
+            else { const record = streamCsvRecord(parseStreamCsvRow(pending, delimiter), header); if (record) yield record; }
+        }
+        return;
+    }
+    throw new Error('Неподдерживаемый формат: ' + file.name);
+}
+async function scanDatasetFiles(files, memoryRecords, onProgress) {
+    const tokenCounts = new Map(), samples = { text: [], qa: [], edge: [] };
+    const seen = { text: 0, qa: 0, edge: 0 }, counts = { text: 0, qa: 0, edge: 0 };
+    let records = 0, processedBytes = 0, lastYield = 0;
+    const consume = async (record) => {
+        if (!record) return;
+        const type = ['text', 'qa', 'edge'].includes(record.type) ? record.type : 'text';
+        counts[type]++; records++; seen[type]++;
+        const sample = samples[type];
+        if (sample.length < STREAM_SAMPLE_PER_TYPE) sample.push(record);
+        else { const pick = Math.floor(Math.random() * seen[type]); if (pick < STREAM_SAMPLE_PER_TYPE) sample[pick] = record; }
+        for (const token of brain_1.tokenize(brain_1.recordText(record))) {
+            if (tokenCounts.has(token)) tokenCounts.set(token, tokenCounts.get(token) + 1);
+            else if (tokenCounts.size < STREAM_MAX_UNIQUE_TOKENS) tokenCounts.set(token, 1);
+        }
+        if (records - lastYield >= 500) {
+            lastYield = records;
+            if (onProgress) onProgress({ records, counts: { ...counts }, processedBytes });
+            await yieldToBrowser();
+        }
+    };
+    for (const record of memoryRecords || []) await consume(record);
+    for (const file of files) {
+        for await (const record of readDatasetFile(file)) await consume(record);
+        processedBytes += Number(file.size) || 0;
+        if (onProgress) onProgress({ records, counts: { ...counts }, processedBytes });
+        await yieldToBrowser();
+    }
+    if (onProgress) onProgress({ records, counts: { ...counts }, processedBytes, done: true });
+    if (!records) throw new Error('В выбранной папке не нашлось подходящих записей.');
+    const trainRecords = [], valRecords = [];
+    let seed = 0x51a7c0de;
+    const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+    for (const type of ['text', 'qa', 'edge']) {
+        const pool = samples[type].slice();
+        for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+        const validationCount = pool.length >= 5 ? Math.max(1, Math.floor(pool.length * 0.2)) : 0;
+        pool.forEach((record, index) => (index < validationCount ? valRecords : trainRecords).push(record));
+    }
+    return { tokenCounts, trainRecords, valRecords, counts, records, processedBytes };
+}
+function createFolderTrainingCursor(brain, files, memoryRecords) {
+    const factories = files.map((file) => () => readDatasetFile(file)[Symbol.asyncIterator]());
+    if (memoryRecords && memoryRecords.length) factories.push(() => memoryRecords[Symbol.iterator]());
+    let iterators = [], active = 0, fileIndex = 0, completed = 0, hadAny = false, queue = [];
+    const reset = () => { iterators = factories.map((make) => make()); active = iterators.length; fileIndex = 0; hadAny = false; };
+    reset();
+    const nextRecord = async () => {
+        while (active > 0) {
+            const index = fileIndex; fileIndex = (fileIndex + 1) % iterators.length;
+            const iterator = iterators[index];
+            if (!iterator) continue;
+            const part = await iterator.next();
+            if (part.done) { iterators[index] = null; active--; continue; }
+            hadAny = true; return part.value;
+        }
+        if (hadAny) { completed++; reset(); return nextRecord(); }
+        return null;
+    };
+    return {
+        get completed() { return completed; },
+        async next() {
+            while (!queue.length) {
+                const record = await nextRecord();
+                if (!record) return null;
+                queue = brain_1.makeExamples(brain, [record]).examples;
+            }
+            return queue.shift() || null;
+        },
+    };
+}
+
 function useLab() {
     const brainRef = (0, react_1.useRef)(null);
     const [, setVer] = (0, react_1.useState)(0);
@@ -3321,6 +3538,8 @@ function useLab() {
     const dirtyRef = (0, react_1.useRef)(true);
     const prepRef = (0, react_1.useRef)(null);
     const [prepInfo, setPrepInfo] = (0, react_1.useState)(null);
+    const [folderInfo, setFolderInfo] = (0, react_1.useState)(null);
+    const [folderScanning, setFolderScanning] = (0, react_1.useState)(false);
     const bestRef = (0, react_1.useRef)(null);
     const [bestInfo, setBestInfo] = (0, react_1.useState)(null);
     const [live, setLive] = (0, react_1.useState)([]);
@@ -3350,7 +3569,7 @@ function useLab() {
         } }).catch(() => { });
     }, []);
     /* ---------- данные ---------- */
-    const markDirty = () => { dirtyRef.current = true; prepRef.current = null; setPrepInfo(null); };
+    const markDirty = () => { dirtyRef.current = true; prepRef.current = null; setPrepInfo(null); setFolderInfo(null); };
     const setRecords = (0, react_1.useCallback)((r) => {
         recordsRef.current = r;
         setRecordsState(r);
@@ -3414,6 +3633,72 @@ function useLab() {
         const b = (0, brain_1.createBrain)(texts, c.embed, c.hidden, c.context);
         adoptBrain(b, 'Создан новый мозг с нуля: ' + b.vocab.length + ' токенов, emb ' + b.model.embeddingSize + ', hidden ' + b.model.hiddenSize + ', контекст ' + b.model.contextSize);
     }, [adoptBrain]);
+
+    const prepareFolderFiles = (0, react_1.useCallback)(async (fileList) => {
+        const brain = brainRef.current;
+        if (!brain) return notify('Сначала создай или загрузи мозг', 'error');
+        if (runningRef.current || folderScanning) return notify('Сейчас уже выполняется другая операция', 'warn');
+        const allFiles = Array.from(fileList || []);
+        const files = allFiles.filter((file) => /\.(csv|tsv|txt|jsonl|ndjson|json)$/i.test(file.name || ''));
+        if (!files.length) return notify('Нужны файлы CSV, TSV, TXT, JSONL или небольшой JSON', 'error');
+        if (files.length > STREAM_MAX_FILES) return notify('Максимум 100 файлов за один раз', 'error');
+        const tooLarge = files.find((file) => file.size > STREAM_MAX_FILE_BYTES);
+        if (tooLarge) return notify(tooLarge.name + ' больше 512 МБ. Разбей его на части.', 'error');
+        const totalBytes = files.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
+        if (totalBytes > STREAM_MAX_TOTAL_BYTES) return notify('Общий размер больше 1,5 ГБ за один запуск сканирования', 'error');
+        setFolderScanning(true); setFolderInfo(null); prepRef.current = null; setPrepInfo(null);
+        log('Потоковое сканирование: ' + files.length + ' файлов · ' + (totalBytes / 1048576).toFixed(1) + ' МБ.', 'info');
+        try {
+            const memoryRecords = recordsRef.current;
+            const scan = await scanDatasetFiles(files, memoryRecords, (info) => {
+                setFolderInfo({ scanning: true, files: files.length, records: info.records, bytes: totalBytes, processedBytes: info.processedBytes, counts: info.counts });
+            });
+            const vocab = brain_1.extendVocab(brain, scan.tokenCounts);
+            const tr = brain_1.makeExamples(brain, scan.trainRecords);
+            const va = brain_1.makeExamples(brain, scan.valRecords);
+            const trainExamples = tr.examples.slice(0, 1800), valExamples = va.examples.slice(0, 1800);
+            if (!trainExamples.length) throw new Error('Нет учебных примеров в выбранных файлах');
+            prepRef.current = { trainGroups: [], trainExamples, valExamples, streamFiles: files, memoryRecords };
+            const totalTokens = tr.totalTokens + va.totalTokens, unknown = tr.unknown + va.unknown;
+            brain.training.loss = brain_1.evaluate(brain, trainExamples, 400);
+            brain.training.validationLoss = valExamples.length ? brain_1.evaluate(brain, valExamples, 800) : 0;
+            if (valExamples.length) {
+                bestRef.current = { json: JSON.stringify(brain), val: brain.training.validationLoss, score: null, step: brain.training.steps };
+                setBestInfo({ val: brain.training.validationLoss, score: null, step: brain.training.steps });
+            }
+            else { bestRef.current = null; setBestInfo(null); }
+            dirtyRef.current = false;
+            setPrepInfo({
+                train: trainExamples.length, val: valExamples.length,
+                trainRecords: scan.records - scan.valRecords.length, valRecords: scan.valRecords.length,
+                oov: totalTokens ? unknown / totalTokens : 0, counts: scan.counts, vocabAdded: vocab.added,
+            });
+            setFolderInfo({
+                scanning: false, files: files.length, records: scan.records, bytes: totalBytes,
+                counts: scan.counts, vocabAdded: vocab.added,
+                formats: Array.from(new Set(files.map((file) => (file.name.split('.').pop() || '').toUpperCase()))).join(', '),
+            });
+            log('Готов потоковый источник: ' + scan.records.toLocaleString('ru-RU') + ' записей; в памяти остаются словарь и контрольная выборка. Словарь +' + vocab.added + '.', 'ok');
+            notify('Папка подготовлена. При обучении файлы будут читаться постепенно.', 'ok');
+            bump();
+        }
+        catch (error) {
+            prepRef.current = null; dirtyRef.current = true; setFolderInfo(null);
+            notify('Не удалось подготовить папку: ' + (error?.message || String(error)), 'error');
+        }
+        finally { setFolderScanning(false); }
+    }, [folderScanning, log, notify]);
+    const chooseDatasetFolder = (0, react_1.useCallback)(() => {
+        if (runningRef.current || folderScanning) return notify('Сначала останови текущую операцию', 'warn');
+        if (typeof document === 'undefined') return notify('Выбор папки недоступен', 'error');
+        const input = document.createElement('input');
+        input.type = 'file'; input.multiple = true;
+        input.setAttribute('webkitdirectory', ''); input.setAttribute('directory', '');
+        input.accept = '.csv,.tsv,.txt,.jsonl,.ndjson,.json';
+        input.onchange = () => { void prepareFolderFiles(Array.from(input.files || [])); };
+        input.click();
+    }, [folderScanning, notify, prepareFolderFiles]);
+
     /* ---------- подготовка ---------- */
     const prepare = (0, react_1.useCallback)(() => {
         const brain = brainRef.current;
@@ -3530,7 +3815,9 @@ function useLab() {
         const maxSteps = (0, brain_1.clamp)(Math.floor(cfg.maxSteps) || 1, 1, 1e8);
         const evalEvery = (0, brain_1.clamp)(Math.floor(cfg.evalEvery) || 500, 50, 1e6);
         const scratch = (0, brain_1.makeScratch)(brain);
-        const cursor = (0, brain_1.makeCursor)(prep.trainGroups);
+        const cursor = prep.streamFiles
+            ? createFolderTrainingCursor(brain, prep.streamFiles, prep.memoryRecords || [])
+            : (0, brain_1.makeCursor)(prep.trainGroups);
         const dr = { cur: null };
         let lr = (0, brain_1.clamp)(cfg.lr, 1e-6, 0.1);
         let done = 0, ema = 0, emaN = 0, staleChecks = 0, checks = 0, lastEvalDone = 0, lrStale = 0, reason = '', lastScoreAvg = null;
@@ -3625,7 +3912,9 @@ function useLab() {
                 }
                 const sliceStart = performance.now();
                 for (let n = 0; n < 200 && done < maxSteps; n++) {
-                    const ex = dr.cur && Math.random() < cfg.drillProb ? dr.cur.next() : cursor.next();
+                    const ex = dr.cur && Math.random() < cfg.drillProb
+                        ? dr.cur.next()
+                        : prep.streamFiles ? await cursor.next() : cursor.next();
                     if (!ex)
                         break;
                     const loss = (0, brain_1.trainStep)(brain, ex, lr, scratch);
@@ -3775,6 +4064,7 @@ function useLab() {
         brain: brainRef.current, config, setConfig, records, cases, setCases, caseResults, caseSummary, prepInfo, bestInfo,
         live, evals, progress, logs, setLogs, toast, hasAutosave, autosaveAt,
         importFile, importText, addRecord, removeRecord, clearRecords, setRecords, loadDemoData,
+        chooseDatasetFolder, folderInfo, folderScanning,
         loadBrainFile, createNew, prepare, checkNow, run, stop, downloadBrain, downloadBest, restoreBest, restoreAutosave,
         applyPrompt, ask, fixAnswer, pickCasesFromData, quickStart, resetHistory, notify,
         dirty: dirtyRef.current,
@@ -3960,7 +4250,7 @@ function DataTab({ lab }) {
         }
         setForm({ ...form, user: '', assistant: '', text: '' });
     };
-    return ((0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-5", children: [(0, jsx_runtime_1.jsxs)("div", { className: "space-y-5 lg:col-span-3", children: [(0, jsx_runtime_1.jsxs)(ui_1.Card, { title: "\u0418\u043C\u043F\u043E\u0440\u0442 \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0430", subtitle: "JSON-\u043C\u0430\u0441\u0441\u0438\u0432 / {records|dialogs} / CSV / TSV (type, text, user/assistant \u0438\u043B\u0438 q/a, weight)", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.FileJson, { className: "h-4 w-4" }), right: (0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "secondary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Sparkles, { className: "h-4 w-4" }), onClick: lab.loadDemoData, children: "\u0414\u0435\u043C\u043E-\u0434\u0430\u043D\u043D\u044B\u0435" }), children: [(0, jsx_runtime_1.jsx)(ui_1.Dropzone, { accept: ".json,.csv,.tsv,text/csv,text/tab-separated-values,application/json", title: "\u041F\u0435\u0440\u0435\u0442\u0430\u0449\u0438 \u0444\u0430\u0439\u043B \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0430 \u0438\u043B\u0438 \u043D\u0430\u0436\u043C\u0438", hint: ".json \u00B7 .csv \u00B7 .tsv", onFile: (f) => lab.importFile(f, append) }), (0, jsx_runtime_1.jsxs)("div", { className: "mt-3 grid gap-3 sm:grid-cols-2", children: [(0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u041C\u0430\u043A\u0441\u0438\u043C\u0443\u043C \u0437\u0430\u043F\u0438\u0441\u0435\u0439", value: lab.config.dialogLimit, min: 1, max: 125000, onChange: (v) => lab.setConfig({ dialogLimit: v }) }), (0, jsx_runtime_1.jsx)("div", { className: "flex items-end", children: (0, jsx_runtime_1.jsx)(ui_1.Toggle, { checked: append, onChange: setAppend, label: "\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0442\u044C \u043A \u0442\u0435\u043A\u0443\u0449\u0438\u043C", hint: "\u0418\u043D\u0430\u0447\u0435 \u0434\u0430\u0442\u0430\u0441\u0435\u0442 \u0431\u0443\u0434\u0435\u0442 \u0437\u0430\u043C\u0435\u043D\u0451\u043D" }) })] }), (0, jsx_runtime_1.jsx)("textarea", { className: ui_1.inputCls + ' mt-3 min-h-[90px] resize-y font-mono text-xs', value: raw, onChange: (e) => setRaw(e.target.value), placeholder: 'Или вставь JSON/CSV:\n[{"type":"qa","user":"Привет","assistant":"Привет!"}]' }), (0, jsx_runtime_1.jsx)("div", { className: "mt-2 flex gap-2", children: (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", disabled: !raw.trim(), onClick: () => { lab.importText(raw, 'текстового поля', append); setRaw(''); }, children: "\u0418\u043C\u043F\u043E\u0440\u0442\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0432\u0441\u0442\u0430\u0432\u043B\u0435\u043D\u043D\u043E\u0435" }) })] }), (0, jsx_runtime_1.jsxs)(ui_1.Card, { title: "\u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C \u0432\u0440\u0443\u0447\u043D\u0443\u044E", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Plus, { className: "h-4 w-4" }), subtitle: "\u0412\u0435\u0441 (0.25\u20135) \u043F\u043E\u0432\u044B\u0448\u0430\u0435\u0442 \u0447\u0430\u0441\u0442\u043E\u0442\u0443 \u0440\u0435\u0434\u043A\u0438\u0445 \u043F\u0440\u0438\u043C\u0435\u0440\u043E\u0432", children: [(0, jsx_runtime_1.jsx)("div", { className: "mb-3 flex gap-1.5", children: ['qa', 'text', 'edge'].map((t) => ((0, jsx_runtime_1.jsx)("button", { onClick: () => setForm({ ...form, type: t }), className: (0, cn_1.cn)('rounded-lg px-3 py-1.5 text-xs font-semibold transition', form.type === t ? 'bg-indigo-500 text-white' : 'bg-white/[0.06] text-slate-300 hover:bg-white/10'), children: t === 'qa' ? 'Вопрос → ответ' : t === 'text' ? 'Просто текст' : 'Сложная ситуация' }, t))) }), form.type === 'text' ? ((0, jsx_runtime_1.jsx)("textarea", { className: ui_1.inputCls + ' min-h-[70px]', placeholder: "\u0421\u043E\u0431\u0430\u043A\u0430 \u2014 \u0434\u043E\u043C\u0430\u0448\u043D\u0435\u0435 \u0436\u0438\u0432\u043E\u0442\u043D\u043E\u0435.", value: form.text, onChange: (e) => setForm({ ...form, text: e.target.value }) })) : ((0, jsx_runtime_1.jsxs)("div", { className: "grid gap-2 sm:grid-cols-2", children: [(0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls, placeholder: "\u0421\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F", value: form.user, onChange: (e) => setForm({ ...form, user: e.target.value }) }), (0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls, placeholder: "\u041E\u0442\u0432\u0435\u0442 \u0430\u0441\u0441\u0438\u0441\u0442\u0435\u043D\u0442\u0430", value: form.assistant, onChange: (e) => setForm({ ...form, assistant: e.target.value }), onKeyDown: (e) => e.key === 'Enter' && submit() })] })), (0, jsx_runtime_1.jsxs)("div", { className: "mt-3 flex items-end gap-3", children: [(0, jsx_runtime_1.jsx)(ui_1.NumField, { className: "w-28", label: "\u0412\u0435\u0441", value: form.weight, min: 0.25, max: 5, step: 0.25, onChange: (v) => setForm({ ...form, weight: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Plus, { className: "h-4 w-4" }), onClick: submit, children: "\u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C" })] })] }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: `Записи (${shown.length.toLocaleString('ru-RU')})`, icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Database, { className: "h-4 w-4" }), pad: false, right: (0, jsx_runtime_1.jsxs)("div", { className: "flex gap-2 p-5 pb-0", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "ghost", disabled: !n, onClick: () => (0, storage_1.downloadText)(JSON.stringify(lab.records.map(({ id: _i, ...r }) => r), null, 1), 'dataset.json'), children: "\u042D\u043A\u0441\u043F\u043E\u0440\u0442" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "danger", disabled: !n, icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Trash2, { className: "h-3.5 w-3.5" }), onClick: () => confirm('Удалить все записи?') && lab.clearRecords(), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C" })] }), children: (0, jsx_runtime_1.jsxs)("div", { className: "p-5 pt-4", children: [(0, jsx_runtime_1.jsxs)("div", { className: "mb-3 flex flex-wrap items-center gap-2", children: [(0, jsx_runtime_1.jsxs)("div", { className: "relative min-w-[160px] flex-1", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Search, { className: "absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" }), (0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls + ' pl-9', placeholder: "\u041F\u043E\u0438\u0441\u043A \u043F\u043E \u0437\u0430\u043F\u0438\u0441\u044F\u043C\u2026", value: q, onChange: (e) => setQ(e.target.value) })] }), ['all', 'text', 'qa', 'edge'].map((t) => ((0, jsx_runtime_1.jsx)("button", { onClick: () => setFilter(t), className: (0, cn_1.cn)('rounded-lg px-2.5 py-1.5 text-xs font-semibold', filter === t ? 'bg-indigo-500 text-white' : 'bg-white/[0.06] text-slate-300 hover:bg-white/10'), children: t === 'all' ? 'Все' : TYPE_META[t].label }, t)))] }), n === 0 ? ((0, jsx_runtime_1.jsx)("div", { className: "rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-400", children: "\u0414\u0430\u0442\u0430\u0441\u0435\u0442 \u043F\u0443\u0441\u0442. \u0417\u0430\u0433\u0440\u0443\u0437\u0438 \u0444\u0430\u0439\u043B, \u0434\u043E\u0431\u0430\u0432\u044C \u0437\u0430\u043F\u0438\u0441\u044C \u0432\u0440\u0443\u0447\u043D\u0443\u044E \u0438\u043B\u0438 \u043D\u0430\u0436\u043C\u0438 \u00AB\u0414\u0435\u043C\u043E-\u0434\u0430\u043D\u043D\u044B\u0435\u00BB." })) : ((0, jsx_runtime_1.jsxs)("div", { className: "max-h-[420px] space-y-1.5 overflow-auto pr-1", children: [shown.slice(0, limit).map((r) => ((0, jsx_runtime_1.jsxs)("div", { className: "group flex items-start gap-3 rounded-xl bg-white/[0.035] px-3 py-2 text-sm hover:bg-white/[0.07]", children: [(0, jsx_runtime_1.jsx)(ui_1.Badge, { tone: TYPE_META[r.type].tone, className: "mt-0.5 shrink-0", children: TYPE_META[r.type].label }), (0, jsx_runtime_1.jsx)("div", { className: "min-w-0 flex-1", children: r.type === 'text' ? (0, jsx_runtime_1.jsx)("div", { className: "text-slate-200", children: r.text }) : ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("div", { className: "text-slate-300", children: [(0, jsx_runtime_1.jsx)("span", { className: "text-slate-500", children: "Q:" }), " ", r.user] }), (0, jsx_runtime_1.jsxs)("div", { className: "text-slate-200", children: [(0, jsx_runtime_1.jsx)("span", { className: "text-slate-500", children: "A:" }), " ", r.assistant] })] })) }), r.weight !== 1 && (0, jsx_runtime_1.jsxs)(ui_1.Badge, { tone: "yellow", className: "shrink-0", children: ["\u00D7", r.weight] }), (0, jsx_runtime_1.jsx)("button", { onClick: () => lab.removeRecord(r.id), className: "shrink-0 rounded-md p-1 text-slate-500 opacity-0 transition hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100", children: (0, jsx_runtime_1.jsx)(lucide_react_1.Trash2, { className: "h-4 w-4" }) })] }, r.id))), shown.length > limit && (0, jsx_runtime_1.jsxs)(ui_1.Button, { variant: "ghost", size: "sm", className: "w-full", onClick: () => setLimit(limit + 100), children: ["\u041F\u043E\u043A\u0430\u0437\u0430\u0442\u044C \u0435\u0449\u0451 (\u043E\u0441\u0442\u0430\u043B\u043E\u0441\u044C ", shown.length - limit, ")"] })] }))] }) })] }), (0, jsx_runtime_1.jsxs)("div", { className: "space-y-5 lg:col-span-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u0421\u043E\u0441\u0442\u0430\u0432 \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0430", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BarChart3, { className: "h-4 w-4" }), subtitle: "\u041D\u0430\u0432\u0435\u0434\u0438 \u043D\u0430 \u0441\u0435\u0433\u043C\u0435\u043D\u0442, \u0447\u0442\u043E\u0431\u044B \u0443\u0432\u0438\u0434\u0435\u0442\u044C \u0434\u043E\u043B\u044E", children: (0, jsx_runtime_1.jsxs)("div", { className: "flex items-center gap-5", children: [(0, jsx_runtime_1.jsx)(Charts_1.Donut, { centerLabel: "\u0437\u0430\u043F\u0438\u0441\u0435\u0439", items: [{ label: 'Текст', value: counts.text, color: '#818cf8' }, { label: 'Q&A', value: counts.qa, color: '#34d399' }, { label: 'Edge', value: counts.edge, color: '#fb7185' }] }), (0, jsx_runtime_1.jsxs)("div", { className: "space-y-1.5 text-xs text-slate-300", children: [['text', 'qa', 'edge'].map((t) => ((0, jsx_runtime_1.jsxs)("div", { className: "flex items-center gap-2", children: [(0, jsx_runtime_1.jsx)("i", { className: "h-2.5 w-2.5 rounded-full", style: { background: TYPE_META[t].color } }), TYPE_META[t].label, ": ", (0, jsx_runtime_1.jsx)("b", { className: "text-white", children: counts[t] }), " ", (0, jsx_runtime_1.jsxs)("span", { className: "text-slate-500", children: ["(", pct(t).toFixed(0), "%)"] })] }, t))), (0, jsx_runtime_1.jsx)("div", { className: (0, cn_1.cn)('pt-1 text-[11px]', targetOk ? 'text-emerald-400' : 'text-amber-400'), children: n ? (targetOk ? '✓ Близко к цели 45/45/10' : 'Цель 45/45/10 — опционально') : '' })] })] }) }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u0427\u0430\u0441\u0442\u044B\u0435 \u0442\u043E\u043A\u0435\u043D\u044B", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BarChart3, { className: "h-4 w-4" }), subtitle: "\u0422\u043E\u043F-12 \u0441\u043B\u043E\u0432 \u0432 \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0435", children: top.length ? (0, jsx_runtime_1.jsx)(Charts_1.BarList, { items: top, color: "#818cf8" }) : (0, jsx_runtime_1.jsx)("div", { className: "text-sm text-slate-500", children: "\u041D\u0435\u0442 \u0434\u0430\u043D\u043D\u044B\u0445" }) }), (0, jsx_runtime_1.jsxs)(ui_1.Card, { title: "\u041F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0430 \u0434\u0430\u043D\u043D\u044B\u0445", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Wand2, { className: "h-4 w-4" }), subtitle: "\u0420\u0430\u0441\u0448\u0438\u0440\u044F\u0435\u0442 \u0441\u043B\u043E\u0432\u0430\u0440\u044C \u043C\u043E\u0437\u0433\u0430 \u0438 \u0441\u0442\u0440\u043E\u0438\u0442 train/val \u043F\u0440\u0438\u043C\u0435\u0440\u044B. \u0417\u0430\u043F\u0443\u0441\u043A\u0430\u0435\u0442\u0441\u044F \u0430\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438 \u043F\u0435\u0440\u0435\u0434 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u0435\u043C.", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", disabled: !lab.brain || !n, icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Wand2, { className: "h-4 w-4" }), onClick: () => lab.prepare(), children: "\u0420\u0430\u0441\u0448\u0438\u0440\u0438\u0442\u044C \u0441\u043B\u043E\u0432\u0430\u0440\u044C \u0438 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u0438\u0442\u044C" }), !lab.brain && (0, jsx_runtime_1.jsx)("p", { className: "mt-2 text-xs text-amber-400", children: "\u0421\u043D\u0430\u0447\u0430\u043B\u0430 \u0441\u043E\u0437\u0434\u0430\u0439 \u0438\u043B\u0438 \u0437\u0430\u0433\u0440\u0443\u0437\u0438 \u043C\u043E\u0437\u0433 (\u0432\u043A\u043B\u0430\u0434\u043A\u0430 \u00AB\u041C\u043E\u0437\u0433\u00BB)." }), p ? ((0, jsx_runtime_1.jsxs)("div", { className: "mt-4 space-y-2 text-sm", children: [(0, jsx_runtime_1.jsxs)("div", { className: "flex items-center gap-2 text-emerald-400", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.CheckCircle2, { className: "h-4 w-4" }), "\u0414\u0430\u043D\u043D\u044B\u0435 \u0433\u043E\u0442\u043E\u0432\u044B \u043A \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u044E"] }), (0, jsx_runtime_1.jsxs)("div", { className: "grid grid-cols-2 gap-2 text-xs", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.05] p-2.5", children: [(0, jsx_runtime_1.jsx)("div", { className: "text-slate-400", children: "Train-\u043F\u0440\u0438\u043C\u0435\u0440\u043E\u0432" }), (0, jsx_runtime_1.jsx)("b", { className: "text-white", children: p.train.toLocaleString('ru-RU') })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.05] p-2.5", children: [(0, jsx_runtime_1.jsx)("div", { className: "text-slate-400", children: "Val-\u043F\u0440\u0438\u043C\u0435\u0440\u043E\u0432" }), (0, jsx_runtime_1.jsx)("b", { className: "text-white", children: p.val.toLocaleString('ru-RU') })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.05] p-2.5", children: [(0, jsx_runtime_1.jsx)("div", { className: "text-slate-400", children: "\u041D\u043E\u0432\u044B\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432" }), (0, jsx_runtime_1.jsxs)("b", { className: "text-white", children: ["+", p.vocabAdded] })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.05] p-2.5", children: [(0, jsx_runtime_1.jsx)("div", { className: "text-slate-400", children: "\u041D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u044B\u0435 (OOV)" }), (0, jsx_runtime_1.jsxs)("b", { className: p.oov > 0.1 ? 'text-amber-300' : 'text-white', children: [(p.oov * 100).toFixed(1), "%"] })] })] })] })) : n > 0 && lab.brain ? (0, jsx_runtime_1.jsx)("p", { className: "mt-3 text-xs text-slate-400", children: "\u0414\u0430\u043D\u043D\u044B\u0435 \u0438\u0437\u043C\u0435\u043D\u0438\u043B\u0438\u0441\u044C \u2014 \u0431\u0443\u0434\u0443\u0442 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043B\u0435\u043D\u044B \u0430\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438 \u043F\u0440\u0438 \u0441\u0442\u0430\u0440\u0442\u0435 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u044F." }) : null] })] })] }));
+    return ((0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-5", children: [(0, jsx_runtime_1.jsxs)("div", { className: "space-y-5 lg:col-span-3", children: [(0, jsx_runtime_1.jsxs)(ui_1.Card, { title: "\u0418\u043C\u043F\u043E\u0440\u0442 \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0430", subtitle: "JSON-\u043C\u0430\u0441\u0441\u0438\u0432 / {records|dialogs} / CSV / TSV (type, text, user/assistant \u0438\u043B\u0438 q/a, weight)", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.FileJson, { className: "h-4 w-4" }), right: (0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "secondary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Sparkles, { className: "h-4 w-4" }), onClick: lab.loadDemoData, children: "\u0414\u0435\u043C\u043E-\u0434\u0430\u043D\u043D\u044B\u0435" }), children: [(0, jsx_runtime_1.jsx)(ui_1.Dropzone, { accept: ".json,.csv,.tsv,text/csv,text/tab-separated-values,application/json", title: "\u041F\u0435\u0440\u0435\u0442\u0430\u0449\u0438 \u0444\u0430\u0439\u043B \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0430 \u0438\u043B\u0438 \u043D\u0430\u0436\u043C\u0438", hint: ".json \u00B7 .csv \u00B7 .tsv", onFile: (f) => lab.importFile(f, append) }), (0, jsx_runtime_1.jsxs)("div", { className: "mt-3 rounded-xl border border-cyan-400/20 bg-cyan-500/[0.04] p-3 space-y-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", size: "sm", disabled: lab.folderScanning, onClick: lab.chooseDatasetFolder, children: lab.folderScanning ? "\u0421\u043A\u0430\u043D\u0438\u0440\u0443\u044E \u043F\u0430\u043F\u043A\u0443..." : "\u0412\u044B\u0431\u0440\u0430\u0442\u044C \u043F\u0430\u043F\u043A\u0443 \u0441 \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0430\u043C\u0438" }), lab.folderInfo ? (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-cyan-200", children: [lab.folderInfo.scanning ? "\u0421\u043A\u0430\u043D\u0438\u0440\u043E\u0432\u0430\u043D\u0438\u0435: " : "\u041F\u043E\u0442\u043E\u043A\u043E\u0432\u044B\u0439 \u043A\u043E\u0440\u043F\u0443\u0441: ", lab.folderInfo.records.toLocaleString("ru-RU"), " \u0437\u0430\u043F\u0438\u0441\u0435\u0439 \u00B7 ", lab.folderInfo.files, " \u0444\u0430\u0439\u043B\u043E\u0432", lab.folderInfo.formats ? " \u00B7 " + lab.folderInfo.formats : "", lab.folderInfo.scanning ? " \u00B7 " + (lab.folderInfo.processedBytes / 1048576).toFixed(1) + "/" + (lab.folderInfo.bytes / 1048576).toFixed(1) + " \u041C\u0411" : " \u00B7 \u0441\u043B\u043E\u0432\u0430\u0440\u044C +" + lab.folderInfo.vocabAdded] }) : (0, jsx_runtime_1.jsx)("p", { className: "text-xs text-slate-400", children: "\u0427\u0438\u0442\u0430\u0435\u0442 CSV/TSV/JSONL/TXT \u043F\u043E\u0442\u043E\u043A\u043E\u043C. \u0412 \u043F\u0430\u043C\u044F\u0442\u044C \u043D\u0435 \u0437\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u0442\u0441\u044F \u0432\u0435\u0441\u044C \u043A\u043E\u0440\u043F\u0443\u0441." })] }), (0, jsx_runtime_1.jsxs)("div", { className: "mt-3 grid gap-3 sm:grid-cols-2", children: [(0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u041C\u0430\u043A\u0441\u0438\u043C\u0443\u043C \u0437\u0430\u043F\u0438\u0441\u0435\u0439", value: lab.config.dialogLimit, min: 1, max: 125000, onChange: (v) => lab.setConfig({ dialogLimit: v }) }), (0, jsx_runtime_1.jsx)("div", { className: "flex items-end", children: (0, jsx_runtime_1.jsx)(ui_1.Toggle, { checked: append, onChange: setAppend, label: "\u0414\u043E\u0431\u0430\u0432\u043B\u044F\u0442\u044C \u043A \u0442\u0435\u043A\u0443\u0449\u0438\u043C", hint: "\u0418\u043D\u0430\u0447\u0435 \u0434\u0430\u0442\u0430\u0441\u0435\u0442 \u0431\u0443\u0434\u0435\u0442 \u0437\u0430\u043C\u0435\u043D\u0451\u043D" }) })] }), (0, jsx_runtime_1.jsx)("textarea", { className: ui_1.inputCls + ' mt-3 min-h-[90px] resize-y font-mono text-xs', value: raw, onChange: (e) => setRaw(e.target.value), placeholder: 'Или вставь JSON/CSV:\n[{"type":"qa","user":"Привет","assistant":"Привет!"}]' }), (0, jsx_runtime_1.jsx)("div", { className: "mt-2 flex gap-2", children: (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", disabled: !raw.trim(), onClick: () => { lab.importText(raw, 'текстового поля', append); setRaw(''); }, children: "\u0418\u043C\u043F\u043E\u0440\u0442\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u0432\u0441\u0442\u0430\u0432\u043B\u0435\u043D\u043D\u043E\u0435" }) })] }), (0, jsx_runtime_1.jsxs)(ui_1.Card, { title: "\u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u0437\u0430\u043F\u0438\u0441\u044C \u0432\u0440\u0443\u0447\u043D\u0443\u044E", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Plus, { className: "h-4 w-4" }), subtitle: "\u0412\u0435\u0441 (0.25\u20135) \u043F\u043E\u0432\u044B\u0448\u0430\u0435\u0442 \u0447\u0430\u0441\u0442\u043E\u0442\u0443 \u0440\u0435\u0434\u043A\u0438\u0445 \u043F\u0440\u0438\u043C\u0435\u0440\u043E\u0432", children: [(0, jsx_runtime_1.jsx)("div", { className: "mb-3 flex gap-1.5", children: ['qa', 'text', 'edge'].map((t) => ((0, jsx_runtime_1.jsx)("button", { onClick: () => setForm({ ...form, type: t }), className: (0, cn_1.cn)('rounded-lg px-3 py-1.5 text-xs font-semibold transition', form.type === t ? 'bg-indigo-500 text-white' : 'bg-white/[0.06] text-slate-300 hover:bg-white/10'), children: t === 'qa' ? 'Вопрос → ответ' : t === 'text' ? 'Просто текст' : 'Сложная ситуация' }, t))) }), form.type === 'text' ? ((0, jsx_runtime_1.jsx)("textarea", { className: ui_1.inputCls + ' min-h-[70px]', placeholder: "\u0421\u043E\u0431\u0430\u043A\u0430 \u2014 \u0434\u043E\u043C\u0430\u0448\u043D\u0435\u0435 \u0436\u0438\u0432\u043E\u0442\u043D\u043E\u0435.", value: form.text, onChange: (e) => setForm({ ...form, text: e.target.value }) })) : ((0, jsx_runtime_1.jsxs)("div", { className: "grid gap-2 sm:grid-cols-2", children: [(0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls, placeholder: "\u0421\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F", value: form.user, onChange: (e) => setForm({ ...form, user: e.target.value }) }), (0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls, placeholder: "\u041E\u0442\u0432\u0435\u0442 \u0430\u0441\u0441\u0438\u0441\u0442\u0435\u043D\u0442\u0430", value: form.assistant, onChange: (e) => setForm({ ...form, assistant: e.target.value }), onKeyDown: (e) => e.key === 'Enter' && submit() })] })), (0, jsx_runtime_1.jsxs)("div", { className: "mt-3 flex items-end gap-3", children: [(0, jsx_runtime_1.jsx)(ui_1.NumField, { className: "w-28", label: "\u0412\u0435\u0441", value: form.weight, min: 0.25, max: 5, step: 0.25, onChange: (v) => setForm({ ...form, weight: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Plus, { className: "h-4 w-4" }), onClick: submit, children: "\u0414\u043E\u0431\u0430\u0432\u0438\u0442\u044C" })] })] }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: `Записи (${shown.length.toLocaleString('ru-RU')})`, icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Database, { className: "h-4 w-4" }), pad: false, right: (0, jsx_runtime_1.jsxs)("div", { className: "flex gap-2 p-5 pb-0", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "ghost", disabled: !n, onClick: () => (0, storage_1.downloadText)(JSON.stringify(lab.records.map(({ id: _i, ...r }) => r), null, 1), 'dataset.json'), children: "\u042D\u043A\u0441\u043F\u043E\u0440\u0442" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "danger", disabled: !n, icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Trash2, { className: "h-3.5 w-3.5" }), onClick: () => confirm('Удалить все записи?') && lab.clearRecords(), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C" })] }), children: (0, jsx_runtime_1.jsxs)("div", { className: "p-5 pt-4", children: [(0, jsx_runtime_1.jsxs)("div", { className: "mb-3 flex flex-wrap items-center gap-2", children: [(0, jsx_runtime_1.jsxs)("div", { className: "relative min-w-[160px] flex-1", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Search, { className: "absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" }), (0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls + ' pl-9', placeholder: "\u041F\u043E\u0438\u0441\u043A \u043F\u043E \u0437\u0430\u043F\u0438\u0441\u044F\u043C\u2026", value: q, onChange: (e) => setQ(e.target.value) })] }), ['all', 'text', 'qa', 'edge'].map((t) => ((0, jsx_runtime_1.jsx)("button", { onClick: () => setFilter(t), className: (0, cn_1.cn)('rounded-lg px-2.5 py-1.5 text-xs font-semibold', filter === t ? 'bg-indigo-500 text-white' : 'bg-white/[0.06] text-slate-300 hover:bg-white/10'), children: t === 'all' ? 'Все' : TYPE_META[t].label }, t)))] }), n === 0 ? ((0, jsx_runtime_1.jsx)("div", { className: "rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-400", children: "\u0414\u0430\u0442\u0430\u0441\u0435\u0442 \u043F\u0443\u0441\u0442. \u0417\u0430\u0433\u0440\u0443\u0437\u0438 \u0444\u0430\u0439\u043B, \u0434\u043E\u0431\u0430\u0432\u044C \u0437\u0430\u043F\u0438\u0441\u044C \u0432\u0440\u0443\u0447\u043D\u0443\u044E \u0438\u043B\u0438 \u043D\u0430\u0436\u043C\u0438 \u00AB\u0414\u0435\u043C\u043E-\u0434\u0430\u043D\u043D\u044B\u0435\u00BB." })) : ((0, jsx_runtime_1.jsxs)("div", { className: "max-h-[420px] space-y-1.5 overflow-auto pr-1", children: [shown.slice(0, limit).map((r) => ((0, jsx_runtime_1.jsxs)("div", { className: "group flex items-start gap-3 rounded-xl bg-white/[0.035] px-3 py-2 text-sm hover:bg-white/[0.07]", children: [(0, jsx_runtime_1.jsx)(ui_1.Badge, { tone: TYPE_META[r.type].tone, className: "mt-0.5 shrink-0", children: TYPE_META[r.type].label }), (0, jsx_runtime_1.jsx)("div", { className: "min-w-0 flex-1", children: r.type === 'text' ? (0, jsx_runtime_1.jsx)("div", { className: "text-slate-200", children: r.text }) : ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("div", { className: "text-slate-300", children: [(0, jsx_runtime_1.jsx)("span", { className: "text-slate-500", children: "Q:" }), " ", r.user] }), (0, jsx_runtime_1.jsxs)("div", { className: "text-slate-200", children: [(0, jsx_runtime_1.jsx)("span", { className: "text-slate-500", children: "A:" }), " ", r.assistant] })] })) }), r.weight !== 1 && (0, jsx_runtime_1.jsxs)(ui_1.Badge, { tone: "yellow", className: "shrink-0", children: ["\u00D7", r.weight] }), (0, jsx_runtime_1.jsx)("button", { onClick: () => lab.removeRecord(r.id), className: "shrink-0 rounded-md p-1 text-slate-500 opacity-0 transition hover:bg-rose-500/20 hover:text-rose-300 group-hover:opacity-100", children: (0, jsx_runtime_1.jsx)(lucide_react_1.Trash2, { className: "h-4 w-4" }) })] }, r.id))), shown.length > limit && (0, jsx_runtime_1.jsxs)(ui_1.Button, { variant: "ghost", size: "sm", className: "w-full", onClick: () => setLimit(limit + 100), children: ["\u041F\u043E\u043A\u0430\u0437\u0430\u0442\u044C \u0435\u0449\u0451 (\u043E\u0441\u0442\u0430\u043B\u043E\u0441\u044C ", shown.length - limit, ")"] })] }))] }) })] }), (0, jsx_runtime_1.jsxs)("div", { className: "space-y-5 lg:col-span-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u0421\u043E\u0441\u0442\u0430\u0432 \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0430", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BarChart3, { className: "h-4 w-4" }), subtitle: "\u041D\u0430\u0432\u0435\u0434\u0438 \u043D\u0430 \u0441\u0435\u0433\u043C\u0435\u043D\u0442, \u0447\u0442\u043E\u0431\u044B \u0443\u0432\u0438\u0434\u0435\u0442\u044C \u0434\u043E\u043B\u044E", children: (0, jsx_runtime_1.jsxs)("div", { className: "flex items-center gap-5", children: [(0, jsx_runtime_1.jsx)(Charts_1.Donut, { centerLabel: "\u0437\u0430\u043F\u0438\u0441\u0435\u0439", items: [{ label: 'Текст', value: counts.text, color: '#818cf8' }, { label: 'Q&A', value: counts.qa, color: '#34d399' }, { label: 'Edge', value: counts.edge, color: '#fb7185' }] }), (0, jsx_runtime_1.jsxs)("div", { className: "space-y-1.5 text-xs text-slate-300", children: [['text', 'qa', 'edge'].map((t) => ((0, jsx_runtime_1.jsxs)("div", { className: "flex items-center gap-2", children: [(0, jsx_runtime_1.jsx)("i", { className: "h-2.5 w-2.5 rounded-full", style: { background: TYPE_META[t].color } }), TYPE_META[t].label, ": ", (0, jsx_runtime_1.jsx)("b", { className: "text-white", children: counts[t] }), " ", (0, jsx_runtime_1.jsxs)("span", { className: "text-slate-500", children: ["(", pct(t).toFixed(0), "%)"] })] }, t))), (0, jsx_runtime_1.jsx)("div", { className: (0, cn_1.cn)('pt-1 text-[11px]', targetOk ? 'text-emerald-400' : 'text-amber-400'), children: n ? (targetOk ? '✓ Близко к цели 45/45/10' : 'Цель 45/45/10 — опционально') : '' })] })] }) }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u0427\u0430\u0441\u0442\u044B\u0435 \u0442\u043E\u043A\u0435\u043D\u044B", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BarChart3, { className: "h-4 w-4" }), subtitle: "\u0422\u043E\u043F-12 \u0441\u043B\u043E\u0432 \u0432 \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0435", children: top.length ? (0, jsx_runtime_1.jsx)(Charts_1.BarList, { items: top, color: "#818cf8" }) : (0, jsx_runtime_1.jsx)("div", { className: "text-sm text-slate-500", children: "\u041D\u0435\u0442 \u0434\u0430\u043D\u043D\u044B\u0445" }) }), (0, jsx_runtime_1.jsxs)(ui_1.Card, { title: "\u041F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0430 \u0434\u0430\u043D\u043D\u044B\u0445", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Wand2, { className: "h-4 w-4" }), subtitle: "\u0420\u0430\u0441\u0448\u0438\u0440\u044F\u0435\u0442 \u0441\u043B\u043E\u0432\u0430\u0440\u044C \u043C\u043E\u0437\u0433\u0430 \u0438 \u0441\u0442\u0440\u043E\u0438\u0442 train/val \u043F\u0440\u0438\u043C\u0435\u0440\u044B. \u0417\u0430\u043F\u0443\u0441\u043A\u0430\u0435\u0442\u0441\u044F \u0430\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438 \u043F\u0435\u0440\u0435\u0434 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u0435\u043C.", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", disabled: !lab.brain || !n, icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Wand2, { className: "h-4 w-4" }), onClick: () => lab.prepare(), children: "\u0420\u0430\u0441\u0448\u0438\u0440\u0438\u0442\u044C \u0441\u043B\u043E\u0432\u0430\u0440\u044C \u0438 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u0438\u0442\u044C" }), !lab.brain && (0, jsx_runtime_1.jsx)("p", { className: "mt-2 text-xs text-amber-400", children: "\u0421\u043D\u0430\u0447\u0430\u043B\u0430 \u0441\u043E\u0437\u0434\u0430\u0439 \u0438\u043B\u0438 \u0437\u0430\u0433\u0440\u0443\u0437\u0438 \u043C\u043E\u0437\u0433 (\u0432\u043A\u043B\u0430\u0434\u043A\u0430 \u00AB\u041C\u043E\u0437\u0433\u00BB)." }), p ? ((0, jsx_runtime_1.jsxs)("div", { className: "mt-4 space-y-2 text-sm", children: [(0, jsx_runtime_1.jsxs)("div", { className: "flex items-center gap-2 text-emerald-400", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.CheckCircle2, { className: "h-4 w-4" }), "\u0414\u0430\u043D\u043D\u044B\u0435 \u0433\u043E\u0442\u043E\u0432\u044B \u043A \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u044E"] }), (0, jsx_runtime_1.jsxs)("div", { className: "grid grid-cols-2 gap-2 text-xs", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.05] p-2.5", children: [(0, jsx_runtime_1.jsx)("div", { className: "text-slate-400", children: "Train-\u043F\u0440\u0438\u043C\u0435\u0440\u043E\u0432" }), (0, jsx_runtime_1.jsx)("b", { className: "text-white", children: p.train.toLocaleString('ru-RU') })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.05] p-2.5", children: [(0, jsx_runtime_1.jsx)("div", { className: "text-slate-400", children: "Val-\u043F\u0440\u0438\u043C\u0435\u0440\u043E\u0432" }), (0, jsx_runtime_1.jsx)("b", { className: "text-white", children: p.val.toLocaleString('ru-RU') })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.05] p-2.5", children: [(0, jsx_runtime_1.jsx)("div", { className: "text-slate-400", children: "\u041D\u043E\u0432\u044B\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432" }), (0, jsx_runtime_1.jsxs)("b", { className: "text-white", children: ["+", p.vocabAdded] })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.05] p-2.5", children: [(0, jsx_runtime_1.jsx)("div", { className: "text-slate-400", children: "\u041D\u0435\u0438\u0437\u0432\u0435\u0441\u0442\u043D\u044B\u0435 (OOV)" }), (0, jsx_runtime_1.jsxs)("b", { className: p.oov > 0.1 ? 'text-amber-300' : 'text-white', children: [(p.oov * 100).toFixed(1), "%"] })] })] })] })) : n > 0 && lab.brain ? (0, jsx_runtime_1.jsx)("p", { className: "mt-3 text-xs text-slate-400", children: "\u0414\u0430\u043D\u043D\u044B\u0435 \u0438\u0437\u043C\u0435\u043D\u0438\u043B\u0438\u0441\u044C \u2014 \u0431\u0443\u0434\u0443\u0442 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043B\u0435\u043D\u044B \u0430\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438 \u043F\u0440\u0438 \u0441\u0442\u0430\u0440\u0442\u0435 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u044F." }) : null] })] })] }));
 }
 
 },
