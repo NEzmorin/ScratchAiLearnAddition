@@ -3296,7 +3296,7 @@ const demo_1 = require("./demo");
 const storage_1 = require("./storage");
 exports.DEFAULT_CONFIG = {
     embed: 16, hidden: 48, context: 12,
-    maxSteps: 2000000, minutes: 10, lr: 0.003, evalEvery: 500, patience: 8, minDelta: 0.001,
+    maxSteps: 2000000, minutes: 20, lr: 0.003, evalEvery: 500, patience: 8, minDelta: 0.001,
     targetScore: 0.85, passThreshold: 0.6, drill: true, drillProb: 0.2, adaptiveLR: true,
     temperature: 0.7, topK: 20, repPenalty: 1.15, dialogLimit: 10000,
 };
@@ -3513,6 +3513,16 @@ function useLab() {
             return notify('Для супер-умного режима добавь эталоны (вкладка «Эталоны»).', 'error');
         runningRef.current = true;
         stopRef.current = false;
+        let desktopNotifications = false;
+        try {
+            if (typeof Notification !== 'undefined') {
+                if (Notification.permission === 'granted')
+                    desktopNotifications = true;
+                else if (Notification.permission === 'default' && typeof Notification.requestPermission === 'function')
+                    desktopNotifications = (await Notification.requestPermission()) === 'granted';
+            }
+        }
+        catch (_) { /* Notifications are optional; training must continue. */ }
         const startSteps = Number(brain.training.steps || 0);
         liveRef.current = liveRef.current.filter((p) => p.step <= startSteps);
         evalsRef.current = evalsRef.current.filter((p) => p.step <= startSteps);
@@ -3525,6 +3535,7 @@ function useLab() {
         let lr = (0, brain_1.clamp)(cfg.lr, 1e-6, 0.1);
         let done = 0, ema = 0, emaN = 0, staleChecks = 0, checks = 0, lastEvalDone = 0, lrStale = 0, reason = '', lastScoreAvg = null;
         const t0 = performance.now();
+        let lastAutosaveAt = t0;
         let lastSampleT = t0, lastSampleDone = 0, lastUi = 0;
         const modeName = mode === 'smart' ? 'супер-умное обучение' : mode === 'auto' ? 'автообучение' : 'ручное обучение';
         log('Старт: ' + modeName + ' · бюджет ' + (budget / 60000) + ' мин · LR ' + lr + (mode === 'smart' ? ' · цель ' + Math.round(cfg.targetScore * 100) + '%' : ''), 'info');
@@ -3626,6 +3637,11 @@ function useLab() {
                 }
                 brain.training.steps = startSteps + done;
                 const now = performance.now();
+                if (now - lastAutosaveAt >= 60000) {
+                    lastAutosaveAt = now;
+                    const snapshot = JSON.stringify(brain);
+                    (0, storage_1.writeAutosave)(snapshot).then(() => { setHasAutosave(true); setAutosaveAt(Date.now()); }).catch((e) => log('Автосохранение: ' + e.message, 'warn'));
+                }
                 if (now - lastSampleT > 250) {
                     const sp = ((done - lastSampleDone) / (now - lastSampleT)) * 1000;
                     liveRef.current.push({ step: startSteps + done, loss: ema, speed: sp, lr });
@@ -3661,11 +3677,19 @@ function useLab() {
                 brainRef.current = brain;
                 msg += ' Возвращены лучшие веса' + (bestRef.current.score !== null ? ' (эталоны ' + Math.round(bestRef.current.score * 100) + '%)' : '') + '.';
             }
-            if (mode !== 'manual')
-                (0, storage_1.writeAutosave)(JSON.stringify(brain)).then(() => { setHasAutosave(true); setAutosaveAt(Date.now()); }).catch(() => { });
+            (0, storage_1.writeAutosave)(JSON.stringify(brain)).then(() => { setHasAutosave(true); setAutosaveAt(Date.now()); }).catch((e) => log('Финальное автосохранение: ' + e.message, 'warn'));
             setLive(liveRef.current.slice());
             setProgress({ ...IDLE, done, elapsed: performance.now() - t0, budget, epoch: cursor.completed + 1, ema, lr, phase: msg, maxSteps, mode });
             notify(msg, reason.startsWith('Остановлено') || reason.startsWith('Нет') ? 'warn' : 'ok');
+            try {
+                if (desktopNotifications && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                    const notice = new Notification("Non's Brain Lab", { body: msg, tag: 'nons-training-finished', renotify: true });
+                    notice.onclick = () => { try { window.focus(); notice.close(); } catch (_) { } };
+                }
+                if (typeof document !== 'undefined')
+                    document.title = '✓ Обучение завершено — ' + document.title.replace(/^✓ Обучение завершено — /, '');
+            }
+            catch (_) { /* The in-page status remains available if desktop notifications are blocked. */ }
         }
         catch (e) {
             setProgress({ ...IDLE, phase: 'Ошибка: ' + e.message });
