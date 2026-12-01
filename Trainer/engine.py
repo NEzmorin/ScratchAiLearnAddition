@@ -169,7 +169,7 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
         batches=iter_batches(paths,vocab,model.context_size,batch_size,
             seed=int(config["seed"])+epoch,shuffle_buffer=int(config["shuffle_buffer"]),
             max_records=int(config.get("max_records",0)))
-        epoch_loss=0.0; epoch_count=0; batch_index=0; partial_epoch=False
+        epoch_loss=0.0; epoch_count=0; batch_index=0; partial_epoch=False; epoch_exhausted=False
         for x_rows,y_rows,weights in batches:
             if stop_event.is_set(): break
             while pause_event.is_set() and not stop_event.is_set():
@@ -206,7 +206,9 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
             if max_steps and run_steps>=max_steps:
                 partial_epoch=True
                 break
-        if stop_event.is_set():
+        else:
+            epoch_exhausted=True
+        if stop_event.is_set() and not epoch_exhausted:
             partial_epoch=True
         final_cursor=batch_index if partial_epoch else 0
         if epoch_count:
@@ -218,7 +220,13 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
             emit({"type":"epoch","epoch":epoch,"loss":epoch_loss/max(1,epoch_count),
                   "steps":steps,"checkpoint":str(checkpoint_path),"export":str(export_path)})
         skip_batches=0
-        if epoch_count==0: break
+        if epoch_count==0:
+            if skip_batches:
+                # A step limit may have landed on the final batch; advance safely on resume.
+                epoch+=1; skip_batches=0; final_cursor=0
+                save_checkpoint(checkpoint_path,model,optimizer,vocab,config_model,epoch,0,steps,last_loss,lr,signature)
+                continue
+            break
         if epochs and epoch>=epochs: break
         if partial_epoch or (max_steps and run_steps>=max_steps): break
     # Always write a final safe checkpoint and compatible Brain export after any completed update.
