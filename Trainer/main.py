@@ -8,7 +8,7 @@ from pathlib import Path
 
 import torch
 from PySide6.QtCore import Qt, QThread, QTimer
-from PySide6.QtGui import QAction, QFont
+from PySide6.QtGui import QAction, QFont, QColor
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
@@ -446,7 +446,7 @@ class LossPlot(QWidget):
         from PySide6.QtCore import QPointF, QRectF
         p=QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         rect=self.rect().adjusted(12,10,-12,-18)
-        p.setPen(QPen(Qt.GlobalColor(0x263550),1))
+        p.setPen(QPen(QColor("#263550"),1))
         for n in range(4):
             y=rect.top()+rect.height()*n/3
             p.drawLine(int(rect.left()),int(y),int(rect.right()),int(y))
@@ -459,10 +459,10 @@ class LossPlot(QWidget):
                 x=rect.left()+rect.width()*i/(count-1)
                 y=rect.bottom()-rect.height()*(value-low)/span
                 points.append(QPointF(x,y))
-            p.setPen(QPen(Qt.GlobalColor(0x9b91ff),2))
+            p.setPen(QPen(QColor("#9b91ff"),2))
             for a,b in zip(points,points[1:]): p.drawLine(a,b)
         else:
-            p.setPen(QPen(Qt.GlobalColor(0x8fa0bd),1))
+            p.setPen(QPen(QColor("#8fa0bd"),1))
             p.drawText(rect,Qt.AlignmentFlag.AlignCenter,"График появится после первых шагов")
         p.end()
 
