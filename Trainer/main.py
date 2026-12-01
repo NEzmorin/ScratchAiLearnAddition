@@ -376,7 +376,7 @@ class MainWindow(QMainWindow):
         if kind=="status":
             self._log(event.get("message") or f"Устройство: {event.get('device')} · {event.get('gpu','')}")
         elif kind=="scan":
-            self.progress.setRange(0,100); self.progress.setValue(int(event.get("fraction",0)*100))
+            self.progress.setRange(0,0)
             self.progress_text.setText(f"Сканирование словаря · {event.get('records',0):,} записей")
         elif kind=="ready":
             self.total_steps=event["steps"]
