@@ -39,6 +39,13 @@ def load_brain(path: str | Path) -> dict:
         raise ValueError("В Brain JSON отсутствуют vocab или model.")
     if not 5 <= len(vocab) <= 1200:
         raise ValueError("Размер словаря Brain должен быть от 5 до 1200.")
+    if vocab[:5] != ["<pad>", "<unk>", "<eos>", "<user>", "<assistant>"]:
+        raise ValueError("Первые пять токенов Brain должны быть специальными токенами BrainLabsAi.")
+    if len(set(vocab)) != len(vocab):
+        raise ValueError("В словаре Brain обнаружены повторяющиеся токены.")
+    for key in ("embeddings", "W1", "b1", "W2", "b2"):
+        if key not in model:
+            raise ValueError(f"В Brain JSON отсутствует параметр {key}.")
     for field, low, high in (("contextSize",1,12),("embeddingSize",1,48),("hiddenSize",1,128)):
         if not low <= int(model.get(field,0)) <= high:
             raise ValueError(f"Некорректный параметр модели: {field}.")
@@ -119,7 +126,9 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
     device=torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if config.get("require_cuda",True) and device.type!="cuda":
         raise RuntimeError("CUDA недоступна. Обучение не запущено на CPU. Проверь CUDA PyTorch и check_gpu.")
+    torch.manual_seed(int(config["seed"]))
     if device.type=="cuda":
+        torch.cuda.manual_seed_all(int(config["seed"]))
         torch.backends.cuda.matmul.allow_tf32=True
         torch.backends.cudnn.allow_tf32=True
         try: torch.set_float32_matmul_precision("high")
@@ -155,6 +164,7 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
     epoch=0; skip_batches=0; steps=0; last_loss=0.0
     if checkpoint:
         model.load_state_dict(checkpoint["model"]); optimizer.load_state_dict(checkpoint["optimizer"])
+        lr=float(optimizer.param_groups[0]["lr"])
         epoch=int(checkpoint["epoch"]); skip_batches=int(checkpoint["step_in_epoch"])
         steps=int(checkpoint["steps"]); last_loss=float(checkpoint["loss"])
         lr=float(optimizer.param_groups[0]["lr"])
