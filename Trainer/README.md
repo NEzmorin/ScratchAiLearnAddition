@@ -43,6 +43,12 @@ Trainer/.venv/Scripts/python.exe -c "import torch; print(torch.__version__); pri
 
 Do not assume that the NVIDIA driver's reported CUDA version is the PyTorch wheel version. Use the install command produced by the official selector. `requirements.txt` intentionally does not pin a PyTorch wheel because the correct CUDA wheel depends on the current PyTorch release.
 
+## Run smoke tests
+
+\`\`\`powershell
+Trainer/.venv/Scripts/python.exe -m unittest discover -s Trainer -p test_*.py
+\`\`\`
+
 ## Train
 
 First test on a small slice:
