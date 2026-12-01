@@ -224,6 +224,12 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
         if epoch_count:
             if not partial_epoch:
                 epoch+=1
+            elapsed=max(1e-6,time.monotonic()-started)
+            memory=torch.cuda.memory_allocated(device) if device.type=="cuda" else 0
+            emit({"type":"progress","steps":steps,"run_steps":run_steps,"epoch":epoch or 1,
+                "loss":last_loss,"avg_loss":epoch_loss/max(1,epoch_count),
+                "speed":run_steps/elapsed,"elapsed":elapsed,"gpu_memory":int(memory),
+                "lr":lr,"epoch_batches":epoch_count,"message":""})
             save_checkpoint(checkpoint_path,model,optimizer,vocab,config_model,epoch,
                             final_cursor,steps,last_loss,lr,signature)
             export_brain(export_path,model,optimizer,vocab,steps,last_loss,lr)
