@@ -3404,7 +3404,7 @@ async function createWebGPUTrainer(brain) {
     const uniformBuffer = makeBuffer(uniformBytes, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'Non per-step uniforms');
     device.queue.writeBuffer(stateBuffer, 0, packed);
 
-    const shaderCode = \`
+    const shaderCode = `
 struct Params {
     dims: vec4<u32>,
     off0: vec4<u32>,
@@ -3557,7 +3557,7 @@ fn apply_adam(@builtin(global_invocation_id) gid: vec3<u32>) {
         adam_update(token * p.dims.y + dim, grad, p.off0.x, p.off1.y, p.off1.z);
     }
 }
-\`;
+`;
     const shader = device.createShaderModule({ code: shaderCode });
     const layoutEntries = [];
     for (let binding = 0; binding < 8; binding++) {
