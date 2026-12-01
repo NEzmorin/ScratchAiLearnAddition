@@ -7,6 +7,9 @@ import unittest
 from pathlib import Path
 
 import torch
+import torch.nn.functional as F
+
+from main import _export_brain, _load_brain_json, _load_brain_weights
 
 from dataset import (
     SPECIAL_TOKENS,
@@ -57,6 +60,31 @@ class DatasetTests(unittest.TestCase):
             batches = list(iter_batches(path, vocab, 12, 4, shuffle_buffer=1))
             self.assertTrue(batches)
             self.assertTrue(all(len(x) == len(y) for x, y in batches))
+
+    def test_brain_json_export_import_roundtrip(self):
+        vocab = list(SPECIAL_TOKENS) + ["привет", "мир"]
+        model = BrainMLP(vocab_size=len(vocab), context_size=12,
+                         embedding_size=8, hidden_size=16)
+        optimizer = torch.optim.Adam(model.parameters(), lr=0.002)
+        x = torch.zeros((2, 12), dtype=torch.long)
+        y = torch.tensor([5, 6], dtype=torch.long)
+        loss = F.cross_entropy(model(x), y)
+        loss.backward()
+        optimizer.step()
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "brain.json"
+            _export_brain(path, model, optimizer, vocab, 1, float(loss), 0.002)
+            brain = _load_brain_json(path)
+            restored = BrainMLP(len(vocab), 12, 8, 16)
+            restored_optimizer = torch.optim.Adam(restored.parameters(), lr=0.002)
+            _load_brain_weights(brain, restored, restored_optimizer, torch.device("cpu"))
+
+            for original, imported in zip(model.parameters(), restored.parameters()):
+                self.assertTrue(torch.equal(original, imported))
+            self.assertEqual(brain["format"], "ScratchAiLearnAddition.Brain")
+            self.assertEqual(brain["formatVersion"], 1)
+            self.assertEqual(brain["model"]["t"], 1)
 
     def test_model_output_shape_matches_brain_logits(self):
         model = BrainMLP(vocab_size=32, context_size=12,
