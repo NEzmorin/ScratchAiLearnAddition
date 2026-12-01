@@ -162,7 +162,7 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
         steps=_import_weights(imported,model,optimizer)
     config_model={**model_config}
     batch_size=int(config["batch_size"]); epochs=int(config["epochs"])
-    max_steps=int(config.get("max_steps",0)); run_steps=0; started=time.monotonic()
+    max_steps=int(config.get("max_steps",0)); run_steps=0; started=time.monotonic(); final_cursor=skip_batches
     emit({"type":"ready","vocab":len(vocab),"steps":steps,"epoch":epoch,"device":str(device)})
     while not stop_event.is_set() and (epochs==0 or epoch<epochs) and (not max_steps or run_steps<max_steps):
         model.train()
@@ -206,11 +206,14 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
             if max_steps and run_steps>=max_steps:
                 partial_epoch=True
                 break
+        if stop_event.is_set():
+            partial_epoch=True
+        final_cursor=batch_index if partial_epoch else 0
         if epoch_count:
             if not partial_epoch:
                 epoch+=1
             save_checkpoint(checkpoint_path,model,optimizer,vocab,config_model,epoch,
-                            batch_index if partial_epoch else 0,steps,last_loss,lr,signature)
+                            final_cursor,steps,last_loss,lr,signature)
             export_brain(export_path,model,optimizer,vocab,steps,last_loss,lr)
             emit({"type":"epoch","epoch":epoch,"loss":epoch_loss/max(1,epoch_count),
                   "steps":steps,"checkpoint":str(checkpoint_path),"export":str(export_path)})
@@ -220,7 +223,7 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
         if partial_epoch or (max_steps and run_steps>=max_steps): break
     # Always write a final safe checkpoint and compatible Brain export after any completed update.
     if run_steps:
-        save_checkpoint(checkpoint_path,model,optimizer,vocab,config_model,epoch,0,steps,last_loss,lr,signature)
+        save_checkpoint(checkpoint_path,model,optimizer,vocab,config_model,epoch,final_cursor,steps,last_loss,lr,signature)
         export_brain(export_path,model,optimizer,vocab,steps,last_loss,lr)
     emit({"type":"finished","steps":steps,"run_steps":run_steps,"loss":last_loss,
           "stopped":stop_event.is_set(),"checkpoint":str(checkpoint_path) if run_steps else "",
