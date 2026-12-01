@@ -92,7 +92,7 @@ def _import_weights(brain: dict, model: BrainMLP, optimizer: torch.optim.Optimiz
             p.copy_(value)
             m=(src.get("m") or {}).get(key); v=(src.get("vAdam") or {}).get(key)
             if m is not None and v is not None:
-                optimizer.state[p]={"step":torch.tensor(float(step),device=p.device),
+                optimizer.state[p]={"step":torch.tensor(float(step)),
                     "exp_avg":torch.as_tensor(m,dtype=p.dtype,device=p.device).clone(),
                     "exp_avg_sq":torch.as_tensor(v,dtype=p.dtype,device=p.device).clone()}
     return int((brain.get("training") or {}).get("steps",step))
@@ -169,7 +169,7 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
         batches=iter_batches(paths,vocab,model.context_size,batch_size,
             seed=int(config["seed"])+epoch,shuffle_buffer=int(config["shuffle_buffer"]),
             max_records=int(config.get("max_records",0)))
-        epoch_loss=0.0; epoch_count=0; batch_index=0
+        epoch_loss=0.0; epoch_count=0; batch_index=0; partial_epoch=False
         for x_rows,y_rows,weights in batches:
             if stop_event.is_set(): break
             while pause_event.is_set() and not stop_event.is_set():
@@ -203,17 +203,21 @@ def train(config: dict, emit: Callable[[dict],None], stop_event, pause_event) ->
                 save_checkpoint(checkpoint_path,model,optimizer,vocab,config_model,epoch,batch_index,
                                 steps,last_loss,lr,signature)
                 emit({"type":"saved","path":str(checkpoint_path),"steps":steps})
-            if max_steps and run_steps>=max_steps: break
+            if max_steps and run_steps>=max_steps:
+                partial_epoch=True
+                break
         if epoch_count:
-            epoch+=1
-            save_checkpoint(checkpoint_path,model,optimizer,vocab,config_model,epoch,0,steps,last_loss,lr,signature)
+            if not partial_epoch:
+                epoch+=1
+            save_checkpoint(checkpoint_path,model,optimizer,vocab,config_model,epoch,
+                            batch_index if partial_epoch else 0,steps,last_loss,lr,signature)
             export_brain(export_path,model,optimizer,vocab,steps,last_loss,lr)
             emit({"type":"epoch","epoch":epoch,"loss":epoch_loss/max(1,epoch_count),
                   "steps":steps,"checkpoint":str(checkpoint_path),"export":str(export_path)})
         skip_batches=0
         if epoch_count==0: break
         if epochs and epoch>=epochs: break
-        if max_steps and run_steps>=max_steps: break
+        if partial_epoch or (max_steps and run_steps>=max_steps): break
     # Always write a final safe checkpoint and compatible Brain export after any completed update.
     if run_steps:
         save_checkpoint(checkpoint_path,model,optimizer,vocab,config_model,epoch,0,steps,last_loss,lr,signature)
