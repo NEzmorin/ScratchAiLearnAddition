@@ -3317,6 +3317,410 @@ const STREAM_SAMPLE_PER_TYPE = 60;
 const STREAM_MAX_JSON_BYTES = 16 * 1024 * 1024;
 const yieldToBrowser = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+
+const WEBGPU_RING_SIZE = 32;
+const WEBGPU_UNIFORM_STRIDE = 256;
+const WEBGPU_PARAMS_SIZE = 112;
+
+async function createWebGPUTrainer(brain) {
+    if (typeof navigator === 'undefined' || !navigator.gpu)
+        throw new Error('WebGPU недоступен в этом браузере.');
+    if (typeof window !== 'undefined' && !window.isSecureContext)
+        throw new Error('WebGPU требует HTTPS или localhost.');
+
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) throw new Error('Не найден высокопроизводительный GPU-адаптер.');
+    const device = await adapter.requestDevice();
+    const m = brain.model;
+    const v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+    const contextWidth = c * e;
+    const offsets = {};
+    let total = 0;
+    const sizes = {
+        emb: v * e, w1: h * contextWidth, b1: h, w2: v * h, b2: v,
+    };
+    offsets.wEmb = total; total += sizes.emb;
+    offsets.w1 = total; total += sizes.w1;
+    offsets.b1 = total; total += sizes.b1;
+    offsets.w2 = total; total += sizes.w2;
+    offsets.b2 = total; total += sizes.b2;
+    offsets.mEmb = total; total += sizes.emb;
+    offsets.vEmb = total; total += sizes.emb;
+    offsets.mW1 = total; total += sizes.w1;
+    offsets.vW1 = total; total += sizes.w1;
+    offsets.mB1 = total; total += sizes.b1;
+    offsets.vB1 = total; total += sizes.b1;
+    offsets.mW2 = total; total += sizes.w2;
+    offsets.vW2 = total; total += sizes.w2;
+    offsets.mB2 = total; total += sizes.b2;
+    offsets.vB2 = total; total += sizes.b2;
+
+    const stateBytes = total * 4;
+    if (stateBytes > device.limits.maxStorageBufferBindingSize) {
+        device.destroy();
+        throw new Error('Параметры модели превышают лимит storage buffer этого GPU.');
+    }
+    const packed = new Float32Array(total);
+    const putRows = (offset, rows) => {
+        let at = offset;
+        for (const row of rows) {
+            packed.set(row, at);
+            at += row.length;
+        }
+    };
+    const putVector = (offset, values) => packed.set(values, offset);
+    putRows(offsets.wEmb, m.embeddings);
+    putRows(offsets.w1, m.W1);
+    putVector(offsets.b1, m.b1);
+    putRows(offsets.w2, m.W2);
+    putVector(offsets.b2, m.b2);
+    putRows(offsets.mEmb, m.m.embeddings);
+    putRows(offsets.vEmb, m.vAdam.embeddings);
+    putRows(offsets.mW1, m.m.W1);
+    putRows(offsets.vW1, m.vAdam.W1);
+    putVector(offsets.mB1, m.m.b1);
+    putVector(offsets.vB1, m.vAdam.b1);
+    putRows(offsets.mW2, m.m.W2);
+    putRows(offsets.vW2, m.vAdam.W2);
+    putVector(offsets.mB2, m.m.b2);
+    putVector(offsets.vB2, m.vAdam.b2);
+
+    const inputStride = c * 2 + 1;
+    const inputBytes = WEBGPU_RING_SIZE * inputStride * 4;
+    const uniformBytes = WEBGPU_RING_SIZE * WEBGPU_UNIFORM_STRIDE;
+    const makeBuffer = (size, usage, label) => device.createBuffer({
+        size: Math.max(4, Math.ceil(size / 4) * 4), usage, label,
+    });
+    const stateBuffer = makeBuffer(stateBytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST, 'Non model and Adam state');
+    const inputBuffer = makeBuffer(inputBytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, 'Non training inputs');
+    const xBuffer = makeBuffer(contextWidth * 4, GPUBufferUsage.STORAGE, 'Non embeddings input');
+    const hiddenBuffer = makeBuffer(h * 4, GPUBufferUsage.STORAGE, 'Non hidden activations');
+    const dlogitsBuffer = makeBuffer(v * 4, GPUBufferUsage.STORAGE, 'Non output gradients');
+    const dpreBuffer = makeBuffer(h * 4, GPUBufferUsage.STORAGE, 'Non hidden gradients');
+    const dxBuffer = makeBuffer(contextWidth * 4, GPUBufferUsage.STORAGE, 'Non embedding gradients');
+    const lossBuffer = makeBuffer(WEBGPU_RING_SIZE * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC, 'Non batch losses');
+    const lossReadback = makeBuffer(WEBGPU_RING_SIZE * 4, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ, 'Non loss readback');
+    const stateReadback = makeBuffer(stateBytes, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ, 'Non state readback');
+    const uniformBuffer = makeBuffer(uniformBytes, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, 'Non per-step uniforms');
+    device.queue.writeBuffer(stateBuffer, 0, packed);
+
+    const shaderCode = \`
+struct Params {
+    dims: vec4<u32>,
+    off0: vec4<u32>,
+    off1: vec4<u32>,
+    off2: vec4<u32>,
+    off3: vec4<u32>,
+    meta: vec4<u32>,
+    hyper: vec4<f32>,
+};
+@group(0) @binding(0) var<storage, read_write> state: array<f32>;
+@group(0) @binding(1) var<storage, read> inputs: array<u32>;
+@group(0) @binding(2) var<storage, read_write> x: array<f32>;
+@group(0) @binding(3) var<storage, read_write> hidden: array<f32>;
+@group(0) @binding(4) var<storage, read_write> dlogits: array<f32>;
+@group(0) @binding(5) var<storage, read_write> dpre: array<f32>;
+@group(0) @binding(6) var<storage, read_write> dx: array<f32>;
+@group(0) @binding(7) var<storage, read_write> losses: array<f32>;
+@group(0) @binding(8) var<uniform> p: Params;
+
+fn adam_update(index: u32, raw_grad: f32, weight_offset: u32, moment_offset: u32, variance_offset: u32) {
+    let grad = clamp(raw_grad, -5.0, 5.0);
+    let mi = moment_offset + index;
+    let vi = variance_offset + index;
+    let wi = weight_offset + index;
+    let m = p.hyper.y * state[mi] + (1.0 - p.hyper.y) * grad;
+    let vv = p.hyper.z * state[vi] + (1.0 - p.hyper.z) * grad * grad;
+    state[mi] = m;
+    state[vi] = vv;
+    let c1 = 1.0 - pow(p.hyper.y, f32(p.meta.y));
+    let c2 = 1.0 - pow(p.hyper.z, f32(p.meta.y));
+    state[wi] = state[wi] - p.hyper.x * (m / c1) / (sqrt(vv / c2) + p.hyper.w);
+}
+
+@compute @workgroup_size(64)
+fn gather_x(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    let width = p.dims.y * p.dims.w;
+    if (i >= width) { return; }
+    let pos = i / p.dims.y;
+    var token = inputs[p.meta.z + pos];
+    if (token >= p.dims.x) { token = 1u; }
+    let dim = i % p.dims.y;
+    x[i] = state[p.off0.x + token * p.dims.y + dim];
+}
+
+@compute @workgroup_size(64)
+fn forward_hidden(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    if (i >= p.dims.z) { return; }
+    let width = p.dims.y * p.dims.w;
+    var z = state[p.off0.z + i];
+    for (var j = 0u; j < width; j++) {
+        z = z + state[p.off0.y + i * width + j] * x[j];
+    }
+    hidden[i] = tanh(z);
+}
+
+@compute @workgroup_size(1)
+fn logits_softmax() {
+    let v = p.dims.x;
+    let h = p.dims.z;
+    var maximum = -3.402823e+38;
+    for (var i = 0u; i < v; i++) {
+        var z = state[p.off1.x + i];
+        for (var j = 0u; j < h; j++) {
+            z = z + state[p.off0.w + i * h + j] * hidden[j];
+        }
+        dlogits[i] = z;
+        maximum = max(maximum, z);
+    }
+    var sum = 0.0;
+    for (var i = 0u; i < v; i++) {
+        let prob = exp(clamp(dlogits[i] - maximum, -40.0, 40.0));
+        dlogits[i] = prob;
+        sum = sum + prob;
+    }
+    let target = min(p.meta.x, v - 1u);
+    let target_prob = max(1.0e-12, dlogits[target] / sum);
+    losses[p.meta.w] = -log(target_prob);
+    for (var i = 0u; i < v; i++) {
+        dlogits[i] = dlogits[i] / sum - select(0.0, 1.0, i == target);
+    }
+}
+
+@compute @workgroup_size(64)
+fn hidden_grad(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let j = gid.x;
+    if (j >= p.dims.z) { return; }
+    var g = 0.0;
+    for (var i = 0u; i < p.dims.x; i++) {
+        g = g + state[p.off0.w + i * p.dims.z + j] * dlogits[i];
+    }
+    dpre[j] = g * (1.0 - hidden[j] * hidden[j]);
+}
+
+@compute @workgroup_size(64)
+fn input_grad(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let j = gid.x;
+    let width = p.dims.y * p.dims.w;
+    if (j >= width) { return; }
+    var g = 0.0;
+    for (var i = 0u; i < p.dims.z; i++) {
+        g = g + state[p.off0.y + i * width + j] * dpre[i];
+    }
+    dx[j] = g;
+}
+
+@compute @workgroup_size(64)
+fn apply_adam(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x;
+    let v = p.dims.x;
+    let h = p.dims.z;
+    let width = p.dims.y * p.dims.w;
+    let w2_count = v * h;
+    let w1_count = h * width;
+    let unique_count = min(inputs[p.meta.z + p.dims.w], p.dims.w);
+    let b2_start = w2_count;
+    let w1_start = b2_start + v;
+    let b1_start = w1_start + w1_count;
+    let emb_start = b1_start + h;
+    let total = emb_start + unique_count * p.dims.y;
+    if (i >= total) { return; }
+
+    if (i < b2_start) {
+        let row = i / h;
+        let col = i % h;
+        adam_update(i, dlogits[row] * hidden[col], p.off0.w, p.off2.w, p.off3.x);
+    } else if (i < w1_start) {
+        let row = i - b2_start;
+        adam_update(row, dlogits[row], p.off1.x, p.off3.y, p.off3.z);
+    } else if (i < b1_start) {
+        let local = i - w1_start;
+        let row = local / width;
+        let col = local % width;
+        adam_update(local, dpre[row] * x[col], p.off0.y, p.off1.w, p.off2.x);
+    } else if (i < emb_start) {
+        let row = i - b1_start;
+        adam_update(row, dpre[row], p.off0.z, p.off2.y, p.off2.z);
+    } else {
+        let local = i - emb_start;
+        let unique_index = local / p.dims.y;
+        let dim = local % p.dims.y;
+        let token = inputs[p.meta.z + p.dims.w + 1u + unique_index];
+        var grad = 0.0;
+        for (var pos = 0u; pos < p.dims.w; pos++) {
+            if (inputs[p.meta.z + pos] == token) {
+                grad = grad + dx[pos * p.dims.y + dim];
+            }
+        }
+        adam_update(token * p.dims.y + dim, grad, p.off0.x, p.off1.y, p.off1.z);
+    }
+}
+\`;
+    const shader = device.createShaderModule({ code: shaderCode });
+    const layoutEntries = [];
+    for (let binding = 0; binding < 8; binding++) {
+        layoutEntries.push({
+            binding,
+            visibility: GPUShaderStage.COMPUTE,
+            buffer: { type: binding === 1 ? 'read-only-storage' : 'storage' },
+        });
+    }
+    layoutEntries.push({
+        binding: 8, visibility: GPUShaderStage.COMPUTE,
+        buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: WEBGPU_PARAMS_SIZE },
+    });
+    const bindGroupLayout = device.createBindGroupLayout({ entries: layoutEntries });
+    const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
+    const entries = ['gather_x', 'forward_hidden', 'logits_softmax', 'hidden_grad', 'input_grad', 'apply_adam'];
+    const pipelines = {};
+    for (const entryPoint of entries) {
+        pipelines[entryPoint] = await device.createComputePipelineAsync({
+            layout: pipelineLayout,
+            compute: { module: shader, entryPoint },
+        });
+    }
+    const bindGroup = device.createBindGroup({
+        layout: bindGroupLayout,
+        entries: [
+            { binding: 0, resource: { buffer: stateBuffer } },
+            { binding: 1, resource: { buffer: inputBuffer } },
+            { binding: 2, resource: { buffer: xBuffer } },
+            { binding: 3, resource: { buffer: hiddenBuffer } },
+            { binding: 4, resource: { buffer: dlogitsBuffer } },
+            { binding: 5, resource: { buffer: dpreBuffer } },
+            { binding: 6, resource: { buffer: dxBuffer } },
+            { binding: 7, resource: { buffer: lossBuffer } },
+            { binding: 8, resource: { buffer: uniformBuffer, offset: 0, size: WEBGPU_PARAMS_SIZE } },
+        ],
+    });
+
+    let step = Number(m.t) || 0;
+    let destroyed = false;
+    let lastLr = 0.001;
+    const adapterInfo = adapter.info || {};
+    const adapterLabel = [adapterInfo.vendor, adapterInfo.architecture, adapterInfo.device, adapterInfo.description]
+        .filter(Boolean).join(' · ') || 'WebGPU-адаптер';
+    const encodePass = (encoder, entry, slot, workgroups) => {
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(pipelines[entry]);
+        pass.setBindGroup(0, bindGroup, [slot * WEBGPU_UNIFORM_STRIDE]);
+        pass.dispatchWorkgroups(workgroups);
+        pass.end();
+    };
+    const syncToBrain = async () => {
+        if (destroyed) throw new Error('GPU-тренер уже закрыт.');
+        await device.queue.onSubmittedWorkDone();
+        const encoder = device.createCommandEncoder();
+        encoder.copyBufferToBuffer(stateBuffer, 0, stateReadback, 0, stateBytes);
+        device.queue.submit([encoder.finish()]);
+        await stateReadback.mapAsync(GPUMapMode.READ);
+        const copy = new Float32Array(stateReadback.getMappedRange()).slice();
+        stateReadback.unmap();
+        const rows = (offset, count, width) => {
+            const result = new Array(count);
+            for (let i = 0; i < count; i++) {
+                const start = offset + i * width;
+                result[i] = Array.from(copy.subarray(start, start + width));
+            }
+            return result;
+        };
+        const vector = (offset, count) => Array.from(copy.subarray(offset, offset + count));
+        m.embeddings = rows(offsets.wEmb, v, e);
+        m.W1 = rows(offsets.w1, h, contextWidth);
+        m.b1 = vector(offsets.b1, h);
+        m.W2 = rows(offsets.w2, v, h);
+        m.b2 = vector(offsets.b2, v);
+        m.m = {
+            embeddings: rows(offsets.mEmb, v, e),
+            W1: rows(offsets.mW1, h, contextWidth),
+            b1: vector(offsets.mB1, h),
+            W2: rows(offsets.mW2, v, h),
+            b2: vector(offsets.mB2, v),
+        };
+        m.vAdam = {
+            embeddings: rows(offsets.vEmb, v, e),
+            W1: rows(offsets.vW1, h, contextWidth),
+            b1: vector(offsets.vB1, h),
+            W2: rows(offsets.vW2, v, h),
+            b2: vector(offsets.vB2, v),
+        };
+        m.t = step;
+    };
+
+    return {
+        adapterLabel,
+        get step() { return step; },
+        async trainBatch(examples, lr) {
+            if (destroyed) throw new Error('GPU-тренер уже закрыт.');
+            if (!Array.isArray(examples) || examples.length > WEBGPU_RING_SIZE)
+                throw new Error('Некорректный размер GPU-батча.');
+            const encoder = device.createCommandEncoder();
+            for (let slot = 0; slot < examples.length; slot++) {
+                const ex = examples[slot];
+                if (!Number.isInteger(ex.target) || ex.target < 0 || ex.target >= v)
+                    throw new Error('Целевой токен выходит за границы словаря.');
+                const packedInput = new Uint32Array(inputStride);
+                const unique = [];
+                const seen = new Set();
+                for (let pos = 0; pos < c; pos++) {
+                    let token = Number(ex.input[pos]);
+                    if (!Number.isInteger(token) || token < 0 || token >= v) token = 1;
+                    packedInput[pos] = token;
+                    if (!seen.has(token)) { seen.add(token); unique.push(token); }
+                }
+                packedInput[c] = unique.length;
+                packedInput.set(unique, c + 1);
+                const inputBase = slot * inputStride;
+                device.queue.writeBuffer(inputBuffer, inputBase * 4, packedInput);
+
+                const uniformBytesView = new ArrayBuffer(WEBGPU_PARAMS_SIZE);
+                const u32 = new Uint32Array(uniformBytesView, 0, 24);
+                u32.set([v, e, h, c], 0);
+                u32.set([offsets.wEmb, offsets.w1, offsets.b1, offsets.w2], 4);
+                u32.set([offsets.b2, offsets.mEmb, offsets.vEmb, offsets.mW1], 8);
+                u32.set([offsets.vW1, offsets.mB1, offsets.vB1, offsets.mW2], 12);
+                u32.set([offsets.vW2, offsets.mB2, offsets.vB2, total], 16);
+                u32.set([ex.target, step + slot + 1, inputBase, slot], 20);
+                const f32 = new Float32Array(uniformBytesView, 96, 4);
+                f32.set([lr, 0.9, 0.999, 1e-8]);
+                device.queue.writeBuffer(uniformBuffer, slot * WEBGPU_UNIFORM_STRIDE, new Uint8Array(uniformBytesView));
+
+                const groups = (n) => Math.ceil(n / 64);
+                encodePass(encoder, 'gather_x', slot, groups(contextWidth));
+                encodePass(encoder, 'forward_hidden', slot, groups(h));
+                encodePass(encoder, 'logits_softmax', slot, 1);
+                encodePass(encoder, 'hidden_grad', slot, groups(h));
+                encodePass(encoder, 'input_grad', slot, groups(contextWidth));
+                const updateCount = v * h + v + h * contextWidth + h + c * e;
+                encodePass(encoder, 'apply_adam', slot, groups(updateCount));
+            }
+            encoder.copyBufferToBuffer(lossBuffer, 0, lossReadback, 0, WEBGPU_RING_SIZE * 4);
+            device.queue.submit([encoder.finish()]);
+            await lossReadback.mapAsync(GPUMapMode.READ);
+            const result = Array.from(new Float32Array(lossReadback.getMappedRange()).slice(0, examples.length));
+            lossReadback.unmap();
+            step += examples.length;
+            lastLr = lr;
+            return result;
+        },
+        async syncToBrain() {
+            await syncToBrain();
+        },
+        async destroy() {
+            if (destroyed) return;
+            try { await device.queue.onSubmittedWorkDone(); } catch (_) { }
+            destroyed = true;
+            for (const buffer of [stateBuffer, inputBuffer, xBuffer, hiddenBuffer, dlogitsBuffer, dpreBuffer, dxBuffer, lossBuffer, lossReadback, stateReadback, uniformBuffer]) {
+                try { buffer.destroy(); } catch (_) { }
+            }
+            device.destroy();
+        },
+    };
+}
+
+
 async function* readDatasetLines(file) {
     if (!file || typeof file.stream !== 'function') throw new Error('Для потокового чтения нужен актуальный Chrome или Edge.');
     const reader = file.stream().getReader();
