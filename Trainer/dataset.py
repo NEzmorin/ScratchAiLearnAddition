@@ -155,8 +155,51 @@ def _open_text(path: Path) -> TextIO:
     return path.open("r", encoding="utf-8-sig", errors="replace", newline="")
 
 
+JSON_COLLECTION_KEYS = ("records", "data", "examples", "items", "entries", "samples")
+JSON_WRAPPER_KEYS = ("dataset", "corpus", "training_data", "trainingData")
+
+
+def _json_items(document: object) -> Iterator[object]:
+    """Unwrap common dataset exports while accepting plain JSON arrays and rows."""
+    if isinstance(document, list):
+        yield from document
+        return
+    if not isinstance(document, dict):
+        yield document
+        return
+
+    for key in JSON_COLLECTION_KEYS:
+        value = document.get(key)
+        if isinstance(value, list):
+            yield from value
+            return
+
+    for key in JSON_WRAPPER_KEYS:
+        value = document.get(key)
+        if isinstance(value, (dict, list)):
+            yield from _json_items(value)
+            return
+
+    if normalize_item(document) is not None:
+        yield document
+
+
+def _iter_jsonl(handle: TextIO, source: Path) -> Iterator[object]:
+    for line_number, line in enumerate(handle, 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            yield json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"{source.name}, строка {line_number}: неверный JSON. "
+                "Для больших потоковых файлов используй JSONL — один JSON-объект на строку."
+            ) from exc
+
+
 def iter_records(path: str | Path, *, max_records: int = 0) -> Iterator[dict]:
-    """Stream TXT, JSONL/NDJSON, CSV and TSV rows from disk."""
+    """Read JSON databases (arrays/records wrappers), JSONL, CSV, TSV and TXT."""
     source = Path(path)
     if not source.is_file():
         raise FileNotFoundError(source)
@@ -166,31 +209,28 @@ def iter_records(path: str | Path, *, max_records: int = 0) -> Iterator[dict]:
     with _open_text(source) as handle:
         if lower.endswith((".csv", ".csv.gz", ".tsv", ".tsv.gz")):
             delimiter = "\t" if ".tsv" in lower else ","
-            reader = csv.DictReader(handle, delimiter=delimiter)
-            for row in reader:
-                for record in normalize_many(row):
+            for item in csv.DictReader(handle, delimiter=delimiter):
+                for record in normalize_many(item):
                     yield record
                     emitted += 1
                     if max_records and emitted >= max_records:
                         return
             return
 
-        json_lines = lower.endswith((".jsonl", ".ndjson", ".jsonl.gz", ".ndjson.gz", ".json"))
-        for line_number, line in enumerate(handle, 1):
-            line = line.strip()
-            if not line:
-                continue
-            if json_lines:
-                try:
-                    item = json.loads(line)
-                except json.JSONDecodeError as exc:
-                    raise ValueError(
-                        f"{source.name}, строка {line_number}: неверный JSON. "
-                        "Для больших файлов нужен JSONL — один JSON-объект на строку."
-                    ) from exc
+        if lower.endswith((".json", ".json.gz")):
+            try:
+                document = json.load(handle)
+            except json.JSONDecodeError:
+                handle.seek(0)
+                raw_items: Iterable[object] = _iter_jsonl(handle, source)
             else:
-                item = line
+                raw_items = _json_items(document)
+        elif lower.endswith((".jsonl", ".ndjson", ".jsonl.gz", ".ndjson.gz")):
+            raw_items = _iter_jsonl(handle, source)
+        else:
+            raw_items = (line.strip() for line in handle if line.strip())
 
+        for item in raw_items:
             for record in normalize_many(item):
                 yield record
                 emitted += 1
