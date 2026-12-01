@@ -1,56 +1,52 @@
-# ScratchAiLearnAddition
+# Non's Studio — Python Edition
 
-Universal trainable language-model extension for TurboWarp.
+Это отдельная Python-ветка проекта ScratchAiLearnAddition. Ветка `main` предназначена для HTML-версии BrainLabsAi; здесь находится только Python-приложение и данные, которые оно использует.
 
-## Current version
-**AI Trainer v1.0.0** — first experimental version.
+## Что лежит в этой ветке
 
-## Files
-- `extensions/ai-trainer.js` — standalone TurboWarp custom extension.
+- `Trainer/` — приложение Non's Studio на Python/PySide6 и PyTorch.
+- `DataBase/` — небольшие датасеты и примеры корпуса для обучения Python-тренера.
+- `README.md` — эта инструкция.
+- `LICENSE` — лицензия проекта.
 
-## Load in TurboWarp
-1. Open the TurboWarp editor.
-2. Open **Add Extension** and choose **Custom Extension**.
-3. Load the raw JavaScript file from this repository:
-   `https://raw.githubusercontent.com/NEzmorin/ScratchAiLearnAddition/main/extensions/ai-trainer.js`
-4. The extension adds the **AI Trainer** block palette.
+HTML-файлы и JavaScript-расширения остаются в `main` и в Python-ветку не входят.
 
-## First training run
-1. Use **add text for training** several times.
-2. Run **prepare data context (4)**.
-3. Run **create model embedding (12) hidden (32)**.
-4. Run **train model steps (100) learning rate (0.01)** repeatedly.
-5. Check **training loss**, **training examples**, **model status**.
-6. Use **predict next token** or **generate tokens** to test it.
-7. Save weights with **export brain JSON** or **download brain file**.
+## Запуск через Visual Studio Code
 
-## Model design
-- Word-and-punctuation tokenizer (lowercased).
-- Fixed vocabulary built during data preparation.
-- Context window of 1–12 tokens.
-- Trainable token embeddings.
-- One tanh hidden layer.
-- Softmax next-token output.
-- Backpropagation and Adam optimizer.
-- Random one-example Adam updates.
-- Conversational reply sampling masks padding/unknown/role tokens, samples from the top 20 candidates and applies a mild repeat penalty.
+1. Скачай ветку `python` ZIP и распакуй архив.
+2. В VS Code выбери **File → Open Folder** и открой папку `Trainer`.
+3. Выбери **Terminal → New Terminal**.
+4. Запусти:
 
-This is a small educational neural language model, not a modern large language model. A low training loss does not guarantee coherent answers or generalization. Generation quality depends heavily on corpus size, diversity, vocabulary and model capacity.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
 
-## Brain format
-JSON format identifier: `ScratchAiLearnAddition.Brain`, version 1.
-The brain includes vocabulary, model weights, optimizer state and basic training metrics.
+Установщик создаёт `.venv` на Python 3.14, устанавливает CUDA-сборку PyTorch и PySide6, затем проверяет реальное CUDA-вычисление. Если `py -3.14` недоступна, он попросит путь к `python.exe` версии 3.14.
 
-## Important limits
-- Text input: up to 20,000 characters per call.
-- Total raw text: up to 500,000 characters.
-- Vocabulary: up to 1,200 tokens.
-- Prepared examples: up to 50,000.
-- Train command: up to 2,000 optimizer steps per call.
-- Model dimensions are capped to keep TurboWarp responsive.
+После установки выбери в VS Code интерпретатор `.venv/Scripts/python.exe` и запускай:
 
-## Compatibility
-The extension is independent of any chat interface or specific AI brand. External model formats are not automatically compatible; adapters/importers will be added separately when their formats are defined.
+```powershell
+.\.venv\Scripts\python.exe .\main.py
+```
 
-## License
-MIT
+Или используй `start.bat`.
+
+## Ключевые модули Trainer
+
+- `main.py` — точка входа.
+- `interface.py` — графический интерфейс.
+- `trainers.py` — цикл обучения, импорт/экспорт Brain JSON, checkpoint.
+- `gpu.py` — CUDA и выбор GPU без незаметного CPU fallback.
+- `worker.py` — фоновый Qt-поток.
+- `model.py` — архитектура Brain v1.
+- `dataset.py` — чтение и подготовка данных.
+
+Подробности, параметры обучения и ограничения описаны в [Trainer/README.md](Trainer/README.md).
+
+## Разделение веток
+
+- `main` — HTML / JavaScript BrainLabsAi.
+- `python` — только Python Non's Studio и данные для неё.
+
+Эти ветки развиваются независимо. Python-изменения не нужно вливать в `main`.
