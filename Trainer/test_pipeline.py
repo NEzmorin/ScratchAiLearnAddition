@@ -22,6 +22,34 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual(normalize_item({"вопрос":"Привет","ответ":"Здравствуй"})["type"],"qa")
         self.assertEqual(normalize_item({"joke":"Шутка"})["type"],"text")
 
+    def test_pretty_json_database_records_wrapper(self):
+        payload = {
+            "name": "Russian sample",
+            "records": [
+                {"type": "text", "text": "Пример текста.", "weight": 1},
+                {"type": "qa", "user": "Привет?", "assistant": "Здравствуйте!", "weight": 1},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "database.json"
+            path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            records = list(iter_records(path))
+        self.assertEqual(len(records), 2)
+        self.assertEqual(records[0]["type"], "text")
+        self.assertEqual(records[1]["type"], "qa")
+        self.assertEqual(records[1]["user"], "Привет?")
+
+    def test_json_array_database(self):
+        payload = [
+            {"question": "Вопрос?", "answer": "Ответ."},
+            {"text": "Обычный текст."},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "array.json"
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            records = list(iter_records(path))
+        self.assertEqual([record["type"] for record in records], ["qa", "text"])
+
     def test_jsonl_stream_vocab_and_batches(self):
         rows=[{"question":"Как дела?","answer":"Хорошо!","relevance":1},
               {"text":"Пример текста."},
