@@ -4521,6 +4521,11 @@ function useLab() {
             if (gpuTrainer) await gpuTrainer.syncToBrain();
             if (done > lastEvalDone)
                 await evalNow();
+            if (gpuTrainer) {
+                await gpuTrainer.syncToBrain();
+                await gpuTrainer.destroy();
+                gpuTrainer = null;
+            }
             let msg = reason + ': ' + done.toLocaleString('ru-RU') + ' шагов, эпох ' + cursor.completed + ', ' + ((performance.now() - t0) / 1000).toFixed(0) + ' с.';
             if (mode !== 'manual' && bestRef.current) {
                 brain = JSON.parse(bestRef.current.json);
