@@ -1,4 +1,1 @@
-# Install a CUDA-enabled PyTorch wheel with the supplied setup.ps1 script.
-# PyTorch is intentionally not listed as a generic CPU-only dependency.
-PySide6>=6.9
-numpy>=2.1
+PySide6>=6.10.1
