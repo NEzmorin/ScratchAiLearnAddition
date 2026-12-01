@@ -7,13 +7,14 @@ import threading
 from pathlib import Path
 
 import torch
-from PySide6.QtCore import Qt, QThread, QTimer
+from PySide6.QtCore import Qt, QThread, QTimer, QSettings
 from PySide6.QtGui import QAction, QFont, QColor
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
-    QTabWidget, QTextEdit, QVBoxLayout, QWidget,
+    QTabWidget, QTextEdit, QVBoxLayout, QWidget, QAbstractItemView, QListWidget,
+    QListWidgetItem,
 )
 
 from gpu import cuda_report
@@ -75,6 +76,7 @@ class MainWindow(QMainWindow):
         self.resize(1450,940)
         self.setMinimumSize(1100,720)
         self.data_paths: list[str]=[]
+        self.settings=QSettings("NonsStudio", "Non's Studio")
         self.worker_thread: QThread | None=None
         self.worker: TrainingWorker | None=None
         self.stop_event=threading.Event()
@@ -85,6 +87,7 @@ class MainWindow(QMainWindow):
         self.last_loss=0.0
         self.loss_history:list[float]=[]
         self._build_ui()
+        self._load_saved_datasets()
         self._refresh_gpu()
         self.gpu_timer=QTimer(self); self.gpu_timer.timeout.connect(self._refresh_gpu); self.gpu_timer.start(2500)
 
@@ -197,13 +200,16 @@ class MainWindow(QMainWindow):
 
     def _data_tab(self):
         page=QWidget(); lay=QVBoxLayout(page); lay.setContentsMargins(14,14,14,14); lay.setSpacing(12)
-        card,cl=panel("Файлы датасетов","Поддерживаются JSONL / NDJSON / CSV / TSV / TXT и gzip-варианты JSONL. Большие файлы читаются потоково.")
+        card,cl=panel("Базы данных","Выбирай один или несколько JSON / JSONL / CSV / TSV / TXT-файлов. Обычные JSON-базы с массивом records поддерживаются напрямую.")
         row=QHBoxLayout()
         add=QPushButton("＋ Добавить файлы"); add.clicked.connect(self.add_data)
-        remove=QPushButton("Удалить выбранный"); remove.clicked.connect(self.remove_data)
+        folder=QPushButton("Добавить папку"); folder.clicked.connect(self.add_data_folder)
+        remove=QPushButton("Удалить выбранные"); remove.clicked.connect(self.remove_data)
         clear=QPushButton("Очистить список"); clear.clicked.connect(self.clear_data)
-        row.addWidget(add); row.addWidget(remove); row.addWidget(clear); row.addStretch(1); cl.addLayout(row)
-        self.file_list=QTextEdit(); self.file_list.setReadOnly(True); self.file_list.setMinimumHeight(210)
+        row.addWidget(add); row.addWidget(folder); row.addWidget(remove); row.addWidget(clear); row.addStretch(1); cl.addLayout(row)
+        self.file_list=QListWidget()
+        self.file_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.file_list.setMinimumHeight(210)
         cl.addWidget(self.file_list)
         self.preview_btn=QPushButton("Проверить формат и примеры"); self.preview_btn.clicked.connect(self.preview_data)
         cl.addWidget(self.preview_btn)
@@ -256,43 +262,123 @@ class MainWindow(QMainWindow):
             self.gpu_name.setText("Ошибка проверки")
             self.gpu_status.setText(str(exc)[:90])
 
-    def add_data(self):
-        paths,_=QFileDialog.getOpenFileNames(self,"Выбрать датасеты","","Датасеты (*.jsonl *.ndjson *.json *.csv *.tsv *.txt *.gz);;Все файлы (*)")
-        for p in paths:
-            if p not in self.data_paths: self.data_paths.append(p)
+    DATASET_SUFFIXES = (".json", ".jsonl", ".ndjson", ".csv", ".tsv", ".txt",
+                        ".json.gz", ".jsonl.gz", ".ndjson.gz", ".csv.gz", ".tsv.gz")
+
+    def _last_data_directory(self) -> str:
+        if self.data_paths:
+            return str(Path(self.data_paths[-1]).parent)
+        default = Path(__file__).resolve().parent.parent / "DataBase"
+        return str(default if default.is_dir() else Path.home())
+
+    def _load_saved_datasets(self):
+        saved = self.settings.value("datasets/paths", [])
+        if isinstance(saved, str):
+            saved = [saved]
+        self.data_paths = [str(Path(p)) for p in (saved or []) if Path(p).is_file()]
+        if not self.data_paths:
+            default = Path(__file__).resolve().parent.parent / "DataBase"
+            if default.is_dir():
+                self.data_paths = sorted(
+                    str(p.resolve()) for p in default.rglob("*")
+                    if p.is_file() and p.name.lower().endswith(self.DATASET_SUFFIXES)
+                )
         self._update_files()
 
+    def add_data(self):
+        paths,_=QFileDialog.getOpenFileNames(
+            self, "Выбрать базы данных", self._last_data_directory(),
+            "Базы данных (*.json *.jsonl *.ndjson *.csv *.tsv *.txt *.json.gz *.jsonl.gz *.ndjson.gz *.csv.gz *.tsv.gz);;Все файлы (*)"
+        )
+        for path in paths:
+            resolved = str(Path(path).resolve())
+            if resolved not in self.data_paths:
+                self.data_paths.append(resolved)
+        self._update_files()
+
+    def add_data_folder(self):
+        folder=QFileDialog.getExistingDirectory(self,"Выбрать папку с базами",self._last_data_directory())
+        if not folder:
+            return
+        found=sorted(
+            str(path.resolve()) for path in Path(folder).rglob("*")
+            if path.is_file() and path.name.lower().endswith(self.DATASET_SUFFIXES)
+        )
+        added=0
+        for path in found:
+            if path not in self.data_paths:
+                self.data_paths.append(path)
+                added+=1
+        self._update_files()
+        if not found:
+            QMessageBox.information(self,"Базы не найдены","В выбранной папке нет поддерживаемых JSON / CSV / TXT-файлов.")
+        else:
+            self.statusBar().showMessage(f"Добавлено баз: {added}; всего выбрано: {len(self.data_paths)}",5000)
+
     def remove_data(self):
-        cursor=self.file_list.textCursor(); selected=cursor.selectedText().strip()
-        if selected and selected in self.data_paths: self.data_paths.remove(selected)
-        elif self.data_paths: self.data_paths.pop()
+        selected=self.file_list.selectedItems()
+        if not selected:
+            QMessageBox.information(self,"Выбор базы","Выдели одну или несколько строк, которые нужно удалить.")
+            return
+        removed={item.data(Qt.UserRole) for item in selected}
+        self.data_paths=[path for path in self.data_paths if path not in removed]
         self._update_files()
 
     def clear_data(self):
-        if self.running: return
-        self.data_paths=[]; self._update_files()
+        if self.running:
+            return
+        self.data_paths=[]
+        self._update_files()
 
     def _update_files(self):
-        self.file_list.setPlainText("\n".join(self.data_paths) if self.data_paths else "Файлы пока не добавлены.")
-        total=sum(Path(p).stat().st_size for p in self.data_paths if Path(p).exists())
-        self.data_summary.setText(f"{len(self.data_paths)} файлов · {total/1024**3:.2f} GB" if self.data_paths else "Датасеты не выбраны")
-        self.data_label.setText("\n".join(Path(p).name for p in self.data_paths) if self.data_paths else "Добавь датасеты на вкладке «Датасеты».")
+        self.file_list.clear()
+        total=0
+        for path in self.data_paths:
+            source=Path(path)
+            try:
+                size=source.stat().st_size if source.is_file() else 0
+            except OSError:
+                size=0
+            total+=size
+            item=QListWidgetItem(f"{source.name}  ·  {size/1024**2:.2f} MB")
+            item.setData(Qt.UserRole,path)
+            item.setToolTip(path)
+            if not source.is_file():
+                item.setText(f"{source.name}  ·  файл не найден")
+            self.file_list.addItem(item)
+        self.settings.setValue("datasets/paths",self.data_paths)
+        self.data_summary.setText(
+            f"{len(self.data_paths)} баз/файлов · {total/1024**2:.1f} MB"
+            if self.data_paths else "Базы не выбраны"
+        )
+        self.data_label.setText(
+            "\n".join(Path(p).name for p in self.data_paths)
+            if self.data_paths else "Добавь базы на вкладке «Датасеты»."
+        )
 
     def preview_data(self):
         if not self.data_paths:
-            QMessageBox.information(self,"Нет файлов","Сначала добавь датасет."); return
+            QMessageBox.information(self,"Нет баз","Сначала добавь хотя бы одну базу."); return
         from dataset import preview_records
-        try:
-            lines=[]
-            for p in self.data_paths:
-                records=preview_records(p,5)
-                lines.append(f"{Path(p).name}: {len(records)} примеров")
-                for r in records[:5]:
-                    if r["type"]=="qa": lines.append(f"  В: {r['user'][:160]}\n  О: {r['assistant'][:160]}")
-                    else: lines.append(f"  Текст: {r['text'][:250]}")
-            self.preview.setPlainText("\n".join(lines))
-        except Exception as exc:
-            QMessageBox.critical(self,"Ошибка чтения",str(exc))
+        lines=[]
+        errors=[]
+        for path in self.data_paths:
+            try:
+                records=preview_records(path,5)
+                lines.append(f"{Path(path).name}: показано примеров — {len(records)}")
+                for record in records:
+                    if record["type"]=="qa":
+                        lines.append(f"  В: {record['user'][:160]}\n  О: {record['assistant'][:160]}")
+                    else:
+                        lines.append(f"  Текст: {record['text'][:250]}")
+                if not records:
+                    lines.append("  Подходящих обучающих записей не найдено.")
+            except Exception as exc:
+                errors.append(f"{Path(path).name}: {exc}")
+                lines.append(f"{Path(path).name}: ОШИБКА — {exc}")
+        self.preview.setPlainText("\n".join(lines))
+        if errors:
+            QMessageBox.warning(self,"Некоторые базы не прочитаны","\n".join(errors))
 
     def choose_brain(self):
         path,_=QFileDialog.getOpenFileName(self,"Импорт мозга BrainLabsAi","","Brain JSON (*.json)")
