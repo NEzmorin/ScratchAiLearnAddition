@@ -2,7 +2,7 @@
 from __future__ import annotations
 import threading
 from PySide6.QtCore import QObject, Signal, Slot
-from engine import train
+from trainers import train
 
 
 class TrainingWorker(QObject):
