@@ -18,7 +18,7 @@ The Python trainer can import a Brain JSON exported by the browser and exports a
 - `.jsonl` / `.ndjson`: one JSON object per line;
 - `.txt`: one text record per line.
 
-The Hugging Face `Den4ikAI/russian_dialogues` dataset uses `question`, `answer`, and `relevance`. Rows with `relevance=0` are excluded by default because the dataset card describes them as shuffled/negative pairs. Use `--include-irrelevant` only for experiments; those pairs receive a low weight.
+The reader recognizes common dialogue fields (`question`/`answer`, `user`/`assistant`, `prompt`/`response`, and aliases) plus plain `text`/`sentence` records. It also understands an optional `relevance` field: values at or below zero are skipped by default and included only with `--include-irrelevant`. Before a full run on any downloaded corpus, inspect a few JSONL lines and confirm that its actual field names match these supported schemas; otherwise the reader will report that no usable records were found.
 
 The vocabulary pass and training pass stream records from disk. A bounded shuffle buffer is used rather than loading the full 1.4 GB corpus into RAM. The vocabulary candidate counter is bounded too, so very rare tokens may be approximated when the corpus has an unusually large number of unique tokens.
 
@@ -27,8 +27,9 @@ The vocabulary pass and training pass stream records from disk. A bounded shuffl
 Create a virtual environment with the Python version supported by the current PyTorch Windows wheel:
 
 ```powershell
-py -3.14 -m venv Trainer/.venv
-Trainer/.venv/Scripts/python.exe -m pip install --upgrade pip
+powershell -ExecutionPolicy Bypass -File Trainer/setup.ps1
+# The script creates Trainer/.venv and upgrades pip. It handles systems
+# where the `py` launcher is not installed.
 ```
 
 Install the CUDA-enabled PyTorch build using the official selector for **Windows + Pip + Python + CUDA**:
@@ -57,7 +58,7 @@ First test on a small slice:
 Trainer/.venv/Scripts/python.exe Trainer/main.py --data "D:\\Data\\dialogs.jsonl" --max-records 5000 --max-steps 100 --out Trainer/checkpoints
 ```
 
-Then run the full dataset (remove both test limits):
+Then run the full dataset (remove both test limits). The default batch size is 256 for GPU throughput. Note that BrainLabsAi's browser trainer applies one Adam update per example; batches larger than one change the optimizer update granularity. Use `--batch-size 1` when you want the closest possible continuation of browser-side Adam training, or keep a larger batch for faster experimental GPU training.
 
 ```powershell
 Trainer/.venv/Scripts/python.exe Trainer/main.py --data "D:\\Data\\dialogs.jsonl" --epochs 1 --batch-size 256 --out Trainer/checkpoints
@@ -89,3 +90,14 @@ After a training save, import:
 in the existing BrainLabsAi page. It uses the browser app's native Brain v1 JSON schema, including parameter matrices and Adam state.
 
 The implementation is a compatibility-oriented first release. Validate on a small sample and compare output quality before committing to a multi-million-row run. Training speed depends on data parsing, batch size, model dimensions and GPU; benchmark on your machine rather than assuming a fixed speedup.
+
+
+## Check the GPU
+
+After installing the CUDA-enabled PyTorch wheel, run:
+
+```powershell
+Trainer/.venv/Scripts/python.exe Trainer/check_gpu.py
+```
+
+This prints the PyTorch/CUDA versions, GPU name and compute capability, then performs a small CUDA matrix multiplication. If CUDA is unavailable, do not start a long training run yet.
