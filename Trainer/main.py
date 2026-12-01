@@ -35,7 +35,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--hidden", type=int, default=128)
     parser.add_argument("--vocab-limit", type=int, default=1200)
     parser.add_argument("--batch-size", type=int, default=256)
-    parser.add_argument("--learning-rate", type=float, default=0.001)
+    parser.add_argument("--learning-rate", type=float, default=None,
+                        help="Learning rate; defaults to imported Brain rate or 0.001")
     parser.add_argument("--max-steps", type=int, default=0,
                         help="Maximum additional steps in this run; 0 means unlimited")
     parser.add_argument("--max-records", type=int, default=0,
@@ -282,6 +283,14 @@ def main() -> None:
     model = BrainMLP(
         len(vocab), args.context, args.embedding, args.hidden
     ).to(device)
+    if args.learning_rate is None:
+        imported_lr = (imported_brain or {}).get("training", {}).get("learningRate")
+        try:
+            imported_lr = float(imported_lr)
+        except (TypeError, ValueError):
+            imported_lr = 0.001
+        args.learning_rate = imported_lr if imported_lr > 0 else 0.001
+
     optimizer = torch.optim.Adam(
         model.parameters(), lr=args.learning_rate, betas=(0.9, 0.999), eps=1e-8
     )
@@ -293,6 +302,8 @@ def main() -> None:
     if checkpoint is not None:
         model.load_state_dict(checkpoint["model"])
         optimizer.load_state_dict(checkpoint["optimizer"])
+        # The checkpoint optimizer state is authoritative for the resumed run.
+        args.learning_rate = float(optimizer.param_groups[0]["lr"])
         start_epoch = int(checkpoint.get("epoch", 0))
         skip_steps = int(checkpoint.get("step_in_epoch", 0))
         global_step = int(checkpoint.get("global_step", 0))
@@ -304,6 +315,13 @@ def main() -> None:
     elif imported_brain is not None:
         global_step = _load_brain_weights(imported_brain, model, optimizer, device)
         print(f"Imported BrainLabsAi JSON: {len(vocab):,} tokens, {global_step:,} steps")
+
+    if args.batch_size > 1:
+        print(
+            "Note: batch_size > 1 changes BrainLabsAi's original per-example Adam "
+            "update granularity. Use --batch-size 1 for closest optimizer-step "
+            "continuity with browser training."
+        )
 
     output = Path(args.out)
     checkpoint_path = output / "latest.pt"
