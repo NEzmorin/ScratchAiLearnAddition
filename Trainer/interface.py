@@ -467,12 +467,3 @@ class LossPlot(QWidget):
             p.drawText(rect,Qt.AlignmentFlag.AlignCenter,"График появится после первых шагов")
         p.end()
 
-
-def main():
-    app=QApplication(sys.argv); app.setStyle("Fusion"); app.setStyleSheet(APP_STYLE)
-    window=MainWindow(); window.show()
-    sys.exit(app.exec())
-
-
-if __name__=="__main__":
-    main()
