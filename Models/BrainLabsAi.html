@@ -3303,7 +3303,7 @@ const demo_1 = require("./demo");
 const storage_1 = require("./storage");
 exports.DEFAULT_CONFIG = {
     embed: 16, hidden: 48, context: 12,
-    maxSteps: 2000000, minutes: 20, lr: 0.003, evalEvery: 500, patience: 8, patienceEnabled: true, minDelta: 0.001,
+    maxSteps: 2000000, minutes: 20, lr: 0.003, evalEvery: 500, patience: 8, patienceEnabled: true, continuousTraining: false, minDelta: 0.001,
     targetScore: 0.85, passThreshold: 0.6, drill: true, drillProb: 0.2, adaptiveLR: true,
     temperature: 0.7, topK: 20, repPenalty: 1.15, dialogLimit: 10000,
 };
@@ -3462,33 +3462,65 @@ fn forward_hidden(@builtin(global_invocation_id) gid: vec3<u32>) {
     hidden[i] = tanh(z);
 }
 
-@compute @workgroup_size(1)
-fn logits_softmax() {
+var<workgroup> softmaxMax: array<f32, 128>;
+var<workgroup> softmaxSum: array<f32, 128>;
+
+@compute @workgroup_size(128)
+fn logits_softmax(@builtin(local_invocation_index) lane: u32) {
     let v = p.dims.x;
     let h = p.dims.z;
-    var maximum = -3.402823e+38;
-    for (var i = 0u; i < v; i++) {
-        var z = state[p.off1.x + i];
+
+    // Parallel output projection: each lane computes every 128th vocabulary logit.
+    var localMax = -3.402823e+38;
+    for (var token = lane; token < v; token = token + 128u) {
+        var z = state[p.off1.x + token];
         for (var j = 0u; j < h; j++) {
-            z = z + state[p.off0.w + i * h + j] * hidden[j];
+            z = z + state[p.off0.w + token * h + j] * hidden[j];
         }
-        dlogits[i] = z;
-        maximum = max(maximum, z);
+        dlogits[token] = z;
+        localMax = max(localMax, z);
     }
-    var sum = 0.0;
-    for (var i = 0u; i < v; i++) {
-        let prob = exp(clamp(dlogits[i] - maximum, -40.0, 40.0));
-        dlogits[i] = prob;
-        sum = sum + prob;
+    softmaxMax[lane] = localMax;
+    workgroupBarrier();
+
+    // Workgroup max reduction.
+    for (var stride = 64u; stride > 0u; stride = stride / 2u) {
+        if (lane < stride) {
+            softmaxMax[lane] = max(softmaxMax[lane], softmaxMax[lane + stride]);
+        }
+        workgroupBarrier();
     }
+    let maximum = softmaxMax[0];
+
+    // Parallel exp/sum reduction.
+    var localSum = 0.0;
+    for (var token = lane; token < v; token = token + 128u) {
+        localSum = localSum + exp(clamp(dlogits[token] - maximum, -40.0, 40.0));
+    }
+    softmaxSum[lane] = localSum;
+    workgroupBarrier();
+
+    for (var stride = 64u; stride > 0u; stride = stride / 2u) {
+        if (lane < stride) {
+            softmaxSum[lane] = softmaxSum[lane] + softmaxSum[lane + stride];
+        }
+        workgroupBarrier();
+    }
+    let sum = max(softmaxSum[0], 1.0e-20);
     let target = min(p.meta.x, v - 1u);
-    let target_prob = max(1.0e-12, dlogits[target] / sum);
-    losses[p.meta.w] = -log(target_prob);
-    for (var i = 0u; i < v; i++) {
-        dlogits[i] = dlogits[i] / sum - select(0.0, 1.0, i == target);
+
+    // Read the target logit before dlogits is overwritten by its gradient.
+    if (lane == 0u) {
+        let targetProb = max(1.0e-12, exp(clamp(dlogits[target] - maximum, -40.0, 40.0)) / sum);
+        losses[p.meta.w] = -log(targetProb);
+    }
+    workgroupBarrier();
+
+    for (var token = lane; token < v; token = token + 128u) {
+        let prob = exp(clamp(dlogits[token] - maximum, -40.0, 40.0)) / sum;
+        dlogits[token] = prob - select(0.0, 1.0, token == target);
     }
 }
-
 @compute @workgroup_size(64)
 fn hidden_grad(@builtin(global_invocation_id) gid: vec3<u32>) {
     let j = gid.x;
@@ -3657,6 +3689,8 @@ fn apply_adam(@builtin(global_invocation_id) gid: vec3<u32>) {
             if (!Array.isArray(examples) || examples.length > WEBGPU_RING_SIZE)
                 throw new Error('Некорректный размер GPU-батча.');
             const encoder = device.createCommandEncoder();
+            const packedInputs = new Uint32Array(examples.length * inputStride);
+            const packedUniforms = new Uint8Array(examples.length * WEBGPU_UNIFORM_STRIDE);
             for (let slot = 0; slot < examples.length; slot++) {
                 const ex = examples[slot];
                 if (!Number.isInteger(ex.target) || ex.target < 0 || ex.target >= v)
@@ -3673,7 +3707,7 @@ fn apply_adam(@builtin(global_invocation_id) gid: vec3<u32>) {
                 packedInput[c] = unique.length;
                 packedInput.set(unique, c + 1);
                 const inputBase = slot * inputStride;
-                device.queue.writeBuffer(inputBuffer, inputBase * 4, packedInput);
+                packedInputs.set(packedInput, inputBase);
 
                 const uniformBytesView = new ArrayBuffer(WEBGPU_PARAMS_SIZE);
                 const u32 = new Uint32Array(uniformBytesView, 0, 24);
@@ -3685,7 +3719,7 @@ fn apply_adam(@builtin(global_invocation_id) gid: vec3<u32>) {
                 u32.set([ex.target, step + slot + 1, inputBase, slot], 20);
                 const f32 = new Float32Array(uniformBytesView, 96, 4);
                 f32.set([lr, 0.9, 0.999, 1e-8]);
-                device.queue.writeBuffer(uniformBuffer, slot * WEBGPU_UNIFORM_STRIDE, new Uint8Array(uniformBytesView));
+                packedUniforms.set(new Uint8Array(uniformBytesView), slot * WEBGPU_UNIFORM_STRIDE);
 
                 const groups = (n) => Math.ceil(n / 64);
                 encodePass(encoder, 'gather_x', slot, groups(contextWidth));
@@ -3696,6 +3730,9 @@ fn apply_adam(@builtin(global_invocation_id) gid: vec3<u32>) {
                 const updateCount = v * h + v + h * contextWidth + h + c * e;
                 encodePass(encoder, 'apply_adam', slot, groups(updateCount));
             }
+            // One upload per buffer for the whole batch reduces JS/WebGPU submission overhead.
+            device.queue.writeBuffer(inputBuffer, 0, packedInputs);
+            device.queue.writeBuffer(uniformBuffer, 0, packedUniforms);
             encoder.copyBufferToBuffer(lossBuffer, 0, lossReadback, 0, WEBGPU_RING_SIZE * 4);
             device.queue.submit([encoder.finish()]);
             await lossReadback.mapAsync(GPUMapMode.READ);
@@ -4341,7 +4378,9 @@ function useLab() {
         evalsRef.current = evalsRef.current.filter((p) => p.step <= startSteps);
         const budget = (0, brain_1.clamp)(cfg.minutes, 1, 600) * 60000;
         const maxSteps = (0, brain_1.clamp)(Math.floor(cfg.maxSteps) || 1, 1, 1e8);
-        const evalEvery = (0, brain_1.clamp)(Math.floor(cfg.evalEvery) || 500, 50, 1e6);
+        const configuredEvalEvery = (0, brain_1.clamp)(Math.floor(cfg.evalEvery) || 500, 50, 1e6);
+        // In continuous mode, run CPU-side validation less often so it does not throttle GPU training.
+        const evalEvery = cfg.continuousTraining ? Math.max(configuredEvalEvery, 2000) : configuredEvalEvery;
         const scratch = (0, brain_1.makeScratch)(brain);
         const cursor = prep.streamFiles
             ? createFolderTrainingCursor(brain, prep.streamFiles, prep.memoryRecords || [])
@@ -4354,7 +4393,7 @@ function useLab() {
         let lastAutosaveAt = t0;
         let lastSampleT = t0, lastSampleDone = 0, lastUi = 0;
         const modeName = mode === 'smart' ? 'супер-умное обучение' : mode === 'auto' ? 'автообучение' : 'ручное обучение';
-        log('Старт: ' + modeName + ' · бюджет ' + (budget / 60000) + ' мин · LR ' + lr + (mode === 'smart' ? ' · цель ' + Math.round(cfg.targetScore * 100) + '%' : ''), 'info');
+        log('Старт: ' + modeName + (cfg.continuousTraining ? ' · непрерывно до ручной остановки' : ' · бюджет ' + (budget / 60000) + ' мин') + ' · проверка каждые ' + evalEvery.toLocaleString('ru-RU') + ' шагов · LR ' + lr + (mode === 'smart' ? ' · ориентир ' + Math.round(cfg.targetScore * 100) + '%' : ''), 'info');
         setProgress({ running: true, mode, done: 0, elapsed: 0, budget, epoch: 1, speed: 0, ema: 0, lr, phase: 'Старт…', maxSteps });
         const pushUi = (phase, force = false) => {
             const now = performance.now();
@@ -4393,7 +4432,7 @@ function useLab() {
                 }
             }
             const pt = { step: startSteps + done, val: valL, train: trainL, score, pass };
-            evalsRef.current = [...evalsRef.current, pt];
+            evalsRef.current = [...evalsRef.current.slice(-999), pt];
             setEvals(evalsRef.current);
             const best = bestRef.current;
             let improved = false;
@@ -4442,18 +4481,19 @@ function useLab() {
                     reason = 'Остановлено вручную';
                     break;
                 }
-                if (elapsed >= budget) {
+                if (!cfg.continuousTraining && elapsed >= budget) {
                     reason = 'Временной бюджет исчерпан';
                     break;
                 }
-                if (done >= maxSteps) {
+                if (!cfg.continuousTraining && done >= maxSteps) {
                     reason = 'Достигнут лимит шагов';
                     break;
                 }
                 const sliceStart = performance.now();
+                let sliceSteps = 0;
                 if (gpuTrainer) {
                     const batch = [];
-                    for (let n = 0; n < 16 && done + batch.length < maxSteps; n++) {
+                    for (let n = 0; n < WEBGPU_RING_SIZE && (cfg.continuousTraining || done + batch.length < maxSteps); n++) {
                         const ex = dr.cur && Math.random() < cfg.drillProb
                             ? dr.cur.next()
                             : prep.streamFiles ? await cursor.next() : cursor.next();
@@ -4462,6 +4502,7 @@ function useLab() {
                     }
                     if (batch.length) {
                         const losses = await gpuTrainer.trainBatch(batch, lr);
+                        sliceSteps = losses.length;
                         for (const loss of losses) {
                             emaN++;
                             ema = emaN === 1 ? loss : ema + (loss - ema) * Math.max(0.01, 1 / emaN);
@@ -4470,7 +4511,7 @@ function useLab() {
                     }
                 }
                 else {
-                    for (let n = 0; n < 200 && done < maxSteps; n++) {
+                    for (let n = 0; n < 200 && (cfg.continuousTraining || done < maxSteps); n++) {
                         const ex = dr.cur && Math.random() < cfg.drillProb
                             ? dr.cur.next()
                             : prep.streamFiles ? await cursor.next() : cursor.next();
@@ -4479,9 +4520,14 @@ function useLab() {
                         emaN++;
                         ema = emaN === 1 ? loss : ema + (loss - ema) * Math.max(0.01, 1 / emaN);
                         done++;
+                        sliceSteps++;
                         if ((n & 3) === 3 && performance.now() - sliceStart > 40)
                             break;
                     }
+                }
+                if (sliceSteps === 0) {
+                    reason = 'Нет доступных учебных примеров';
+                    break;
                 }
                 brain.training.steps = startSteps + done;
                 const now = performance.now();
@@ -4505,11 +4551,11 @@ function useLab() {
                     pushUi('Проверка качества…', true);
                     await new Promise((r) => setTimeout(r, 0));
                     await evalNow();
-                    if (mode !== 'manual' && cfg.patienceEnabled !== false && staleChecks >= cfg.patience) {
+                    if (!cfg.continuousTraining && mode !== 'manual' && cfg.patienceEnabled !== false && staleChecks >= cfg.patience) {
                         reason = 'Нет улучшений ' + staleChecks + ' проверок подряд';
                         break;
                     }
-                    if (mode === 'smart' && lastScoreAvg !== null && lastScoreAvg >= cfg.targetScore) {
+                    if (!cfg.continuousTraining && mode === 'smart' && lastScoreAvg !== null && lastScoreAvg >= cfg.targetScore) {
                         reason = '🎯 Цель достигнута: ' + Math.round(lastScoreAvg * 100) + '% эталонов';
                         break;
                     }
@@ -4527,7 +4573,7 @@ function useLab() {
                 gpuTrainer = null;
             }
             let msg = reason + ': ' + done.toLocaleString('ru-RU') + ' шагов, эпох ' + cursor.completed + ', ' + ((performance.now() - t0) / 1000).toFixed(0) + ' с.';
-            if (mode !== 'manual' && bestRef.current) {
+            if (mode !== 'manual' && !cfg.continuousTraining && bestRef.current) {
                 brain = JSON.parse(bestRef.current.json);
                 brainRef.current = brain;
                 msg += ' Возвращены лучшие веса' + (bestRef.current.score !== null ? ' (эталоны ' + Math.round(bestRef.current.score * 100) + '%)' : '') + '.';
@@ -4879,7 +4925,7 @@ const cn_1 = require("../utils/cn");
 const MODES = [
     { id: 'manual', title: 'Ручной', desc: 'Учится заданное время или число шагов. Веса остаются текущими.', icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Hand, { className: "h-5 w-5" }), grad: 'from-sky-500/25 to-sky-500/5 border-sky-400/40' },
     { id: 'auto', title: 'Авто', desc: 'Следит за validation loss, сохраняет лучший checkpoint и останавливается, когда прогресса нет.', icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Zap, { className: "h-5 w-5" }), grad: 'from-emerald-500/25 to-emerald-500/5 border-emerald-400/40' },
-    { id: 'smart', title: 'Супер-умный', desc: 'Сверяет ответы с твоими эталонами, подтягивает слабые места, снижает LR и останавливается по цели.', icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Sparkles, { className: "h-5 w-5" }), grad: 'from-fuchsia-500/25 to-cyan-500/5 border-fuchsia-400/50' },
+    { id: 'smart', title: 'Супер-умный', desc: 'Сверяет ответы с твоими эталонами, подтягивает слабые места и адаптирует learning rate.', icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Sparkles, { className: "h-5 w-5" }), grad: 'from-fuchsia-500/25 to-cyan-500/5 border-fuchsia-400/50' },
 ];
 const fmtTime = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 function TrainTab({ lab, go }) {
@@ -4962,7 +5008,7 @@ function TrainTab({ lab, go }) {
         }
     };
     const ready = !!lab.brain && (lab.records.length > 0 || (!!lab.folderInfo && !lab.folderInfo.scanning && !!lab.prepInfo));
-    return ((0, jsx_runtime_1.jsxs)("div", { className: "space-y-5", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rounded-2xl border border-white/[0.08] bg-slate-900/50 p-4", children: [(0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap items-center gap-3", children: [(0, jsx_runtime_1.jsxs)("div", { className: "min-w-0 flex-1", children: [(0, jsx_runtime_1.jsx)("div", { className: "font-semibold text-white", children: "Проверка GPU (WebGPU)" }), (0, jsx_runtime_1.jsx)("p", { className: "mt-1 text-xs text-slate-400", children: "Запустит небольшое вычисление через графический API браузера." })] }), (0, jsx_runtime_1.jsx)("button", { type: "button", disabled: gpuBusy || running, onClick: checkGpu, className: "rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-4 py-2 text-sm font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-50", children: gpuBusy ? "Проверяем…" : "Проверить GPU" })] }), (0, jsx_runtime_1.jsx)("p", { className: (0, cn_1.cn)("mt-3 text-xs leading-relaxed", gpuState.kind === "ready" ? "text-emerald-300" : gpuState.kind === "error" ? "text-rose-300" : "text-slate-400"), children: gpuState.text }), (0, jsx_runtime_1.jsxs)("div", { className: "mt-3 rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2", children: [(0, jsx_runtime_1.jsx)("div", { className: "text-[10px] uppercase tracking-wide text-slate-500", children: "Текущий backend обучения" }), (0, jsx_runtime_1.jsx)("div", { className: "mt-1 text-xs font-medium text-slate-200", children: lab.trainingBackend || "CPU · ожидание" })] })] }), (0, jsx_runtime_1.jsx)("div", { className: "grid gap-3 md:grid-cols-3", children: MODES.map((m) => ((0, jsx_runtime_1.jsxs)("button", { disabled: running, onClick: () => setMode(m.id), className: (0, cn_1.cn)('rounded-2xl border bg-gradient-to-br p-4 text-left transition disabled:opacity-60', mode === m.id ? m.grad + ' ring-1 ring-white/10' : 'border-white/[0.07] from-white/[0.04] to-transparent hover:bg-white/[0.06]'), children: [(0, jsx_runtime_1.jsxs)("div", { className: "mb-2 flex items-center gap-2 text-white", children: [m.icon, (0, jsx_runtime_1.jsx)("b", { children: m.title }), mode === m.id && (0, jsx_runtime_1.jsx)(ui_1.Badge, { tone: "indigo", className: "ml-auto", children: "\u0432\u044B\u0431\u0440\u0430\u043D" })] }), (0, jsx_runtime_1.jsx)("p", { className: "text-xs leading-relaxed text-slate-300", children: m.desc })] }, m.id))) }), (0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-3", children: [(0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "lg:col-span-1", title: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Settings2, { className: "h-4 w-4" }), children: [(0, jsx_runtime_1.jsxs)("div", { className: "grid grid-cols-2 gap-3", children: [(0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Learning rate", value: c.lr, min: 0.000001, max: 0.1, step: 0.0005, onChange: (v) => set({ lr: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0411\u044E\u0434\u0436\u0435\u0442", suffix: "\u043C\u0438\u043D", value: c.minutes, min: 1, max: 600, onChange: (v) => set({ minutes: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u041F\u0440\u043E\u0432\u0435\u0440\u043A\u0430 \u043A\u0430\u0436\u0434\u044B\u0435", suffix: "\u0448\u0430\u0433\u043E\u0432", value: c.evalEvery, min: 50, max: 100000, step: 50, onChange: (v) => set({ evalEvery: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u041C\u0430\u043A\u0441. \u0448\u0430\u0433\u043E\u0432", value: c.maxSteps, min: 1, max: 100000000, onChange: (v) => set({ maxSteps: v }) })] }), mode !== 'manual' && ((0, jsx_runtime_1.jsxs)("div", { className: "mt-3 space-y-3", children: [(0, jsx_runtime_1.jsx)(ui_1.Toggle, { checked: c.patienceEnabled !== false, onChange: (v) => set({ patienceEnabled: v }), label: "\u0420\u0430\u043D\u043D\u044F\u044F \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043A\u0430 \u043F\u043E \u0442\u0435\u0440\u043F\u0435\u043D\u0438\u044E", hint: "\u0412\u044B\u043A\u043B. — \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u0435 \u043D\u0435 \u043E\u0441\u0442\u0430\u043D\u0435\u0442\u0441\u044F \u0438\u0437-\u0437\u0430 \u043B\u0438\u043C\u0438\u0442\u0430 \u043F\u0440\u043E\u0432\u0435\u0440\u043E\u043A" }), (0, jsx_runtime_1.jsxs)("div", { className: c.patienceEnabled !== false ? "grid grid-cols-2 gap-3" : "grid grid-cols-1 gap-3", children: [c.patienceEnabled !== false && (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u0440\u043F\u0435\u043D\u0438\u0435", hint: "\u043F\u0440\u043E\u0432\u0435\u0440\u043E\u043A \u0431\u0435\u0437 \u0443\u043B\u0443\u0447\u0448\u0435\u043D\u0438\u044F", value: c.patience, min: 1, max: 50, onChange: (v) => set({ patience: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u041C\u0438\u043D. \u0443\u043B\u0443\u0447\u0448\u0435\u043D\u0438\u0435", value: c.minDelta, min: 0, max: 1, step: 0.0005, onChange: (v) => set({ minDelta: v }) })] })] })), mode === 'smart' && ((0, jsx_runtime_1.jsxs)("div", { className: "mt-4 space-y-3 rounded-xl border border-fuchsia-400/20 bg-fuchsia-500/[0.05] p-3", children: [(0, jsx_runtime_1.jsxs)("div", { className: "flex items-center gap-2 text-xs font-semibold text-fuchsia-300", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Target, { className: "h-4 w-4" }), "\u0421\u0443\u043F\u0435\u0440-\u0443\u043C\u043D\u044B\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438"] }), (0, jsx_runtime_1.jsxs)("div", { className: "grid grid-cols-2 gap-3", children: [(0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0426\u0435\u043B\u044C \u043A\u0430\u0447\u0435\u0441\u0442\u0432\u0430", suffix: "%", value: Math.round(c.targetScore * 100), min: 10, max: 100, onChange: (v) => set({ targetScore: v / 100 }), hint: "\u0441\u0440\u0435\u0434\u043D\u0438\u0439 \u0431\u0430\u043B\u043B \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432" }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u041F\u043E\u0440\u043E\u0433 \u00AB\u0432\u0435\u0440\u043D\u043E\u00BB", suffix: "%", value: Math.round(c.passThreshold * 100), min: 10, max: 100, onChange: (v) => set({ passThreshold: v / 100 }), hint: "\u0441\u0445\u043E\u0436\u0435\u0441\u0442\u044C \u043E\u0442\u0432\u0435\u0442\u0430" })] }), (0, jsx_runtime_1.jsx)(ui_1.Toggle, { checked: c.drill, onChange: (v) => set({ drill: v }), label: "\u0414\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430 \u043F\u0440\u043E\u0432\u0430\u043B\u044C\u043D\u044B\u0445 \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432", hint: "\u043D\u0435\u0432\u0435\u0440\u043D\u044B\u0435 \u043E\u0442\u0432\u0435\u0442\u044B \u043F\u043E\u0434\u043C\u0435\u0448\u0438\u0432\u0430\u044E\u0442\u0441\u044F \u0432 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u0435" }), c.drill && (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0414\u043E\u043B\u044F \u0434\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0438", suffix: "%", value: Math.round(c.drillProb * 100), min: 5, max: 60, onChange: (v) => set({ drillProb: v / 100 }) }), (0, jsx_runtime_1.jsx)(ui_1.Toggle, { checked: c.adaptiveLR, onChange: (v) => set({ adaptiveLR: v }), label: "\u0410\u0434\u0430\u043F\u0442\u0438\u0432\u043D\u044B\u0439 learning rate", hint: "\u0441\u043D\u0438\u0436\u0430\u0435\u0442\u0441\u044F, \u043A\u043E\u0433\u0434\u0430 \u043F\u0440\u043E\u0433\u0440\u0435\u0441\u0441 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u043B\u0441\u044F" }), (0, jsx_runtime_1.jsxs)("div", { className: "text-[11px] text-slate-400", children: ["\u042D\u0442\u0430\u043B\u043E\u043D\u043E\u0432: ", (0, jsx_runtime_1.jsx)("b", { className: "text-white", children: lab.cases.length }), ". ", (0, jsx_runtime_1.jsx)("button", { className: "text-indigo-300 underline", onClick: () => go('eval'), children: "\u0420\u0435\u0434\u0430\u043A\u0442\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u2192" })] })] }))] }), (0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "lg:col-span-2", title: "\u0417\u0430\u043F\u0443\u0441\u043A", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Play, { className: "h-4 w-4" }), right: running ? (0, jsx_runtime_1.jsxs)(ui_1.Badge, { tone: "green", children: [(0, jsx_runtime_1.jsx)("span", { className: "h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" }), "\u0438\u0434\u0451\u0442 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u0435"] }) : (0, jsx_runtime_1.jsx)(ui_1.Badge, { children: "\u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u043E" }), children: [!ready && ((0, jsx_runtime_1.jsxs)("div", { className: "mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-sm text-amber-200", children: [!lab.brain ? 'Нужен мозг: ' : 'Нужны данные: ', (0, jsx_runtime_1.jsx)("button", { className: "underline", onClick: () => go(!lab.brain ? 'brain' : 'data'), children: !lab.brain ? 'создать или загрузить' : 'добавить датасет' }), ' ', "\u0438\u043B\u0438 \u043D\u0430\u0436\u043C\u0438 \u00AB\u0411\u044B\u0441\u0442\u0440\u044B\u0439 \u0441\u0442\u0430\u0440\u0442\u00BB \u043D\u0430 \u043E\u0431\u0437\u043E\u0440\u0435."] })), (0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap items-center gap-4", children: [(0, jsx_runtime_1.jsx)(Charts_1.Ring, { value: pr.budget ? pr.elapsed / pr.budget : 0, color: "#818cf8", label: "\u0432\u0440\u0435\u043C\u044F", size: 96 }), (0, jsx_runtime_1.jsxs)("div", { className: "min-w-[200px] flex-1", children: [(0, jsx_runtime_1.jsxs)("div", { className: "mb-1 flex justify-between text-xs text-slate-400", children: [(0, jsx_runtime_1.jsx)("span", { children: running ? pr.phase : pr.phase || 'Готов к запуску' }), (0, jsx_runtime_1.jsxs)("span", { className: "tabular-nums", children: [fmtTime(pr.elapsed), " / ", fmtTime(pr.budget || c.minutes * 60000)] })] }), (0, jsx_runtime_1.jsx)(ui_1.Progress, { value: pr.budget ? pr.elapsed / pr.budget : 0 }), (0, jsx_runtime_1.jsx)("div", { className: "mt-3 flex flex-wrap gap-2", children: !running ? ((0, jsx_runtime_1.jsx)(ui_1.Button, { variant: mode === 'smart' ? 'smart' : mode === 'auto' ? 'success' : 'primary', size: "lg", disabled: !ready, icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Play, { className: "h-5 w-5" }), onClick: () => lab.run(mode), children: mode === 'smart' ? 'Запустить супер-умное обучение' : mode === 'auto' ? 'Запустить автообучение' : 'Запустить обучение' })) : ((0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "danger", size: "lg", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Square, { className: "h-5 w-5" }), onClick: lab.stop, children: "\u041E\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C" })) })] })] }), (0, jsx_runtime_1.jsxs)("div", { className: "mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4", children: [(0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u0428\u0430\u0433\u043E\u0432 \u0437\u0430 \u0441\u0435\u0441\u0441\u0438\u044E", value: pr.done.toLocaleString('ru-RU'), icon: (0, jsx_runtime_1.jsx)(lucide_react_1.TimerReset, { className: "h-4 w-4" }) }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u042D\u043F\u043E\u0445\u0430", value: pr.epoch, icon: (0, jsx_runtime_1.jsx)(lucide_react_1.History, { className: "h-4 w-4" }) }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u0421\u043A\u043E\u0440\u043E\u0441\u0442\u044C", value: (0, Charts_1.fmtNum)(pr.speed), sub: "\u0448\u0430\u0433\u043E\u0432/\u0441", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Gauge, { className: "h-4 w-4" }) }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "Learning rate", value: (pr.lr || c.lr).toFixed(5), icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Zap, { className: "h-4 w-4" }) })] }), mode === 'smart' && lab.caseSummary && ((0, jsx_runtime_1.jsxs)("div", { className: "mt-4 flex items-center gap-4 rounded-xl border border-fuchsia-400/20 bg-fuchsia-500/[0.05] p-3", children: [(0, jsx_runtime_1.jsx)(Charts_1.Ring, { value: lab.caseSummary.avg, color: "#e879f9", label: "\u044D\u0442\u0430\u043B\u043E\u043D\u044B", size: 72 }), (0, jsx_runtime_1.jsxs)("div", { className: "text-sm text-slate-300", children: ["\u0426\u0435\u043B\u044C: ", (0, jsx_runtime_1.jsxs)("b", { className: "text-white", children: [Math.round(c.targetScore * 100), "%"] }), " \u00B7 \u041F\u0440\u043E\u0439\u0434\u0435\u043D\u043E \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432: ", (0, jsx_runtime_1.jsx)("b", { className: "text-white", children: (0, Charts_1.fmtPct)(lab.caseSummary.passRate) }), lastEval && (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-500", children: ["\u043F\u043E\u0441\u043B\u0435\u0434\u043D\u044F\u044F \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0430 \u043D\u0430 \u0448\u0430\u0433\u0435 ", lastEval.step.toLocaleString('ru-RU')] })] })] }))] })] }), (0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Card, { title: "Loss \u0432 \u0440\u0435\u0430\u043B\u044C\u043D\u043E\u043C \u0432\u0440\u0435\u043C\u0435\u043D\u0438", subtitle: "\u041D\u0430\u0432\u0435\u0434\u0438 \u043A\u0443\u0440\u0441\u043E\u0440 \u2014 \u0443\u0432\u0438\u0434\u0438\u0448\u044C \u0442\u043E\u0447\u043D\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Brain, { className: "h-4 w-4" }), children: (0, jsx_runtime_1.jsx)(LabCharts_1.LossChart, { lab: lab, height: 260 }) }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u041A\u0430\u0447\u0435\u0441\u0442\u0432\u043E \u043F\u043E \u044D\u0442\u0430\u043B\u043E\u043D\u0430\u043C", subtitle: "\u0420\u0430\u0441\u0442\u0451\u0442 \u043F\u043E \u043C\u0435\u0440\u0435 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u044F", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Target, { className: "h-4 w-4" }), children: (0, jsx_runtime_1.jsx)(LabCharts_1.ScoreChart, { lab: lab, height: 260 }) }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "Learning rate", subtitle: "\u0410\u0434\u0430\u043F\u0442\u0438\u0440\u0443\u0435\u0442\u0441\u044F \u0432 \u0441\u0443\u043F\u0435\u0440-\u0443\u043C\u043D\u043E\u043C \u0440\u0435\u0436\u0438\u043C\u0435", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Zap, { className: "h-4 w-4" }), className: "lg:col-span-2", children: (0, jsx_runtime_1.jsx)(LabCharts_1.LrChart, { lab: lab, height: 170 }) })] }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u041A\u043E\u043D\u0442\u0440\u043E\u043B\u044C\u043D\u044B\u0435 \u0442\u043E\u0447\u043A\u0438", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Download, { className: "h-4 w-4" }), subtitle: "\u041B\u0443\u0447\u0448\u0430\u044F \u0432\u0435\u0440\u0441\u0438\u044F \u043F\u043E validation loss / \u043A\u0430\u0447\u0435\u0441\u0442\u0432\u0443 \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432 \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442\u0441\u044F \u0430\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438", children: (0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap items-center gap-3", children: [lab.bestInfo ? ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)(ui_1.Badge, { tone: "green", children: ["\u043B\u0443\u0447\u0448\u0438\u0439 val: ", lab.bestInfo.val !== null ? (0, Charts_1.fmtNum)(lab.bestInfo.val) : '—'] }), lab.bestInfo.score !== null && (0, jsx_runtime_1.jsxs)(ui_1.Badge, { tone: "pink", children: ["\u044D\u0442\u0430\u043B\u043E\u043D\u044B: ", (0, Charts_1.fmtPct)(lab.bestInfo.score)] }), (0, jsx_runtime_1.jsxs)(ui_1.Badge, { children: ["\u0448\u0430\u0433 ", lab.bestInfo.step.toLocaleString('ru-RU')] })] })) : (0, jsx_runtime_1.jsx)("span", { className: "text-sm text-slate-500", children: "\u041F\u043E\u043A\u0430 \u043D\u0435\u0442 \u043A\u043E\u043D\u0442\u0440\u043E\u043B\u044C\u043D\u044B\u0445 \u0442\u043E\u0447\u0435\u043A" }), (0, jsx_runtime_1.jsxs)("div", { className: "ml-auto flex flex-wrap gap-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", size: "sm", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Undo2, { className: "h-4 w-4" }), disabled: !lab.bestInfo || running, onClick: lab.restoreBest, children: "\u0412\u0435\u0440\u043D\u0443\u0442\u044C \u043B\u0443\u0447\u0448\u0438\u0435 \u0432\u0435\u0441\u0430" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", size: "sm", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Download, { className: "h-4 w-4" }), disabled: !lab.bestInfo, onClick: lab.downloadBest, children: "\u0421\u043A\u0430\u0447\u0430\u0442\u044C \u043B\u0443\u0447\u0448\u0438\u0439" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "success", size: "sm", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Download, { className: "h-4 w-4" }), disabled: !lab.brain, onClick: lab.downloadBrain, children: "\u0421\u043A\u0430\u0447\u0430\u0442\u044C \u0442\u0435\u043A\u0443\u0449\u0438\u0439 \u043C\u043E\u0437\u0433" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", disabled: running, onClick: lab.resetHistory, children: "\u0421\u0431\u0440\u043E\u0441\u0438\u0442\u044C \u0433\u0440\u0430\u0444\u0438\u043A\u0438" })] })] }) })] }));
+    return ((0, jsx_runtime_1.jsxs)("div", { className: "space-y-5", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rounded-2xl border border-white/[0.08] bg-slate-900/50 p-4", children: [(0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap items-center gap-3", children: [(0, jsx_runtime_1.jsxs)("div", { className: "min-w-0 flex-1", children: [(0, jsx_runtime_1.jsx)("div", { className: "font-semibold text-white", children: "Проверка GPU (WebGPU)" }), (0, jsx_runtime_1.jsx)("p", { className: "mt-1 text-xs text-slate-400", children: "Запустит небольшое вычисление через графический API браузера." })] }), (0, jsx_runtime_1.jsx)("button", { type: "button", disabled: gpuBusy || running, onClick: checkGpu, className: "rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-4 py-2 text-sm font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-50", children: gpuBusy ? "Проверяем…" : "Проверить GPU" })] }), (0, jsx_runtime_1.jsx)("p", { className: (0, cn_1.cn)("mt-3 text-xs leading-relaxed", gpuState.kind === "ready" ? "text-emerald-300" : gpuState.kind === "error" ? "text-rose-300" : "text-slate-400"), children: gpuState.text }), (0, jsx_runtime_1.jsxs)("div", { className: "mt-3 rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2", children: [(0, jsx_runtime_1.jsx)("div", { className: "text-[10px] uppercase tracking-wide text-slate-500", children: "Текущий backend обучения" }), (0, jsx_runtime_1.jsx)("div", { className: "mt-1 text-xs font-medium text-slate-200", children: lab.trainingBackend || "CPU · ожидание" })] })] }), (0, jsx_runtime_1.jsx)("div", { className: "grid gap-3 md:grid-cols-3", children: MODES.map((m) => ((0, jsx_runtime_1.jsxs)("button", { disabled: running, onClick: () => setMode(m.id), className: (0, cn_1.cn)('rounded-2xl border bg-gradient-to-br p-4 text-left transition disabled:opacity-60', mode === m.id ? m.grad + ' ring-1 ring-white/10' : 'border-white/[0.07] from-white/[0.04] to-transparent hover:bg-white/[0.06]'), children: [(0, jsx_runtime_1.jsxs)("div", { className: "mb-2 flex items-center gap-2 text-white", children: [m.icon, (0, jsx_runtime_1.jsx)("b", { children: m.title }), mode === m.id && (0, jsx_runtime_1.jsx)(ui_1.Badge, { tone: "indigo", className: "ml-auto", children: "\u0432\u044B\u0431\u0440\u0430\u043D" })] }), (0, jsx_runtime_1.jsx)("p", { className: "text-xs leading-relaxed text-slate-300", children: m.desc })] }, m.id))) }), (0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-3", children: [(0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "lg:col-span-1", title: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Settings2, { className: "h-4 w-4" }), children: [(0, jsx_runtime_1.jsxs)("div", { className: "grid grid-cols-2 gap-3", children: [(0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Learning rate", value: c.lr, min: 0.000001, max: 0.1, step: 0.0005, onChange: (v) => set({ lr: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0411\u044E\u0434\u0436\u0435\u0442", suffix: "\u043C\u0438\u043D", value: c.minutes, min: 1, max: 600, onChange: (v) => set({ minutes: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u041F\u0440\u043E\u0432\u0435\u0440\u043A\u0430 \u043A\u0430\u0436\u0434\u044B\u0435", suffix: "\u0448\u0430\u0433\u043E\u0432", value: c.evalEvery, min: 50, max: 100000, step: 50, onChange: (v) => set({ evalEvery: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u041C\u0430\u043A\u0441. \u0448\u0430\u0433\u043E\u0432", value: c.maxSteps, min: 1, max: 100000000, onChange: (v) => set({ maxSteps: v }) })] }), (0, jsx_runtime_1.jsx)(ui_1.Toggle, { checked: !!c.continuousTraining, disabled: running, onChange: (v) => set({ continuousTraining: v }), label: "Непрерывное обучение", hint: "Без лимита времени и шагов. Эталоны остаются проверкой; остановка — кнопкой вручную." }), mode !== 'manual' && ((0, jsx_runtime_1.jsxs)("div", { className: "mt-3 space-y-3", children: [(0, jsx_runtime_1.jsx)(ui_1.Toggle, { checked: c.patienceEnabled !== false, onChange: (v) => set({ patienceEnabled: v }), label: "\u0420\u0430\u043D\u043D\u044F\u044F \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043A\u0430 \u043F\u043E \u0442\u0435\u0440\u043F\u0435\u043D\u0438\u044E", hint: "\u0412\u044B\u043A\u043B. — \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u0435 \u043D\u0435 \u043E\u0441\u0442\u0430\u043D\u0435\u0442\u0441\u044F \u0438\u0437-\u0437\u0430 \u043B\u0438\u043C\u0438\u0442\u0430 \u043F\u0440\u043E\u0432\u0435\u0440\u043E\u043A" }), (0, jsx_runtime_1.jsxs)("div", { className: c.patienceEnabled !== false ? "grid grid-cols-2 gap-3" : "grid grid-cols-1 gap-3", children: [c.patienceEnabled !== false && (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u0440\u043F\u0435\u043D\u0438\u0435", hint: "\u043F\u0440\u043E\u0432\u0435\u0440\u043E\u043A \u0431\u0435\u0437 \u0443\u043B\u0443\u0447\u0448\u0435\u043D\u0438\u044F", value: c.patience, min: 1, max: 50, onChange: (v) => set({ patience: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u041C\u0438\u043D. \u0443\u043B\u0443\u0447\u0448\u0435\u043D\u0438\u0435", value: c.minDelta, min: 0, max: 1, step: 0.0005, onChange: (v) => set({ minDelta: v }) })] })] })), mode === 'smart' && ((0, jsx_runtime_1.jsxs)("div", { className: "mt-4 space-y-3 rounded-xl border border-fuchsia-400/20 bg-fuchsia-500/[0.05] p-3", children: [(0, jsx_runtime_1.jsxs)("div", { className: "flex items-center gap-2 text-xs font-semibold text-fuchsia-300", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Target, { className: "h-4 w-4" }), "\u0421\u0443\u043F\u0435\u0440-\u0443\u043C\u043D\u044B\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438"] }), (0, jsx_runtime_1.jsxs)("div", { className: "grid grid-cols-2 gap-3", children: [(0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0426\u0435\u043B\u044C \u043A\u0430\u0447\u0435\u0441\u0442\u0432\u0430", suffix: "%", value: Math.round(c.targetScore * 100), min: 10, max: 100, onChange: (v) => set({ targetScore: v / 100 }), hint: c.continuousTraining ? "\u0422\u043E\u043B\u044C\u043A\u043E \u043E\u0440\u0438\u0435\u043D\u0442\u0438\u0440; \u043D\u0435 \u043E\u0441\u0442\u0430\u043D\u0430\u0432\u043B\u0438\u0432\u0430\u0435\u0442 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u0435" : "\u0441\u0440\u0435\u0434\u043D\u0438\u0439 \u0431\u0430\u043B\u043B \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432" }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u041F\u043E\u0440\u043E\u0433 \u00AB\u0432\u0435\u0440\u043D\u043E\u00BB", suffix: "%", value: Math.round(c.passThreshold * 100), min: 10, max: 100, onChange: (v) => set({ passThreshold: v / 100 }), hint: "\u0441\u0445\u043E\u0436\u0435\u0441\u0442\u044C \u043E\u0442\u0432\u0435\u0442\u0430" })] }), (0, jsx_runtime_1.jsx)(ui_1.Toggle, { checked: c.drill, onChange: (v) => set({ drill: v }), label: "\u0414\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0430 \u043F\u0440\u043E\u0432\u0430\u043B\u044C\u043D\u044B\u0445 \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432", hint: "\u043D\u0435\u0432\u0435\u0440\u043D\u044B\u0435 \u043E\u0442\u0432\u0435\u0442\u044B \u043F\u043E\u0434\u043C\u0435\u0448\u0438\u0432\u0430\u044E\u0442\u0441\u044F \u0432 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u0435" }), c.drill && (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0414\u043E\u043B\u044F \u0434\u043E\u0442\u0440\u0435\u043D\u0438\u0440\u043E\u0432\u043A\u0438", suffix: "%", value: Math.round(c.drillProb * 100), min: 5, max: 60, onChange: (v) => set({ drillProb: v / 100 }) }), (0, jsx_runtime_1.jsx)(ui_1.Toggle, { checked: c.adaptiveLR, onChange: (v) => set({ adaptiveLR: v }), label: "\u0410\u0434\u0430\u043F\u0442\u0438\u0432\u043D\u044B\u0439 learning rate", hint: "\u0441\u043D\u0438\u0436\u0430\u0435\u0442\u0441\u044F, \u043A\u043E\u0433\u0434\u0430 \u043F\u0440\u043E\u0433\u0440\u0435\u0441\u0441 \u043E\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u043B\u0441\u044F" }), (0, jsx_runtime_1.jsxs)("div", { className: "text-[11px] text-slate-400", children: ["\u042D\u0442\u0430\u043B\u043E\u043D\u043E\u0432: ", (0, jsx_runtime_1.jsx)("b", { className: "text-white", children: lab.cases.length }), ". ", (0, jsx_runtime_1.jsx)("button", { className: "text-indigo-300 underline", onClick: () => go('eval'), children: "\u0420\u0435\u0434\u0430\u043A\u0442\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u2192" })] })] }))] }), (0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "lg:col-span-2", title: "\u0417\u0430\u043F\u0443\u0441\u043A", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Play, { className: "h-4 w-4" }), right: running ? (0, jsx_runtime_1.jsxs)(ui_1.Badge, { tone: "green", children: [(0, jsx_runtime_1.jsx)("span", { className: "h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" }), "\u0438\u0434\u0451\u0442 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u0435"] }) : (0, jsx_runtime_1.jsx)(ui_1.Badge, { children: "\u043E\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u043E" }), children: [!ready && ((0, jsx_runtime_1.jsxs)("div", { className: "mb-4 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3 text-sm text-amber-200", children: [!lab.brain ? 'Нужен мозг: ' : 'Нужны данные: ', (0, jsx_runtime_1.jsx)("button", { className: "underline", onClick: () => go(!lab.brain ? 'brain' : 'data'), children: !lab.brain ? 'создать или загрузить' : 'добавить датасет' }), ' ', "\u0438\u043B\u0438 \u043D\u0430\u0436\u043C\u0438 \u00AB\u0411\u044B\u0441\u0442\u0440\u044B\u0439 \u0441\u0442\u0430\u0440\u0442\u00BB \u043D\u0430 \u043E\u0431\u0437\u043E\u0440\u0435."] })), (0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap items-center gap-4", children: [(0, jsx_runtime_1.jsx)(Charts_1.Ring, { value: running && c.continuousTraining ? 0 : (pr.budget ? pr.elapsed / pr.budget : 0), color: "#818cf8", label: running && c.continuousTraining ? "\u221E" : "\u0432\u0440\u0435\u043C\u044F", size: 96 }), (0, jsx_runtime_1.jsxs)("div", { className: "min-w-[200px] flex-1", children: [(0, jsx_runtime_1.jsxs)("div", { className: "mb-1 flex justify-between text-xs text-slate-400", children: [(0, jsx_runtime_1.jsx)("span", { children: running ? pr.phase : pr.phase || 'Готов к запуску' }), (0, jsx_runtime_1.jsxs)("span", { className: "tabular-nums", children: [fmtTime(pr.elapsed), " / ", running && c.continuousTraining ? "\u0431\u0435\u0437 \u043B\u0438\u043C\u0438\u0442\u0430" : fmtTime(pr.budget || c.minutes * 60000)] })] }), (0, jsx_runtime_1.jsx)(ui_1.Progress, { value: running && c.continuousTraining ? 0 : (pr.budget ? pr.elapsed / pr.budget : 0) }), (0, jsx_runtime_1.jsx)("div", { className: "mt-3 flex flex-wrap gap-2", children: !running ? ((0, jsx_runtime_1.jsx)(ui_1.Button, { variant: mode === 'smart' ? 'smart' : mode === 'auto' ? 'success' : 'primary', size: "lg", disabled: !ready, icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Play, { className: "h-5 w-5" }), onClick: () => lab.run(mode), children: mode === 'smart' ? 'Запустить супер-умное обучение' : mode === 'auto' ? 'Запустить автообучение' : 'Запустить обучение' })) : ((0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "danger", size: "lg", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Square, { className: "h-5 w-5" }), onClick: lab.stop, children: "\u041E\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C" })) })] })] }), (0, jsx_runtime_1.jsxs)("div", { className: "mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4", children: [(0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u0428\u0430\u0433\u043E\u0432 \u0437\u0430 \u0441\u0435\u0441\u0441\u0438\u044E", value: pr.done.toLocaleString('ru-RU'), icon: (0, jsx_runtime_1.jsx)(lucide_react_1.TimerReset, { className: "h-4 w-4" }) }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u042D\u043F\u043E\u0445\u0430", value: pr.epoch, icon: (0, jsx_runtime_1.jsx)(lucide_react_1.History, { className: "h-4 w-4" }) }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u0421\u043A\u043E\u0440\u043E\u0441\u0442\u044C", value: (0, Charts_1.fmtNum)(pr.speed), sub: "\u0448\u0430\u0433\u043E\u0432/\u0441", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Gauge, { className: "h-4 w-4" }) }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "Learning rate", value: (pr.lr || c.lr).toFixed(5), icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Zap, { className: "h-4 w-4" }) })] }), mode === 'smart' && lab.caseSummary && ((0, jsx_runtime_1.jsxs)("div", { className: "mt-4 flex items-center gap-4 rounded-xl border border-fuchsia-400/20 bg-fuchsia-500/[0.05] p-3", children: [(0, jsx_runtime_1.jsx)(Charts_1.Ring, { value: lab.caseSummary.avg, color: "#e879f9", label: "\u044D\u0442\u0430\u043B\u043E\u043D\u044B", size: 72 }), (0, jsx_runtime_1.jsxs)("div", { className: "text-sm text-slate-300", children: ["\u0426\u0435\u043B\u044C: ", (0, jsx_runtime_1.jsxs)("b", { className: "text-white", children: [Math.round(c.targetScore * 100), "%"] }), " \u00B7 \u041F\u0440\u043E\u0439\u0434\u0435\u043D\u043E \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432: ", (0, jsx_runtime_1.jsx)("b", { className: "text-white", children: (0, Charts_1.fmtPct)(lab.caseSummary.passRate) }), lastEval && (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-500", children: ["\u043F\u043E\u0441\u043B\u0435\u0434\u043D\u044F\u044F \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0430 \u043D\u0430 \u0448\u0430\u0433\u0435 ", lastEval.step.toLocaleString('ru-RU')] })] })] }))] })] }), (0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Card, { title: "Loss \u0432 \u0440\u0435\u0430\u043B\u044C\u043D\u043E\u043C \u0432\u0440\u0435\u043C\u0435\u043D\u0438", subtitle: "\u041D\u0430\u0432\u0435\u0434\u0438 \u043A\u0443\u0440\u0441\u043E\u0440 \u2014 \u0443\u0432\u0438\u0434\u0438\u0448\u044C \u0442\u043E\u0447\u043D\u043E\u0435 \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Brain, { className: "h-4 w-4" }), children: (0, jsx_runtime_1.jsx)(LabCharts_1.LossChart, { lab: lab, height: 260 }) }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u041A\u0430\u0447\u0435\u0441\u0442\u0432\u043E \u043F\u043E \u044D\u0442\u0430\u043B\u043E\u043D\u0430\u043C", subtitle: "\u0420\u0430\u0441\u0442\u0451\u0442 \u043F\u043E \u043C\u0435\u0440\u0435 \u043E\u0431\u0443\u0447\u0435\u043D\u0438\u044F", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Target, { className: "h-4 w-4" }), children: (0, jsx_runtime_1.jsx)(LabCharts_1.ScoreChart, { lab: lab, height: 260 }) }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "Learning rate", subtitle: "\u0410\u0434\u0430\u043F\u0442\u0438\u0440\u0443\u0435\u0442\u0441\u044F \u0432 \u0441\u0443\u043F\u0435\u0440-\u0443\u043C\u043D\u043E\u043C \u0440\u0435\u0436\u0438\u043C\u0435", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Zap, { className: "h-4 w-4" }), className: "lg:col-span-2", children: (0, jsx_runtime_1.jsx)(LabCharts_1.LrChart, { lab: lab, height: 170 }) })] }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u041A\u043E\u043D\u0442\u0440\u043E\u043B\u044C\u043D\u044B\u0435 \u0442\u043E\u0447\u043A\u0438", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Download, { className: "h-4 w-4" }), subtitle: "\u041B\u0443\u0447\u0448\u0430\u044F \u0432\u0435\u0440\u0441\u0438\u044F \u043F\u043E validation loss / \u043A\u0430\u0447\u0435\u0441\u0442\u0432\u0443 \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432 \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442\u0441\u044F \u0430\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438", children: (0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap items-center gap-3", children: [lab.bestInfo ? ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)(ui_1.Badge, { tone: "green", children: ["\u043B\u0443\u0447\u0448\u0438\u0439 val: ", lab.bestInfo.val !== null ? (0, Charts_1.fmtNum)(lab.bestInfo.val) : '—'] }), lab.bestInfo.score !== null && (0, jsx_runtime_1.jsxs)(ui_1.Badge, { tone: "pink", children: ["\u044D\u0442\u0430\u043B\u043E\u043D\u044B: ", (0, Charts_1.fmtPct)(lab.bestInfo.score)] }), (0, jsx_runtime_1.jsxs)(ui_1.Badge, { children: ["\u0448\u0430\u0433 ", lab.bestInfo.step.toLocaleString('ru-RU')] })] })) : (0, jsx_runtime_1.jsx)("span", { className: "text-sm text-slate-500", children: "\u041F\u043E\u043A\u0430 \u043D\u0435\u0442 \u043A\u043E\u043D\u0442\u0440\u043E\u043B\u044C\u043D\u044B\u0445 \u0442\u043E\u0447\u0435\u043A" }), (0, jsx_runtime_1.jsxs)("div", { className: "ml-auto flex flex-wrap gap-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", size: "sm", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Undo2, { className: "h-4 w-4" }), disabled: !lab.bestInfo || running, onClick: lab.restoreBest, children: "\u0412\u0435\u0440\u043D\u0443\u0442\u044C \u043B\u0443\u0447\u0448\u0438\u0435 \u0432\u0435\u0441\u0430" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", size: "sm", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Download, { className: "h-4 w-4" }), disabled: !lab.bestInfo, onClick: lab.downloadBest, children: "\u0421\u043A\u0430\u0447\u0430\u0442\u044C \u043B\u0443\u0447\u0448\u0438\u0439" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "success", size: "sm", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Download, { className: "h-4 w-4" }), disabled: !lab.brain, onClick: lab.downloadBrain, children: "\u0421\u043A\u0430\u0447\u0430\u0442\u044C \u0442\u0435\u043A\u0443\u0449\u0438\u0439 \u043C\u043E\u0437\u0433" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", disabled: running, onClick: lab.resetHistory, children: "\u0421\u0431\u0440\u043E\u0441\u0438\u0442\u044C \u0433\u0440\u0430\u0444\u0438\u043A\u0438" })] })] }) })] }));
 }
 
 },
