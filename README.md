@@ -61,7 +61,7 @@ The extension is independent of any chat interface or specific AI brand. It load
 
 ## Browser trainer
 
-`Models/BrainLabsAi.html` is the standalone Brain Lab continuation trainer. It runs training on the CPU using Web Workers and mini-batch gradient averaging; it does not use CUDA, WebGPU or a GPU backend. Its default worker setting leaves some logical CPU capacity free for Windows and the interface, while the training tab allows manual worker, batch-size and pause adjustments. New browser-created models use experimental Brain v3 Transformer; existing Brain v1/v2 files remain supported.
+`Models/BrainLabsAi.html` is the standalone Brain Lab continuation trainer. It runs MLP training on the CPU using Web Workers and mini-batch gradient averaging; it does not use CUDA, WebGPU or a GPU backend. Its default worker setting leaves one logical CPU thread free for Windows and the interface, while the training tab allows manual worker, batch-size and pause adjustments. New browser-created models default to the two-layer MLP Brain v2, with a hard 330,000-parameter creation cap (the current supported maximum dimensions calculate to 302,768 parameters). The experimental one-head Transformer Brain v3 remains an optional choice and currently trains sequentially on one CPU thread.
 
 ## License
 MIT
@@ -74,4 +74,4 @@ The browser Brain Lab includes an inspectable rule-based analyzer for negation, 
 
 ## Experimental Transformer Brain v3
 
-New brains from the browser trainer use a compact one-head causal self-attention block with learned positional embeddings, residual connections and a feed-forward block. Existing Brain v1/v2 MLP models remain loadable and retain their old architecture. Brain v3 currently uses sequential CPU training; the existing Web Worker kernel remains for v1/v2. **TurboWarp extension support for Brain v3 is not included yet** and will be a separate porting/compatibility task.
+The browser trainer defaults to two-layer MLP Brain v2 and also offers the experimental one-head causal Transformer Brain v3 with learned positional embeddings, residual connections and a feed-forward block. Existing Brain v1/v2 MLP models remain loadable and retain their old architecture. Brain v3 currently uses sequential CPU training; the existing Web Worker kernel remains for v1/v2. **TurboWarp extension support for Brain v3 is not included yet** and will be a separate porting/compatibility task.
