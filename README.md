@@ -3,7 +3,7 @@
 Universal trainable language-model extension for TurboWarp.
 
 ## Current version
-**AI Trainer v1.2.0 experimental** — Transformer Brain v3 with Brain v1/v2 loading compatibility.
+**AI Trainer extension v1.1.0** — Brain v2 format with Brain v1 loading compatibility. The browser trainer additionally supports experimental Transformer Brain v3.
 
 ## Files
 - `extensions/ai-trainer.js` — standalone TurboWarp custom extension.
@@ -61,7 +61,7 @@ The extension is independent of any chat interface or specific AI brand. It load
 
 ## Browser trainer
 
-`Models/BrainLabsAi.html` is the standalone Brain Lab continuation trainer. It runs training on the CPU using Web Workers and mini-batch gradient averaging; it does not use CUDA, WebGPU or a GPU backend. Its default worker setting leaves some logical CPU capacity free for Windows and the interface, while the training tab allows manual worker, batch-size and pause adjustments. New models use Brain v2 with two hidden layers; existing Brain v1 files remain supported.
+`Models/BrainLabsAi.html` is the standalone Brain Lab continuation trainer. It runs training on the CPU using Web Workers and mini-batch gradient averaging; it does not use CUDA, WebGPU or a GPU backend. Its default worker setting leaves some logical CPU capacity free for Windows and the interface, while the training tab allows manual worker, batch-size and pause adjustments. New browser-created models use experimental Brain v3 Transformer; existing Brain v1/v2 files remain supported.
 
 ## License
 MIT
