@@ -69,3 +69,12 @@ This is candidate generation and reranking, not a trained semantic critic or a g
 The Chat tab includes a transparent, rule-based text analyzer for the current input (or the latest user message). It reports likely intent (greeting, request, question, joke, thanks, farewell, apology, desire/refusal), nearby negation cues, a small sentiment lexicon, possible sarcasm, colloquial/profane wording, direct-address insult cues, and salient words.
 
 This is an inspectable first-stage heuristic layer, **not a trained neural classifier**. It does not update the brain's weights and does not yet alter generated replies. It can miss inflections, idioms, irony, and longer-range context; its confidence values are heuristic, not calibrated probabilities. Use the panel to find failure cases and build reviewed labelled examples before training a learned text-understanding component.
+
+
+## Transformer Brain v3 (experimental)
+
+New brains are created as **Brain v3**, a compact decoder-style network with one causal self-attention head, learned positional embeddings, residual connections, a tanh feed-forward block and a next-token output head. For each prediction the query at the final context position attends only to non-padding tokens in the preceding context. This is a deliberately small first Transformer step, not a modern multi-layer/multi-head LLM. The default context for newly initialized settings is 24 tokens (maximum 32); embedding and feed-forward sizes remain adjustable.
+
+Brain v3 has its own JSON format version and Adam state. Existing Brain v1/v2 files remain loadable and keep their original MLP forward/training paths. Vocabulary expansion initializes new token embeddings and output-head weights for every architecture. Brain v3 currently uses the sequential CPU trainer with cooperative browser yields; the existing Web Worker kernel remains for v1/v2 only. The worker-count setting does not parallelize v3 yet.
+
+Transformer v3 has not yet been ported to the TurboWarp/Scratch extension. It can be created, trained, evaluated, generated from and exported as Brain v3 JSON by the browser trainer. Runtime compatibility and the future Scratch 3.0 port are separate tasks; do not load Brain v3 into the extension until that work is completed.
