@@ -3331,7 +3331,7 @@ function createCpuWorkerPool(brain, requestedWorkers = 0) {
             const combined = new Float64Array(layout.meta.total);
             let lossSum = 0;
             for (const result of results) {
-                const part = new Float64Array(result.gradientBuffer);
+                const part = new Float32Array(result.gradientBuffer);
                 for (let i = 0; i < combined.length; i++) combined[i] += part[i];
                 lossSum += result.lossSum;
             }
