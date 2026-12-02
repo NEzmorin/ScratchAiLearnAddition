@@ -3018,43 +3018,36 @@ function trainStep(b, ex, lr, s) {
 
     m.t = (Number(m.t) || 0) + 1;
     const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
-    const update = (param, grad, mom, vel) => {
+    const update = (param, grad, moments, variances, index) => {
         const g = (0, exports.clamp)(grad, -5, 5);
-        mom = B1 * mom + (1 - B1) * g;
-        vel = B2 * vel + (1 - B2) * g * g;
-        return [param - (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS), mom, vel];
+        const mom = B1 * moments[index] + (1 - B1) * g;
+        const vel = B2 * variances[index] + (1 - B2) * g * g;
+        moments[index] = mom;
+        variances[index] = vel;
+        return param - (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
     };
 
     for (let i = 0; i < v; i++) {
         const row = m.W2[i], mr = m.m.W2[i], vr = m.vAdam.W2[i];
-        for (let j = 0; j < h; j++) {
-            const u = update(row[j], s.dLogits[i] * lastHidden[j], mr[j], vr[j]);
-            row[j] = u[0]; mr[j] = u[1]; vr[j] = u[2];
-        }
-        const u = update(m.b2[i], s.dLogits[i], m.m.b2[i], m.vAdam.b2[i]);
-        m.b2[i] = u[0]; m.m.b2[i] = u[1]; m.vAdam.b2[i] = u[2];
+        for (let j = 0; j < h; j++)
+            row[j] = update(row[j], s.dLogits[i] * lastHidden[j], mr, vr, j);
+        m.b2[i] = update(m.b2[i], s.dLogits[i], m.m.b2, m.vAdam.b2, i);
     }
 
     if (m.Wmid) {
         for (let i = 0; i < h; i++) {
             const row = m.Wmid[i], mr = m.m.Wmid[i], vr = m.vAdam.Wmid[i];
-            for (let j = 0; j < h; j++) {
-                const u = update(row[j], s.dPre2[i] * hidden1[j], mr[j], vr[j]);
-                row[j] = u[0]; mr[j] = u[1]; vr[j] = u[2];
-            }
-            const u = update(m.bmid[i], s.dPre2[i], m.m.bmid[i], m.vAdam.bmid[i]);
-            m.bmid[i] = u[0]; m.m.bmid[i] = u[1]; m.vAdam.bmid[i] = u[2];
+            for (let j = 0; j < h; j++)
+                row[j] = update(row[j], s.dPre2[i] * hidden1[j], mr, vr, j);
+            m.bmid[i] = update(m.bmid[i], s.dPre2[i], m.m.bmid, m.vAdam.bmid, i);
         }
     }
 
     for (let i = 0; i < h; i++) {
         const row = m.W1[i], mr = m.m.W1[i], vr = m.vAdam.W1[i];
-        for (let j = 0; j < x.length; j++) {
-            const u = update(row[j], s.dPre1[i] * x[j], mr[j], vr[j]);
-            row[j] = u[0]; mr[j] = u[1]; vr[j] = u[2];
-        }
-        const u = update(m.b1[i], s.dPre1[i], m.m.b1[i], m.vAdam.b1[i]);
-        m.b1[i] = u[0]; m.m.b1[i] = u[1]; m.vAdam.b1[i] = u[2];
+        for (let j = 0; j < x.length; j++)
+            row[j] = update(row[j], s.dPre1[i] * x[j], mr, vr, j);
+        m.b1[i] = update(m.b1[i], s.dPre1[i], m.m.b1, m.vAdam.b1, i);
     }
 
     s.touched.length = 0;
