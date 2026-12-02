@@ -39,6 +39,12 @@ The importer normalizes records into three types:
 
 The current network predicts the next token in a sequence and uses two tanh hidden layers for newly created Brain v2 models. Standalone `text` records therefore teach continuation patterns, while Q&A and edge records teach assistant responses conditioned on a user message. This does not add semantic labels or a dedicated classification head.
 
+## Experimental response modes
+
+The Chat tab has two response modes. **Быстрый** uses the original single autoregressive generation pass. **Размышление** is an experimental multi-pass pipeline: it samples 2–5 short candidate continuations, ranks them by the model's average token log-probability plus simple repetition/length heuristics, then generates two final drafts conditioned on the selected candidate and ranks those drafts the same way. The selected candidate is injected into the prompt context (up to three tokens, depending on the model's context size). The UI exposes candidate texts and scores for inspection.
+
+This is candidate generation and reranking, not a trained semantic critic or a guarantee of factual checking. The current network has a maximum 12-token context and no attention mechanism; it may ignore much of a long prompt, and a high score means the model considers a sequence locally probable—not that it is correct. The new mode does not change model weights or the Brain JSON format. More reliable planning will require a larger-context architecture and training examples specifically teaching plan generation and evaluation.
+
 ## Compatibility and limitations
 
 - Continuing from a loaded brain keeps its architecture, vocabulary, embeddings, dense-layer weights, and Adam state. The new-brain option initializes a fresh Brain v2 model with two hidden layers. Legacy Brain v1 models remain loadable and trainable with their original one-hidden-layer architecture.
