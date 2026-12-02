@@ -9,7 +9,7 @@ Open `BrainLabsAi.html` in a modern browser. It has no build step and no externa
 ## Workflow
 
 1. You can import the CSV/TSV/JSON dialogue file **before or after** loading a brain. The file picker and JSON import are available immediately.
-2. Either load a brain JSON exported by the AI Trainer extension (`ScratchAiLearnAddition.Brain`, version 1 or 2), or import dialogs and click **Создать новый мозг с нуля**. The fresh brain initializes a new vocabulary from the imported dialogue corpus and random model weights; it does not reuse NON’S v0.2 weights. New brains use the experimental one-head causal Transformer and export Brain v3. Existing Brain v1/v2 files remain supported.
+2. Either load a brain JSON exported by the AI Trainer extension (`ScratchAiLearnAddition.Brain`, version 1 or 2), or import dialogs and click **Создать новый мозг с нуля**. The fresh brain initializes a new vocabulary from the imported dialogue corpus and random model weights; it does not reuse NON’S v0.2 weights. New brains default to the faster legacy-compatible two-layer MLP v2 (hard cap 330,000 parameters). The creator also offers an experimental one-head causal Transformer v3. Existing Brain v1/v2 files remain supported.
 3. Get dialogue pairs:
    - Recommended starter source: [Tiny-Russian-Dialogs on Hugging Face](https://huggingface.co/datasets/Fmluder/Tiny-Russian-Dialogs). Its card describes 125,000 Russian synthetic `q`/ `a` pairs and marks the dataset CC0-1.0.
    - Open the dataset page, choose **Files and versions**, and download the CSV file.
@@ -37,7 +37,7 @@ The importer normalizes records into three types:
 
 `weight` is clamped to 0.25–5. CSV accepts `type`, `text`, `q`, `a`, `category`, and `weight` columns; the existing Tiny-Russian-Dialogs `q,a` file is treated as Q&A. A small reviewed smoke-test corpus is available at `DataBase/Nons-Mixed-Starter.json` (40 records: 18 text, 18 Q&A, 4 edge cases). It is only a format/demo seed, not enough data for a useful model.
 
-The model predicts the next token in a sequence. New Brain v3 models use a compact causal self-attention block; older Brain v1/v2 models retain their original MLP architecture. Standalone `text` records teach continuation patterns, while Q&A and edge records teach assistant responses conditioned on a user message. The separate text analyzer is rule-based and is not a trained classification head.
+The model predicts the next token in a sequence. Newly created models default to MLP v2; the optional Brain v3 choice uses a compact causal self-attention block. Standalone `text` records teach continuation patterns, while Q&A and edge records teach assistant responses conditioned on a user message. The separate text analyzer is rule-based and is not a trained classification head.
 
 ## Experimental response modes
 
@@ -47,7 +47,7 @@ This is candidate generation and reranking, not a trained semantic critic or a g
 
 ## Compatibility and limitations
 
-- Continuing from a loaded brain keeps its architecture, vocabulary, embeddings, dense-layer weights, and Adam state. The new-brain option initializes a Brain v3 causal Transformer. Legacy Brain v1/v2 models remain loadable and trainable with their original MLP architectures.
+- Continuing from a loaded brain keeps its architecture, vocabulary, embeddings, dense-layer weights, and Adam state. New-brain creation defaults to MLP v2 and offers Transformer v3 as a separate experimental choice. MLP creation is capped at 330,000 parameters; its supported dimensions remain within the TurboWarp extension's limits. Legacy Brain v1/v2 files remain loadable and trainable with their original MLP architectures.
 - CPU training uses synchronous mini-batches across Web Workers. The default worker count uses all but one logical processor reported by the browser; set `CPU-потоки` manually to use every reported logical processor. Each worker receives a slice of the batch, calculates gradients, and returns them for averaging before one Adam update. The default mini-batch is 32 examples per worker, with a 2 ms pause between batches. Worker count, batch size and pause are adjustable in the Training tab. The pause and reserved processors reduce sustained load, but no browser setting can guarantee a fixed temperature or prevent Windows from scheduling other work.
 - The Tiny-Russian-Dialogs source is synthetic, has many templated/reused answers, and is not multi-turn conversation data. Treat it as a starter experiment, not as a high-quality general conversational corpus.
 - The vocabulary is capped at 1,200 tokens. For a loaded brain, new embedding and output rows are initialized while old weights and optimizer state are preserved; a fresh brain builds its vocabulary before random initialization.
@@ -60,7 +60,7 @@ This is candidate generation and reranking, not a trained semantic critic or a g
 
 ## Files
 
-- `BrainLabsAi.html` — standalone CPU trainer and test UI. Brain v1/v2 use the multi-worker MLP kernel; Brain v3 uses the sequential Transformer trainer. Supports dialogue-balanced sampling, vocabulary expansion, validation checkpoints, top-K sampling and repetition penalty.
+- `BrainLabsAi.html` — standalone CPU trainer and test UI. Brain v1/v2 MLP models use the multi-worker kernel; newly created MLP v2 models use this faster path by default. Brain v3 uses the sequential Transformer trainer. Supports dialogue-balanced sampling, vocabulary expansion, validation checkpoints, top-K sampling and repetition penalty.
 - `nons-mini.js` — separate greeting-response prototype; it is not the neural brain.
 
 
@@ -73,11 +73,11 @@ This is an inspectable first-stage heuristic layer, **not a trained neural class
 
 ## Transformer Brain v3 (experimental)
 
-New brains are created as **Brain v3**, a compact decoder-style network with one causal self-attention head, learned positional embeddings, residual connections, a tanh feed-forward block and a next-token output head. For each prediction the query at the final context position attends only to non-padding tokens in the preceding context. This is a deliberately small first Transformer step, not a modern multi-layer/multi-head LLM. The default context for newly initialized settings is 24 tokens (maximum 32); embedding and feed-forward sizes remain adjustable.
+**Transformer Brain v3** is an optional experimental architecture in the create-brain panel. It is a compact decoder-style network with one causal self-attention head, learned positional embeddings, residual connections, a tanh feed-forward block and a next-token output head. The default new-brain choice is the two-layer MLP v2. For each prediction the query at the final context position attends only to non-padding tokens in the preceding context. This is a deliberately small first Transformer step, not a modern multi-layer/multi-head LLM. The default context for newly initialized settings is 24 tokens (maximum 32); embedding and feed-forward sizes remain adjustable.
 
 Brain v3 has its own JSON format version and Adam state. Existing Brain v1/v2 files remain loadable and keep their original MLP forward/training paths. Vocabulary expansion initializes new token embeddings and output-head weights for every architecture. Brain v3 currently uses the sequential CPU trainer with cooperative browser yields; the existing Web Worker kernel remains for v1/v2 only. The worker-count setting does not parallelize v3 yet.
 
 Transformer v3 has not yet been ported to the TurboWarp/Scratch extension. It can be created, trained, evaluated, generated from and exported as Brain v3 JSON by the browser trainer. Runtime compatibility and the future Scratch 3.0 port are separate tasks; do not load Brain v3 into the extension until that work is completed.
 
 
-The parameter-count estimate in the Brain tab counts the Transformer matrices and vectors when a new Brain v3 is selected. Legacy MLP counts remain supported for loaded Brain v1/v2 models.
+The parameter estimate switches to the selected architecture. New MLP v2 creation has a hard cap of 330,000 parameters; with the current maximum supported MLP dimensions (vocabulary 1,200, embedding 48, hidden 128, context 12), the estimated maximum is 302,768. Transformer v3 retains its separate size limits. This cap is a resource guard, not a guarantee of training quality or speed.
