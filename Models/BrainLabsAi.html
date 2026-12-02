@@ -2278,6 +2278,7 @@ exports.Ring = Ring;
 const jsx_runtime_1 = require("react/jsx-runtime");
 const react_1 = require("react");
 const cn_1 = require("../utils/cn");
+const brain_1 = require("../lib/brain");
 const nice = (n) => {
     if (!Number.isFinite(n))
         return '—';
@@ -2575,6 +2576,132 @@ const tokenize = (text) => String(text || '')
     .toLocaleLowerCase('ru')
     .match(/<user>|<assistant>|[a-zа-яё0-9]+|[^\s\p{L}\p{N}]/giu) || [];
 exports.tokenize = tokenize;
+function analyzeText(input) {
+    const source = String(input == null ? '' : input).trim();
+    const lower = source.toLocaleLowerCase('ru').replace(/ё/g, 'е');
+    const tokens = lower.match(/[a-zа-я0-9]+|[?!…]+|[.,;:]+/giu) || [];
+    const words = tokens.filter((t) => /^[a-zа-я0-9]+$/iu.test(t));
+    const wordSet = new Set(words);
+    const phraseText = ' ' + lower.replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ';
+    const hasPhrase = (phrase) => phraseText.includes(' ' + String(phrase).toLocaleLowerCase('ru').replace(/ё/g, 'е') + ' ');
+    const hasAny = (items) => items.some((item) => hasPhrase(item));
+    const stop = new Set(('я ты вы он она оно мы они мне меня мной тебе тебя тобой ему его ей ее ейю нам нас вами ваш вашa вашe их мой моя мое мои свой своя свое это тот та те этот эта эти тут там где куда когда как что кто какой какая какие который которая которые почему зачем ли бы же ведь ну вот да нет не ни и а но или либо если то в на под над за из от до по с со у к для про при без о об обо как бы же').split(' '));
+    const negators = new Set(['не', 'нет', 'ни', 'никогда', 'никому', 'ничего', 'нигде', 'никак', 'нельзя', 'без', 'врядли', 'отнюдь']);
+    const negations = [];
+    for (let i = 0; i < words.length; i++) {
+        const word = words[i];
+        if (!negators.has(word)) continue;
+        if (word === 'не' && (words[i + 1] === 'только' || words[i + 1] === 'просто')) continue;
+        if (word === 'не' && i > 0 && ['никогда', 'никому', 'ничего', 'нигде', 'никак'].includes(words[i - 1])) continue;
+        let target = '';
+        for (let j = i + 1; j < Math.min(words.length, i + 4); j++) {
+            if (!stop.has(words[j]) && !negators.has(words[j])) { target = words[j]; break; }
+        }
+        negations.push({ word, target, index: i });
+    }
+
+    const positiveExact = {
+        'охрененно': 2.4, 'офигенно': 2.2, 'круто': 1.8, 'класс': 1.5, 'супер': 1.8,
+        'отлично': 2, 'прекрасно': 1.8, 'замечательно': 2, 'здорово': 1.6, 'великолепно': 2.2,
+        'хорошо': 1.2, 'люблю': 1.8, 'обожаю': 2, 'нравится': 1.5, 'рад': 1.4, 'рада': 1.4,
+        'счастлив': 1.8, 'счастлива': 1.8, 'спасибо': 1.2, 'приятно': 1.3, 'молодец': 1.5,
+        'красиво': 1.2, 'весело': 1.3, 'смешно': 0.8
+    };
+    const positiveStems = ['классн', 'отличн', 'прекрасн', 'замечательн', 'великолепн', 'счастлив', 'люб', 'нрав', 'здоров', 'радост', 'доволен', 'довольна'];
+    const negativeExact = {
+        'плохо': -1.5, 'ужасно': -2, 'ужас': -1.7, 'грустно': -1.7, 'печально': -1.5,
+        'злой': -1.3, 'злая': -1.3, 'злюсь': -1.6, 'бесит': -1.8, 'ненавижу': -2.2,
+        'неприятно': -1.5, 'отстой': -1.8, 'идиот': -2, 'дурак': -1.7, 'тупой': -1.7,
+        'тупица': -1.8, 'дебил': -2, 'мудак': -2, 'урод': -1.8, 'охренел': -1.8,
+        'охренела': -1.8, 'достал': -1.4, 'разочарован': -1.6, 'разочарована': -1.6,
+        'обидно': -1.5, 'страшно': -1.2, 'больно': -1.3
+    };
+    const negativeStems = ['ужасн', 'груст', 'печаль', 'зл', 'бес', 'ненавид', 'отврат', 'разочар', 'обид', 'туп', 'дурац'];
+    const polarityHits = [];
+    let sentimentScore = 0;
+    for (let i = 0; i < words.length; i++) {
+        const word = words[i];
+        let value = positiveExact[word] || negativeExact[word] || 0;
+        if (!value) {
+            const p = positiveStems.find((stem) => word.startsWith(stem));
+            const n = negativeStems.find((stem) => word.startsWith(stem));
+            if (p) value = 1.25;
+            else if (n) value = -1.35;
+        }
+        if (!value) continue;
+        const negated = words.slice(Math.max(0, i - 3), i).some((w) => negators.has(w));
+        if (negated) value *= -0.8;
+        sentimentScore += value;
+        polarityHits.push({ word, value: Number(value.toFixed(2)), negated });
+    }
+
+    const greeting = hasAny(['привет', 'здравствуй', 'здравствуйте', 'доброе утро', 'добрый день', 'добрый вечер', 'хай', 'хелло', 'салам']);
+    const requestWords = new Set(['помоги', 'помогите', 'подскажи', 'подскажите', 'объясни', 'объясните', 'расскажи', 'расскажите', 'покажи', 'покажите', 'скажи', 'скажите', 'напиши', 'напишите', 'сделай', 'сделайте', 'найди', 'найдите', 'проверь', 'проверьте', 'создай', 'создайте', 'переведи', 'переведите', 'придумай', 'придумайте', 'сравни', 'сравните']);
+    const request = words.some((w) => requestWords.has(w)) || (wordSet.has('пожалуйста') && hasAny(['можешь', 'можете', 'не мог бы', 'не могли бы']));
+    const joke = hasAny(['шутку', 'анекдот', 'пошути', 'прикол', 'рассмеши', 'смешную историю']);
+    const questionStarts = new Set(['что', 'кто', 'где', 'куда', 'откуда', 'когда', 'почему', 'зачем', 'как', 'сколько', 'какой', 'какая', 'какое', 'какие', 'чей', 'чья', 'чье', 'чьи']);
+    const question = /[?]/u.test(source) || (words.length > 0 && questionStarts.has(words[0]));
+    const thanks = hasAny(['спасибо', 'благодарю', 'спасибки', 'сенк']);
+    const farewell = hasAny(['пока', 'до свидания', 'до встречи', 'увидимся', 'спокойной ночи', 'доброй ночи']);
+    const apology = hasAny(['извини', 'извините', 'прости', 'простите', 'сорри']);
+    const desireIndex = words.findIndex((w) => ['хочу', 'хотим', 'хотел', 'хотела', 'хотелось', 'желаю'].includes(w));
+    const desireNegated = desireIndex >= 0 && words.slice(Math.max(0, desireIndex - 3), desireIndex).some((w) => negators.has(w));
+    const intents = [];
+    if (greeting) intents.push('Приветствие');
+    if (request) intents.push('Просьба');
+    if (joke) intents.push('Шутка / юмор');
+    if (question) intents.push('Вопрос');
+    if (thanks) intents.push('Благодарность');
+    if (farewell) intents.push('Прощание');
+    if (apology) intents.push('Извинение');
+    if (desireIndex >= 0) intents.push(desireNegated ? 'Отказ / нежелание' : 'Выражение желания');
+    if (!intents.length) intents.push('Сообщение');
+    const primaryIntent = request ? 'Просьба' : joke ? 'Шутка / юмор' : greeting ? 'Приветствие' : question ? 'Вопрос' : desireIndex >= 0 ? (desireNegated ? 'Отказ / нежелание' : 'Выражение желания') : intents[0];
+
+    let sentimentLabel = 'Нейтральное';
+    if (polarityHits.some((x) => x.value > 0) && polarityHits.some((x) => x.value < 0) && Math.abs(sentimentScore) < 1.5) sentimentLabel = 'Смешанное';
+    else if (sentimentScore > 0.45) sentimentLabel = 'Положительное';
+    else if (sentimentScore < -0.45) sentimentLabel = 'Отрицательное';
+    const sentimentConfidence = polarityHits.length ? Math.min(0.96, 0.5 + Math.abs(sentimentScore) * 0.12 + Math.min(0.12, polarityHits.length * 0.03)) : 0.42;
+
+    const strongProfanityStems = ['пизд', 'еб', 'бля', 'сука', 'нах', 'мудак'];
+    const mildProfanityStems = ['блин', 'черт', 'хрен', 'охрен'];
+    const profanityWords = words.filter((w) => strongProfanityStems.some((s) => w.startsWith(s)) || mildProfanityStems.some((s) => w.startsWith(s)));
+    const profanityLevel = profanityWords.some((w) => strongProfanityStems.some((s) => w.startsWith(s))) ? 'Грубая' : profanityWords.length ? 'Мягкая' : 'Не обнаружена';
+    const insultWords = new Set(['идиот', 'дурак', 'тупой', 'тупица', 'дебил', 'мудак', 'урод', 'охренел', 'охренела', 'козел', 'козёл']);
+    const insultHits = words.filter((w) => insultWords.has(w) || ['туп', 'дебил', 'мудак', 'урод'].some((s) => w.startsWith(s)));
+    const directedAtPerson = insultHits.length > 0 && (wordSet.has('ты') || wordSet.has('вы') || wordSet.has('тебя') || wordSet.has('тебе'));
+    const sarcasmCue = hasAny(['ага конечно', 'ну да конечно', 'да уж', 'ну просто прекрасно', 'просто гениально', 'очень смешно']);
+    const sarcasmPossible = sarcasmCue || (sentimentScore > 0 && words.some((w) => ['ужас', 'бесит', 'плохо', 'достал'].includes(w)));
+    const sarcasm = { label: sarcasmPossible ? 'Возможен — нужна проверка контекста' : 'Явных признаков не найдено', confidence: sarcasmPossible ? 0.58 : 0.35 };
+
+    const importantWords = [];
+    for (const word of words) {
+        if (word.length < 3 || stop.has(word) || negators.has(word) || importantWords.includes(word)) continue;
+        importantWords.push(word);
+        if (importantWords.length >= 8) break;
+    }
+    return {
+        source,
+        tokens,
+        negations,
+        sentiment: {
+            label: sentimentLabel,
+            score: Number(sentimentScore.toFixed(2)),
+            confidence: Number(sentimentConfidence.toFixed(2)),
+            evidence: polarityHits
+        },
+        intents,
+        primaryIntent,
+        desire: desireIndex >= 0 ? { label: desireNegated ? 'Нежелание / отказ' : 'Желание', word: words[desireIndex] } : null,
+        sarcasm,
+        profanity: { level: profanityLevel, words: Array.from(new Set(profanityWords)) },
+        directedAtPerson,
+        importantWords
+    };
+}
+exports.analyzeText = analyzeText;
+
 const dialogueWeight = (value) => {
     const n = Number(value);
     return Number.isFinite(n) && n > 0 ? (0, exports.clamp)(n, 0.25, 5) : 1;
@@ -4724,6 +4851,8 @@ const ui_1 = require("../components/ui");
 function BrainTab({ lab }) {
     const b = lab.brain;
     const c = lab.config;
+    const analysisSource = text.trim() || msgs.slice().reverse().find((m) => m.role === 'user')?.text || '';
+    const analysis = brain_1.analyzeText(analysisSource);
     const [prompt, setPrompt] = (0, react_1.useState)(b?.settings?.systemPrompt || '');
     (0, react_1.useEffect)(() => { setPrompt(b?.settings?.systemPrompt || ''); }, [b]);
     const est = (0, brain_1.paramCount)({ embeddingSize: c.embed, hiddenSize: c.hidden, contextSize: c.context, layerCount: 2, Wmid: true }, 1200);
@@ -4790,7 +4919,23 @@ function ChatTab({ lab }) {
                                                             setFixing(null);
                                                         } } }), (0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "success", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { className: "h-4 w-4" }), disabled: !fix.trim(), onClick: () => { if (m.prompt)
                                                             lab.fixAnswer(m.prompt, fix.trim()); setFixing(null); }, children: "\u0412 \u0434\u0430\u0442\u0430\u0441\u0435\u0442" })] }))] })] }, m.id))), (0, jsx_runtime_1.jsx)("div", { ref: end })] }), (0, jsx_runtime_1.jsxs)("form", { className: "flex gap-2", onSubmit: (e) => { e.preventDefault(); send(); }, children: [(0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls, placeholder: "\u0421\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F\u2026", value: text, onChange: (e) => setText(e.target.value), disabled: !lab.brain }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", type: "submit", disabled: !lab.brain || !text.trim(), icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Send, { className: "h-4 w-4" }), children: "\u041E\u0442\u043F\u0440\u0430\u0432\u0438\u0442\u044C" })] })] }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B \u0433\u0435\u043D\u0435\u0440\u0430\u0446\u0438\u0438", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.SlidersHorizontal, { className: "h-4 w-4" }), subtitle: "\u0412\u043B\u0438\u044F\u044E\u0442 \u043D\u0430 \u0442\u0435\u0441\u0442 \u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443 \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432 (\u0442\u0430\u043C \u2014 \u0436\u0430\u0434\u043D\u044B\u0439 \u0440\u0435\u0436\u0438\u043C)", children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-3", children: [chatMode === 'think' && (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Количество концептов", hint: "Число коротких вариантов до финальной генерации.", value: c.thinkCandidates || 3, min: 2, max: 5, step: 1, onChange: (v) => lab.setConfig({ thinkCandidates: Math.max(2, Math.min(5, Math.round(v))) }) }),
-        (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430", hint: "\u043D\u0438\u0436\u0435 \u2014 \u043F\u0440\u0435\u0434\u0441\u043A\u0430\u0437\u0443\u0435\u043C\u0435\u0435, \u0432\u044B\u0448\u0435 \u2014 \u043A\u0440\u0435\u0430\u0442\u0438\u0432\u043D\u0435\u0435", value: c.temperature, min: 0.05, max: 3, step: 0.05, onChange: (v) => lab.setConfig({ temperature: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Top-K", hint: "\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u043B\u0443\u0447\u0448\u0438\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u0440\u0430\u0441\u0441\u043C\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044C", value: c.topK, min: 1, max: 1000, onChange: (v) => lab.setConfig({ topK: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0428\u0442\u0440\u0430\u0444 \u043F\u043E\u0432\u0442\u043E\u0440\u043E\u0432", hint: "1 \u2014 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D", value: c.repPenalty, min: 1, max: 2.5, step: 0.05, onChange: (v) => lab.setConfig({ repPenalty: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", onClick: () => setMsgs([]), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C \u0447\u0430\u0442" })] }) })] }));
+        (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430", hint: "\u043D\u0438\u0436\u0435 \u2014 \u043F\u0440\u0435\u0434\u0441\u043A\u0430\u0437\u0443\u0435\u043C\u0435\u0435, \u0432\u044B\u0448\u0435 \u2014 \u043A\u0440\u0435\u0430\u0442\u0438\u0432\u043D\u0435\u0435", value: c.temperature, min: 0.05, max: 3, step: 0.05, onChange: (v) => lab.setConfig({ temperature: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Top-K", hint: "\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u043B\u0443\u0447\u0448\u0438\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u0440\u0430\u0441\u0441\u043C\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044C", value: c.topK, min: 1, max: 1000, onChange: (v) => lab.setConfig({ topK: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0428\u0442\u0440\u0430\u0444 \u043F\u043E\u0432\u0442\u043E\u0440\u043E\u0432", hint: "1 \u2014 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D", value: c.repPenalty, min: 1, max: 2.5, step: 0.05, onChange: (v) => lab.setConfig({ repPenalty: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", onClick: () => setMsgs([]), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C \u0447\u0430\u0442" })] }) }) , (0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "lg:col-span-3", title: "Анализ текста", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Brain, { className: "h-4 w-4" }), subtitle: "Предварительное распознавание признаков сообщения. Сейчас это словари и правила, не обученная нейросеть; анализ пока не меняет ответ модели.", children: [analysisSource ? (0, jsx_runtime_1.jsxs)("div", { className: "grid gap-3 md:grid-cols-2", children: [
+    (0, jsx_runtime_1.jsxs)("div", { className: "space-y-2 rounded-xl bg-white/[0.03] p-3", children: [
+        (0, jsx_runtime_1.jsxs)("div", { className: "text-sm font-medium text-slate-200", children: ["Настроение: ", analysis.sentiment.label, " · уверенность ", Math.round(analysis.sentiment.confidence * 100), "%"] }),
+        (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-400", children: ["Намерение: ", analysis.primaryIntent] }),
+        (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-400", children: ["Возможный сарказм: ", analysis.sarcasm.label] }),
+        (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-400", children: ["Грубая лексика: ", analysis.profanity.level, analysis.profanity.words.length ? " (" + analysis.profanity.words.join(", ") + ")" : ""] }),
+        (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-400", children: ["Адресная агрессия: ", analysis.directedAtPerson ? "возможна" : "не обнаружена"] })
+    ] }),
+    (0, jsx_runtime_1.jsxs)("div", { className: "space-y-2 rounded-xl bg-white/[0.03] p-3", children: [
+        (0, jsx_runtime_1.jsx)("div", { className: "text-xs font-medium text-slate-300", children: "Найденные намерения" }),
+        (0, jsx_runtime_1.jsx)("div", { className: "flex flex-wrap gap-1.5", children: analysis.intents.map((x, i) => (0, jsx_runtime_1.jsx)("span", { className: "rounded-full border border-indigo-400/20 bg-indigo-500/10 px-2 py-1 text-xs text-indigo-200", children: x }, i)) }),
+        (0, jsx_runtime_1.jsx)("div", { className: "text-xs font-medium text-slate-300", children: "Отрицания" }),
+        (0, jsx_runtime_1.jsx)("div", { className: "text-xs text-slate-400", children: analysis.negations.length ? analysis.negations.map((x) => x.word + (x.target ? " → " + x.target : "")).join(" · ") : "Не обнаружены" }),
+        (0, jsx_runtime_1.jsx)("div", { className: "text-xs font-medium text-slate-300", children: "Важные слова" }),
+        (0, jsx_runtime_1.jsx)("div", { className: "text-xs text-slate-400", children: analysis.importantWords.length ? analysis.importantWords.join(" · ") : "Пока не выделены" })
+    ] })
+] }) : (0, jsx_runtime_1.jsx)("div", { className: "rounded-xl bg-white/[0.03] p-4 text-sm text-slate-500", children: "Введи сообщение в поле чата — здесь появится разбор отрицаний, настроения и намерения." })] })] }));
 }
 
 },
