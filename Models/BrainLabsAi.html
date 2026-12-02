@@ -3388,7 +3388,13 @@ function generate(b, prompt, systemPrompt, o) {
     const m = b.model, vocab = b.vocab, map = new Map(vocab.map((t, i) => [t, i])), ctx = m.contextSize;
     const sys = (0, exports.tokenize)(systemPrompt).filter((t) => map.has(t)).slice(-Math.max(1, Math.floor(ctx / 3))).map((t) => map.get(t));
     const dynCap = Math.max(1, ctx - sys.length);
-    let dynamic = ['<user>', ...(0, exports.tokenize)(prompt), '<assistant>'].map((t) => (map.has(t) ? map.get(t) : 1)).slice(-dynCap);
+    const promptIds = (0, exports.tokenize)(prompt).map((t) => (map.has(t) ? map.get(t) : 1));
+    const planIds = o.plan ? (0, exports.tokenize)(o.plan).map((t) => (map.has(t) ? map.get(t) : 1)) : [];
+    // Reserve a small part of the very short context for the selected concept.
+    const planCap = Math.min(planIds.length, Math.max(0, Math.min(3, Math.floor(dynCap / 4))));
+    const promptCap = Math.max(1, dynCap - planCap - 2);
+    let dynamic = ['<user>', ...promptIds.slice(-promptCap), ...planIds.slice(-planCap), '<assistant>']
+        .map((t) => (map.has(t) ? map.get(t) : 1)).slice(-dynCap);
     const eos = map.has('<eos>') ? map.get('<eos>') : 2;
     const blocked = new Set(['<pad>', '<unk>', '<user>', '<assistant>'].filter((t) => map.has(t)).map((t) => map.get(t)));
     const temp = (0, exports.clamp)(o.temperature || 0.7, 0.05, 3), topK = Math.max(1, Math.floor(o.topK) || 20), pen = (0, exports.clamp)(o.repPenalty || 1, 1, 2.5);
@@ -3440,6 +3446,104 @@ function generate(b, prompt, systemPrompt, o) {
     }
     return pieces.join(' ').replace(/\s+([.,!?;:])/g, '$1');
 }
+exports.generateThinking = generateThinking;
+
+function scoreContinuation(b, prompt, systemPrompt, continuation, plan = '') {
+    const m = b.model, vocab = b.vocab, map = new Map(vocab.map((t, i) => [t, i])), ctx = m.contextSize;
+    const sys = (0, exports.tokenize)(systemPrompt).filter((t) => map.has(t))
+        .slice(-Math.max(1, Math.floor(ctx / 3))).map((t) => map.get(t));
+    const dynCap = Math.max(1, ctx - sys.length);
+    const promptIds = (0, exports.tokenize)(prompt).map((t) => (map.has(t) ? map.get(t) : 1));
+    const planIds = plan ? (0, exports.tokenize)(plan).map((t) => (map.has(t) ? map.get(t) : 1)) : [];
+    const planCap = Math.min(planIds.length, Math.max(0, Math.min(3, Math.floor(dynCap / 4))));
+    const promptCap = Math.max(1, dynCap - planCap - 2);
+    let dynamic = ['<user>', ...promptIds.slice(-promptCap), ...planIds.slice(-planCap), '<assistant>']
+        .map((t) => (map.has(t) ? map.get(t) : 1)).slice(-dynCap);
+    const s = makeScratch(b);
+    const ids = (0, exports.tokenize)(continuation).map((t) => (map.has(t) ? map.get(t) : 1));
+    if (!ids.length)
+        return { score: -Infinity, meanLogProb: -Infinity, repeatRatio: 1, tokenCount: 0 };
+    let logSum = 0;
+    for (const target of ids) {
+        const input = sys.concat(dynamic);
+        while (input.length < ctx)
+            input.unshift(0);
+        forward(m, input.slice(-ctx), s);
+        logSum += Math.log(Math.max(1e-12, s.probs[target]));
+        dynamic = dynamic.concat([target]).slice(-dynCap);
+    }
+    const words = ids.filter((id) => /[\p{L}\p{N}]/u.test(vocab[id] || ''));
+    const unique = new Set(words);
+    const repeatRatio = words.length ? 1 - unique.size / words.length : 1;
+    const bigrams = new Map();
+    let repeatedBigrams = 0;
+    for (let i = 1; i < words.length; i++) {
+        const key = words[i - 1] + ':' + words[i];
+        const seen = bigrams.get(key) || 0;
+        if (seen) repeatedBigrams++;
+        bigrams.set(key, seen + 1);
+    }
+    const meanLogProb = logSum / ids.length;
+    const shortPenalty = Math.max(0, 3 - words.length) * 0.35;
+    const longPenalty = Math.max(0, words.length - 16) * 0.025;
+    const punctuationBonus = /[.!?]$/.test(String(continuation).trim()) ? 0.04 : 0;
+    const score = meanLogProb - repeatRatio * 1.25 - repeatedBigrams * 0.45 - shortPenalty - longPenalty + punctuationBonus;
+    return { score, meanLogProb, repeatRatio, tokenCount: ids.length };
+}
+function generateThinking(b, prompt, systemPrompt, o = {}) {
+    const requested = Math.floor(Number(o.thinkCandidates) || 3);
+    const candidateCount = (0, exports.clamp)(requested, 2, 5);
+    const baseTemp = (0, exports.clamp)(Number(o.temperature) || 0.7, 0.05, 3);
+    const conceptTokens = (0, exports.clamp)(Math.floor(Number(o.conceptTokens) || 12), 4, 24);
+    const tempFactors = [0.82, 1, 1.18, 0.94, 1.3];
+    const concepts = [];
+    for (let i = 0; i < candidateCount; i++) {
+        const text = generate(b, prompt, systemPrompt, {
+            ...o,
+            plan: '',
+            maxTokens: conceptTokens,
+            temperature: (0, exports.clamp)(baseTemp * tempFactors[i], 0.05, 3),
+        }).trim();
+        if (!text)
+            continue;
+        const duplicate = concepts.some((x) => x.text.toLocaleLowerCase('ru') === text.toLocaleLowerCase('ru'));
+        if (duplicate)
+            continue;
+        const metrics = scoreContinuation(b, prompt, systemPrompt, text);
+        concepts.push({ text, ...metrics });
+    }
+    if (!concepts.length) {
+        const fallback = generate(b, prompt, systemPrompt, { ...o, maxTokens: 60 });
+        return { text: fallback || '(модель не смогла сгенерировать ответ)', concepts: [], selectedConcept: '', finalScores: [], selectedFinal: 0 };
+    }
+    concepts.sort((a, c) => c.score - a.score);
+    const selectedConcept = concepts[0].text;
+    const finals = [];
+    for (let i = 0; i < 2; i++) {
+        const text = generate(b, prompt, systemPrompt, {
+            ...o,
+            plan: selectedConcept,
+            maxTokens: (0, exports.clamp)(Math.floor(Number(o.thinkMaxTokens) || 60), 12, 100),
+            temperature: (0, exports.clamp)(baseTemp * (i === 0 ? 0.92 : 1.12), 0.05, 3),
+        }).trim();
+        if (!text)
+            continue;
+        if (finals.some((x) => x.text.toLocaleLowerCase('ru') === text.toLocaleLowerCase('ru')))
+            continue;
+        finals.push({ text, ...scoreContinuation(b, prompt, systemPrompt, text, selectedConcept) });
+    }
+    finals.sort((a, c) => c.score - a.score);
+    const chosen = finals[0] || { text: selectedConcept, score: concepts[0].score };
+    return {
+        text: chosen.text,
+        concepts: concepts.map((x) => ({ text: x.text, score: x.score, meanLogProb: x.meanLogProb, repeatRatio: x.repeatRatio })),
+        selectedConcept,
+        finalScores: finals.map((x) => ({ score: x.score, meanLogProb: x.meanLogProb, repeatRatio: x.repeatRatio })),
+        selectedFinal: 0,
+        note: 'Отбор основан на вероятности токенов самой модели и штрафе за повторы. Это не проверка смысла или фактов.',
+    };
+}
+
 function scoreAnswer(output, expected, keywords, threshold) {
     const norm = (s) => (0, exports.tokenize)(s).filter((t) => /[\p{L}\p{N}]/u.test(t));
     const a = norm(output), bb = norm(expected);
@@ -3650,7 +3754,7 @@ exports.DEFAULT_CONFIG = {
     cpuWorkers: 0, cpuBatchPerWorker: 32, cpuPauseMs: 2,
     maxSteps: 2000000, minutes: 20, lr: 0.003, evalEvery: 500, patience: 8, patienceEnabled: true, minDelta: 0.001,
     targetScore: 0.85, passThreshold: 0.6, drill: true, drillProb: 0.2, adaptiveLR: true,
-    temperature: 0.7, topK: 20, repPenalty: 1.15, dialogLimit: 10000,
+    temperature: 0.7, topK: 20, repPenalty: 1.15, thinkCandidates: 3, dialogLimit: 10000,
 };
 const IDLE = { running: false, mode: null, done: 0, elapsed: 0, budget: 0, epoch: 1, speed: 0, ema: 0, lr: 0, phase: '', maxSteps: 0 };
 
@@ -4548,6 +4652,15 @@ function useLab() {
         const out = (0, brain_1.generate)(b, prompt, b.settings?.systemPrompt || '', genOpts());
         return out || '(модель сразу предсказала конец ответа)';
     }, []);
+    const think = (0, react_1.useCallback)((prompt) => {
+        const b = brainRef.current;
+        if (!b)
+            return { text: '', concepts: [], selectedConcept: '', finalScores: [], selectedFinal: 0 };
+        return (0, brain_1.generateThinking)(b, prompt, b.settings?.systemPrompt || '', {
+            ...genOpts(),
+            thinkCandidates: cfgRef.current.thinkCandidates || 3,
+        });
+    }, []);
     const fixAnswer = (0, react_1.useCallback)((prompt, expected) => {
         setCases([...casesRef.current, { id: (0, brain_1.uid)(), prompt, expected, keywords: '' }]);
         setRecords([...recordsRef.current, { id: (0, brain_1.uid)(), type: 'qa', user: prompt, assistant: expected, weight: 3, category: 'qa' }]);
@@ -4579,7 +4692,7 @@ function useLab() {
         importFile, importText, addRecord, removeRecord, clearRecords, setRecords, loadDemoData,
         chooseDatasetFolder, folderInfo, folderScanning,
         loadBrainFile, createNew, prepare, checkNow, run, stop, downloadBrain, downloadBest, restoreBest, restoreAutosave,
-        applyPrompt, ask, fixAnswer, pickCasesFromData, quickStart, resetHistory, notify,
+        applyPrompt, ask, think, fixAnswer, pickCasesFromData, quickStart, resetHistory, notify,
         dirty: dirtyRef.current,
     };
 }
@@ -4637,6 +4750,7 @@ function ChatTab({ lab }) {
     const [text, setText] = (0, react_1.useState)('');
     const [fixing, setFixing] = (0, react_1.useState)(null);
     const [fix, setFix] = (0, react_1.useState)('');
+    const [chatMode, setChatMode] = (0, react_1.useState)('fast');
     const end = (0, react_1.useRef)(null);
     const idc = (0, react_1.useRef)(1);
     const c = lab.config;
@@ -4644,21 +4758,39 @@ function ChatTab({ lab }) {
     const send = (prompt = text.trim()) => {
         if (!prompt || !lab.brain)
             return;
-        const reply = lab.ask(prompt);
-        setMsgs((m) => [...m, { id: idc.current++, role: 'user', text: prompt }, { id: idc.current++, role: 'bot', text: reply, prompt }]);
+        const thought = chatMode === 'think' ? lab.think(prompt) : null;
+        const reply = thought ? thought.text : lab.ask(prompt);
+        setMsgs((m) => [...m, { id: idc.current++, role: 'user', text: prompt }, { id: idc.current++, role: 'bot', text: reply, prompt, thinking: chatMode === 'think', thoughts: thought }]);
         setText('');
     };
     const regen = (m) => {
         if (!m.prompt)
             return;
-        const reply = lab.ask(m.prompt);
-        setMsgs((all) => all.map((x) => (x.id === m.id ? { ...x, text: reply } : x)));
+        const thought = m.thinking ? lab.think(m.prompt) : null;
+        const reply = thought ? thought.text : lab.ask(m.prompt);
+        setMsgs((all) => all.map((x) => (x.id === m.id ? { ...x, text: reply, thoughts: thought } : x)));
     };
-    return ((0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-3", children: [(0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "flex min-h-[520px] flex-col lg:col-span-2", title: "\u0422\u0435\u0441\u0442 \u043E\u0442\u0432\u0435\u0442\u0430", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.MessageCircle, { className: "h-4 w-4" }), subtitle: "\u041A\u0430\u0436\u0434\u043E\u0435 \u0441\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u2014 \u043E\u0442\u0434\u0435\u043B\u044C\u043D\u044B\u0439 \u0437\u0430\u043F\u0440\u043E\u0441 (\u043C\u043E\u0434\u0435\u043B\u044C \u043D\u0435 \u043F\u043E\u043C\u043D\u0438\u0442 \u043F\u0440\u043E\u0448\u043B\u044B\u0435 \u0440\u0435\u043F\u043B\u0438\u043A\u0438). \u0415\u0441\u043B\u0438 \u043E\u0442\u0432\u0435\u0442 \u043F\u043B\u043E\u0445 \u2014 \u043D\u0430\u0436\u043C\u0438 \u270E \u0438 \u043D\u0430\u043F\u0438\u0448\u0438, \u043A\u0430\u043A \u043D\u0430\u0434\u043E.", children: [(0, jsx_runtime_1.jsxs)("div", { className: "mb-3 flex-1 space-y-3 overflow-auto rounded-xl bg-slate-950/40 p-3", style: { maxHeight: 460, minHeight: 300 }, children: [msgs.length === 0 && ((0, jsx_runtime_1.jsxs)("div", { className: "flex h-full min-h-[260px] flex-col items-center justify-center gap-3 text-center text-sm text-slate-500", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Bot, { className: "h-10 w-10 text-slate-600" }), lab.brain ? 'Напиши сообщение — модель ответит текущими весами.' : 'Сначала создай или загрузи мозг.', lab.brain && (0, jsx_runtime_1.jsx)("div", { className: "flex flex-wrap justify-center gap-2", children: ['Привет', 'Как дела?', 'Что такое собака?', 'Расскажи шутку'].map((s) => (0, jsx_runtime_1.jsx)("button", { onClick: () => send(s), className: "rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs text-slate-300 hover:bg-white/10", children: s }, s)) })] })), msgs.map((m) => ((0, jsx_runtime_1.jsxs)("div", { className: (0, cn_1.cn)('flex gap-2.5', m.role === 'user' && 'flex-row-reverse'), children: [(0, jsx_runtime_1.jsx)("div", { className: (0, cn_1.cn)('flex h-8 w-8 shrink-0 items-center justify-center rounded-full', m.role === 'user' ? 'bg-indigo-500' : 'bg-gradient-to-br from-fuchsia-500 to-cyan-400'), children: m.role === 'user' ? (0, jsx_runtime_1.jsx)(lucide_react_1.User, { className: "h-4 w-4 text-white" }) : (0, jsx_runtime_1.jsx)(lucide_react_1.Bot, { className: "h-4 w-4 text-white" }) }), (0, jsx_runtime_1.jsxs)("div", { className: "max-w-[80%]", children: [(0, jsx_runtime_1.jsx)("div", { className: (0, cn_1.cn)('rounded-2xl px-3.5 py-2 text-sm', m.role === 'user' ? 'rounded-tr-sm bg-indigo-500/80 text-white' : 'rounded-tl-sm bg-white/[0.08] text-slate-100'), children: m.text }), m.role === 'bot' && ((0, jsx_runtime_1.jsxs)("div", { className: "mt-1 flex gap-1", children: [(0, jsx_runtime_1.jsx)("button", { title: "\u0414\u0440\u0443\u0433\u043E\u0439 \u0432\u0430\u0440\u0438\u0430\u043D\u0442", onClick: () => regen(m), className: "rounded-md p-1 text-slate-500 hover:bg-white/10 hover:text-slate-200", children: (0, jsx_runtime_1.jsx)(lucide_react_1.RefreshCw, { className: "h-3.5 w-3.5" }) }), (0, jsx_runtime_1.jsx)("button", { title: "\u0418\u0441\u043F\u0440\u0430\u0432\u0438\u0442\u044C: \u043A\u0430\u043A \u043D\u0430\u0434\u043E \u043E\u0442\u0432\u0435\u0442\u0438\u0442\u044C", onClick: () => { setFixing(fixing === m.id ? null : m.id); setFix(''); }, className: "rounded-md p-1 text-slate-500 hover:bg-white/10 hover:text-slate-200", children: (0, jsx_runtime_1.jsx)(lucide_react_1.Pencil, { className: "h-3.5 w-3.5" }) })] })), fixing === m.id && ((0, jsx_runtime_1.jsxs)("div", { className: "mt-1 flex gap-2", children: [(0, jsx_runtime_1.jsx)("input", { autoFocus: true, className: ui_1.inputCls + ' text-xs', placeholder: "\u041A\u0430\u043A \u043D\u0443\u0436\u043D\u043E \u0431\u044B\u043B\u043E \u043E\u0442\u0432\u0435\u0442\u0438\u0442\u044C?", value: fix, onChange: (e) => setFix(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter' && fix.trim() && m.prompt) {
+    return ((0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-3", children: [(0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "flex min-h-[520px] flex-col lg:col-span-2", title: "\u0422\u0435\u0441\u0442 \u043E\u0442\u0432\u0435\u0442\u0430", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.MessageCircle, { className: "h-4 w-4" }), subtitle: "Быстрый режим делает один проход. Размышление создаёт несколько коротких вариантов, оценивает их и генерирует финальный ответ.", children: [(0, jsx_runtime_1.jsxs)("div", { className: "mb-3 flex flex-wrap items-center gap-2", children: [
+        (0, jsx_runtime_1.jsx)("button", { type: "button", onClick: () => setChatMode('fast'), className: (0, cn_1.cn)('rounded-lg border px-3 py-2 text-xs font-medium transition', chatMode === 'fast' ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200' : 'border-white/10 bg-white/[0.03] text-slate-400'), children: "Быстрый" }),
+        (0, jsx_runtime_1.jsx)("button", { type: "button", onClick: () => setChatMode('think'), className: (0, cn_1.cn)('rounded-lg border px-3 py-2 text-xs font-medium transition', chatMode === 'think' ? 'border-fuchsia-400/50 bg-fuchsia-500/20 text-fuchsia-200' : 'border-white/10 bg-white/[0.03] text-slate-400'), children: "Размышление" }),
+        chatMode === 'think' && (0, jsx_runtime_1.jsx)("span", { className: "text-[11px] text-fuchsia-200/80", children: "концепты → отбор → 2 финальных варианта" })
+    ] }),
+    (0, jsx_runtime_1.jsxs)("div", { className: "mb-3 flex-1 space-y-3 overflow-auto rounded-xl bg-slate-950/40 p-3", style: { maxHeight: 460, minHeight: 300 }, children: [msgs.length === 0 && ((0, jsx_runtime_1.jsxs)("div", { className: "flex h-full min-h-[260px] flex-col items-center justify-center gap-3 text-center text-sm text-slate-500", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Bot, { className: "h-10 w-10 text-slate-600" }), lab.brain ? 'Напиши сообщение — модель ответит текущими весами.' : 'Сначала создай или загрузи мозг.', lab.brain && (0, jsx_runtime_1.jsx)("div", { className: "flex flex-wrap justify-center gap-2", children: ['Привет', 'Как дела?', 'Что такое собака?', 'Расскажи шутку'].map((s) => (0, jsx_runtime_1.jsx)("button", { onClick: () => send(s), className: "rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs text-slate-300 hover:bg-white/10", children: s }, s)) })] })), msgs.map((m) => ((0, jsx_runtime_1.jsxs)("div", { className: (0, cn_1.cn)('flex gap-2.5', m.role === 'user' && 'flex-row-reverse'), children: [(0, jsx_runtime_1.jsx)("div", { className: (0, cn_1.cn)('flex h-8 w-8 shrink-0 items-center justify-center rounded-full', m.role === 'user' ? 'bg-indigo-500' : 'bg-gradient-to-br from-fuchsia-500 to-cyan-400'), children: m.role === 'user' ? (0, jsx_runtime_1.jsx)(lucide_react_1.User, { className: "h-4 w-4 text-white" }) : (0, jsx_runtime_1.jsx)(lucide_react_1.Bot, { className: "h-4 w-4 text-white" }) }), (0, jsx_runtime_1.jsxs)("div", { className: "max-w-[80%]", children: [(0, jsx_runtime_1.jsx)("div", { className: (0, cn_1.cn)('rounded-2xl px-3.5 py-2 text-sm', m.role === 'user' ? 'rounded-tr-sm bg-indigo-500/80 text-white' : 'rounded-tl-sm bg-white/[0.08] text-slate-100'), children: m.text }),
+    m.role === 'bot' && m.thoughts && (0, jsx_runtime_1.jsxs)("details", { className: "mt-2 rounded-lg border border-fuchsia-400/15 bg-fuchsia-500/[0.04] px-2 py-1.5 text-[11px] text-slate-400", children: [
+        (0, jsx_runtime_1.jsx)("summary", { className: "cursor-pointer text-fuchsia-200", children: "Показать варианты размышления" }),
+        (0, jsx_runtime_1.jsx)("div", { className: "mt-2 space-y-2", children: [
+            (0, jsx_runtime_1.jsxs)("div", { children: [(0, jsx_runtime_1.jsx)("b", { children: "Выбранный концепт: " }), m.thoughts.selectedConcept || "не создан"] }),
+            ...(m.thoughts.concepts || []).map((x, i) => (0, jsx_runtime_1.jsxs)("div", { className: "rounded-md bg-black/20 p-2", children: ["Концепт ", i + 1, " · оценка ", Number(x.score).toFixed(2), (0, jsx_runtime_1.jsx)("div", { className: "mt-1 text-slate-300", children: x.text })] }, i)),
+            (0, jsx_runtime_1.jsxs)("div", { children: ["Оценки финальных черновиков: ", (m.thoughts.finalScores || []).map((x) => Number(x.score).toFixed(2)).join(" · ")] }),
+            (0, jsx_runtime_1.jsx)("p", { className: "text-amber-300/80", children: m.thoughts.note })
+        ] })
+    ] }),
+    m.role === 'bot' && ((0, jsx_runtime_1.jsxs)("div", { className: "mt-1 flex gap-1", children: [(0, jsx_runtime_1.jsx)("button", { title: "\u0414\u0440\u0443\u0433\u043E\u0439 \u0432\u0430\u0440\u0438\u0430\u043D\u0442", onClick: () => regen(m), className: "rounded-md p-1 text-slate-500 hover:bg-white/10 hover:text-slate-200", children: (0, jsx_runtime_1.jsx)(lucide_react_1.RefreshCw, { className: "h-3.5 w-3.5" }) }), (0, jsx_runtime_1.jsx)("button", { title: "\u0418\u0441\u043F\u0440\u0430\u0432\u0438\u0442\u044C: \u043A\u0430\u043A \u043D\u0430\u0434\u043E \u043E\u0442\u0432\u0435\u0442\u0438\u0442\u044C", onClick: () => { setFixing(fixing === m.id ? null : m.id); setFix(''); }, className: "rounded-md p-1 text-slate-500 hover:bg-white/10 hover:text-slate-200", children: (0, jsx_runtime_1.jsx)(lucide_react_1.Pencil, { className: "h-3.5 w-3.5" }) })] })), fixing === m.id && ((0, jsx_runtime_1.jsxs)("div", { className: "mt-1 flex gap-2", children: [(0, jsx_runtime_1.jsx)("input", { autoFocus: true, className: ui_1.inputCls + ' text-xs', placeholder: "\u041A\u0430\u043A \u043D\u0443\u0436\u043D\u043E \u0431\u044B\u043B\u043E \u043E\u0442\u0432\u0435\u0442\u0438\u0442\u044C?", value: fix, onChange: (e) => setFix(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter' && fix.trim() && m.prompt) {
                                                             lab.fixAnswer(m.prompt, fix.trim());
                                                             setFixing(null);
                                                         } } }), (0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "success", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { className: "h-4 w-4" }), disabled: !fix.trim(), onClick: () => { if (m.prompt)
-                                                            lab.fixAnswer(m.prompt, fix.trim()); setFixing(null); }, children: "\u0412 \u0434\u0430\u0442\u0430\u0441\u0435\u0442" })] }))] })] }, m.id))), (0, jsx_runtime_1.jsx)("div", { ref: end })] }), (0, jsx_runtime_1.jsxs)("form", { className: "flex gap-2", onSubmit: (e) => { e.preventDefault(); send(); }, children: [(0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls, placeholder: "\u0421\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F\u2026", value: text, onChange: (e) => setText(e.target.value), disabled: !lab.brain }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", type: "submit", disabled: !lab.brain || !text.trim(), icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Send, { className: "h-4 w-4" }), children: "\u041E\u0442\u043F\u0440\u0430\u0432\u0438\u0442\u044C" })] })] }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B \u0433\u0435\u043D\u0435\u0440\u0430\u0446\u0438\u0438", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.SlidersHorizontal, { className: "h-4 w-4" }), subtitle: "\u0412\u043B\u0438\u044F\u044E\u0442 \u043D\u0430 \u0442\u0435\u0441\u0442 \u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443 \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432 (\u0442\u0430\u043C \u2014 \u0436\u0430\u0434\u043D\u044B\u0439 \u0440\u0435\u0436\u0438\u043C)", children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-3", children: [(0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430", hint: "\u043D\u0438\u0436\u0435 \u2014 \u043F\u0440\u0435\u0434\u0441\u043A\u0430\u0437\u0443\u0435\u043C\u0435\u0435, \u0432\u044B\u0448\u0435 \u2014 \u043A\u0440\u0435\u0430\u0442\u0438\u0432\u043D\u0435\u0435", value: c.temperature, min: 0.05, max: 3, step: 0.05, onChange: (v) => lab.setConfig({ temperature: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Top-K", hint: "\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u043B\u0443\u0447\u0448\u0438\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u0440\u0430\u0441\u0441\u043C\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044C", value: c.topK, min: 1, max: 1000, onChange: (v) => lab.setConfig({ topK: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0428\u0442\u0440\u0430\u0444 \u043F\u043E\u0432\u0442\u043E\u0440\u043E\u0432", hint: "1 \u2014 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D", value: c.repPenalty, min: 1, max: 2.5, step: 0.05, onChange: (v) => lab.setConfig({ repPenalty: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", onClick: () => setMsgs([]), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C \u0447\u0430\u0442" })] }) })] }));
+                                                            lab.fixAnswer(m.prompt, fix.trim()); setFixing(null); }, children: "\u0412 \u0434\u0430\u0442\u0430\u0441\u0435\u0442" })] }))] })] }, m.id))), (0, jsx_runtime_1.jsx)("div", { ref: end })] }), (0, jsx_runtime_1.jsxs)("form", { className: "flex gap-2", onSubmit: (e) => { e.preventDefault(); send(); }, children: [(0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls, placeholder: "\u0421\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F\u2026", value: text, onChange: (e) => setText(e.target.value), disabled: !lab.brain }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", type: "submit", disabled: !lab.brain || !text.trim(), icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Send, { className: "h-4 w-4" }), children: "\u041E\u0442\u043F\u0440\u0430\u0432\u0438\u0442\u044C" })] })] }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B \u0433\u0435\u043D\u0435\u0440\u0430\u0446\u0438\u0438", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.SlidersHorizontal, { className: "h-4 w-4" }), subtitle: "\u0412\u043B\u0438\u044F\u044E\u0442 \u043D\u0430 \u0442\u0435\u0441\u0442 \u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443 \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432 (\u0442\u0430\u043C \u2014 \u0436\u0430\u0434\u043D\u044B\u0439 \u0440\u0435\u0436\u0438\u043C)", children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-3", children: [chatMode === 'think' && (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Количество концептов", hint: "Число коротких вариантов до финальной генерации.", value: c.thinkCandidates || 3, min: 2, max: 5, step: 1, onChange: (v) => lab.setConfig({ thinkCandidates: Math.max(2, Math.min(5, Math.round(v))) }) }),
+        (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430", hint: "\u043D\u0438\u0436\u0435 \u2014 \u043F\u0440\u0435\u0434\u0441\u043A\u0430\u0437\u0443\u0435\u043C\u0435\u0435, \u0432\u044B\u0448\u0435 \u2014 \u043A\u0440\u0435\u0430\u0442\u0438\u0432\u043D\u0435\u0435", value: c.temperature, min: 0.05, max: 3, step: 0.05, onChange: (v) => lab.setConfig({ temperature: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Top-K", hint: "\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u043B\u0443\u0447\u0448\u0438\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u0440\u0430\u0441\u0441\u043C\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044C", value: c.topK, min: 1, max: 1000, onChange: (v) => lab.setConfig({ topK: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0428\u0442\u0440\u0430\u0444 \u043F\u043E\u0432\u0442\u043E\u0440\u043E\u0432", hint: "1 \u2014 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D", value: c.repPenalty, min: 1, max: 2.5, step: 0.05, onChange: (v) => lab.setConfig({ repPenalty: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", onClick: () => setMsgs([]), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C \u0447\u0430\u0442" })] }) })] }));
 }
 
 },
