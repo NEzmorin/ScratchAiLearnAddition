@@ -55,5 +55,9 @@ Both versions include vocabulary, model weights, Adam optimizer state and basic 
 ## Compatibility
 The extension is independent of any chat interface or specific AI brand. It loads Brain v1 and v2 files and exports new models as v2. External model formats are not automatically compatible; adapters/importers will be added separately when their formats are defined.
 
+## Browser trainer
+
+`Models/BrainLabsAi.html` is the standalone Brain Lab continuation trainer. It runs training on the CPU using Web Workers and mini-batch gradient averaging; it does not use CUDA, WebGPU or a GPU backend. Its default worker setting leaves some logical CPU capacity free for Windows and the interface, while the training tab allows manual worker, batch-size and pause adjustments. New models use Brain v2 with two hidden layers; existing Brain v1 files remain supported.
+
 ## License
 MIT
