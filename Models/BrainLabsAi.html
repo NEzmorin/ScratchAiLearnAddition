@@ -2582,8 +2582,8 @@ function assertShape(value, rows, cols, name) {
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function validateBrain(data) {
-    if (!data || data.format !== exports.FORMAT || data.formatVersion !== 1)
-        throw new Error('Нужен JSON формата ScratchAiLearnAddition.Brain, версия 1');
+    if (!data || data.format !== exports.FORMAT || ![1, 2].includes(Number(data.formatVersion)))
+        throw new Error('Нужен JSON формата ScratchAiLearnAddition.Brain, версия 1 или 2');
     if (!Array.isArray(data.vocab) || !data.model)
         throw new Error('В файле нет словаря или модели');
     const m = data.model, v = data.vocab.length, e = Number(m.embeddingSize), h = Number(m.hiddenSize), c = Number(m.contextSize);
@@ -2594,9 +2594,15 @@ function validateBrain(data) {
     assertShape(m.W2, v, h, 'W2');
     if (!Array.isArray(m.b1) || m.b1.length !== h || !Array.isArray(m.b2) || m.b2.length !== v)
         throw new Error('Некорректные bias-массивы');
+    if (Number(data.formatVersion) === 2) {
+        if (m.layerCount !== 2) throw new Error('Brain v2 должен содержать два скрытых слоя');
+        assertShape(m.Wmid, h, h, 'Wmid');
+        if (!Array.isArray(m.bmid) || m.bmid.length !== h) throw new Error('Некорректный bias второго скрытого слоя');
+    }
     if (!m.m || !m.vAdam)
         throw new Error('В мозге нет состояния Adam (m/vAdam). Нельзя безопасно продолжить обучение.');
-    for (const key of ['embeddings', 'W1', 'b1', 'W2', 'b2']) {
+    const optimizerKeys = ['embeddings', 'W1', 'b1', ...(m.Wmid ? ['Wmid', 'bmid'] : []), 'W2', 'b2'];
+    for (const key of optimizerKeys) {
         const p = m[key], mm = m.m[key], vv = m.vAdam[key];
         if (!Array.isArray(mm) || !Array.isArray(vv) || mm.length !== p.length || vv.length !== p.length)
             throw new Error('Повреждено состояние Adam: ' + key);
@@ -2617,18 +2623,19 @@ function validateBrain(data) {
 }
 function paramCount(m, vocab) {
     const e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
-    return vocab * e + h * c * e + h + vocab * h + vocab;
+    return vocab * e + h * c * e + h + (m.Wmid ? h * h + h : 0) + vocab * h + vocab;
 }
 const zerosLike = (p) => ({
     embeddings: p.embeddings.map((r) => r.map(() => 0)),
     W1: p.W1.map((r) => r.map(() => 0)),
     b1: p.b1.map(() => 0),
+    ...(p.Wmid ? { Wmid: p.Wmid.map((r) => r.map(() => 0)), bmid: p.bmid.map(() => 0) } : {}),
     W2: p.W2.map((r) => r.map(() => 0)),
     b2: p.b2.map(() => 0),
 });
 function createBrain(texts, e, h, c) {
     e = (0, exports.clamp)(Math.floor(e) || 16, 4, exports.MAX_EMBED);
-    h = (0, exports.clamp)(Math.floor(h) || 32, 8, exports.MAX_HIDDEN);
+    h = (0, exports.clamp)(Math.floor(h) || 48, 8, exports.MAX_HIDDEN);
     c = (0, exports.clamp)(Math.floor(c) || 12, 1, exports.MAX_CTX);
     const counts = new Map();
     for (const t of texts)
@@ -2646,20 +2653,22 @@ function createBrain(texts, e, h, c) {
             break;
     }
     const v = vocab.length, inp = c * e;
-    const rnd = (s) => (Math.random() * 2 - 1) * s;
+    const rnd = (scale) => (Math.random() * 2 - 1) * scale;
     const base = {
         embeddings: Array.from({ length: v }, () => Array.from({ length: e }, () => rnd(0.08))),
         W1: Array.from({ length: h }, () => Array.from({ length: inp }, () => rnd(Math.sqrt(2 / inp)))),
         b1: new Array(h).fill(0),
+        Wmid: Array.from({ length: h }, () => Array.from({ length: h }, () => rnd(Math.sqrt(2 / h)))),
+        bmid: new Array(h).fill(0),
         W2: Array.from({ length: v }, () => Array.from({ length: h }, () => rnd(Math.sqrt(2 / h)))),
         b2: new Array(v).fill(0),
     };
     const model = {
-        version: 1, contextSize: c, embeddingSize: e, hiddenSize: h, vocabSize: v,
+        version: 2, layerCount: 2, contextSize: c, embeddingSize: e, hiddenSize: h, vocabSize: v,
         ...base, m: zerosLike(base), vAdam: zerosLike(base), t: 0,
     };
     return {
-        format: exports.FORMAT, formatVersion: 1, vocab, contextSize: c, model,
+        format: exports.FORMAT, formatVersion: 2, vocab, contextSize: c, model,
         training: { steps: 0, loss: 0, trainLoss: 0, validationLoss: 0, learningRate: 0.001 },
         settings: { systemPrompt: '' },
     };
@@ -2914,115 +2923,153 @@ function makeCursor(groups) {
 function makeScratch(b) {
     const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     return {
-        x: new Float64Array(c * e), hidden: new Float64Array(h), logits: new Float64Array(v), probs: new Float64Array(v),
-        dLogits: new Float64Array(v), dHidden: new Float64Array(h), dPre: new Float64Array(h), dX: new Float64Array(c * e),
-        embGrad: new Float64Array(v * e), seen: new Uint8Array(v), touched: [],
+        x: new Float64Array(c * e),
+        hidden: new Float64Array(h),
+        hidden2: new Float64Array(h),
+        logits: new Float64Array(v),
+        probs: new Float64Array(v),
+        dLogits: new Float64Array(v),
+        dHidden: new Float64Array(h),
+        dHidden1: new Float64Array(h),
+        dPre1: new Float64Array(h),
+        dPre2: new Float64Array(h),
+        dX: new Float64Array(c * e),
+        embGrad: new Float64Array(v * e),
+        seen: new Uint8Array(v),
+        touched: [],
     };
 }
 function forward(m, input, s) {
-    const v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize, x = s.x, hid = s.hidden, lg = s.logits, pr = s.probs;
+    const v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+    const x = s.x, hidden1 = s.hidden, logits = s.logits, probs = s.probs;
     for (let p = 0; p < c; p++) {
-        const id = input[p] >= 0 && input[p] < v ? input[p] : 1, row = m.embeddings[id];
-        for (let k = 0; k < e; k++)
-            x[p * e + k] = row[k];
+        const id = input[p] >= 0 && input[p] < v ? input[p] : 1;
+        const row = m.embeddings[id];
+        for (let k = 0; k < e; k++) x[p * e + k] = row[k];
     }
-    const xl = x.length;
     for (let i = 0; i < h; i++) {
         let z = m.b1[i];
         const row = m.W1[i];
-        for (let j = 0; j < xl; j++)
-            z += row[j] * x[j];
-        hid[i] = Math.tanh(z);
+        for (let j = 0; j < x.length; j++) z += row[j] * x[j];
+        hidden1[i] = Math.tanh(z);
     }
+
+    const outputHidden = hidden1;
+    if (m.Wmid) {
+        const hidden2 = s.hidden2;
+        for (let i = 0; i < h; i++) {
+            let z = m.bmid[i];
+            const row = m.Wmid[i];
+            for (let j = 0; j < h; j++) z += row[j] * hidden1[j];
+            hidden2[i] = Math.tanh(z);
+        }
+    }
+    const lastHidden = m.Wmid ? s.hidden2 : hidden1;
     let max = -Infinity;
     for (let i = 0; i < v; i++) {
         let z = m.b2[i];
         const row = m.W2[i];
-        for (let j = 0; j < h; j++)
-            z += row[j] * hid[j];
-        lg[i] = z;
-        if (z > max)
-            max = z;
+        for (let j = 0; j < h; j++) z += row[j] * lastHidden[j];
+        logits[i] = z;
+        if (z > max) max = z;
     }
     let sum = 0;
     for (let i = 0; i < v; i++) {
-        const p = Math.exp((0, exports.clamp)(lg[i] - max, -40, 40));
-        pr[i] = p;
+        const p = Math.exp((0, exports.clamp)(logits[i] - max, -40, 40));
+        probs[i] = p;
         sum += p;
     }
-    for (let i = 0; i < v; i++)
-        pr[i] /= sum;
+    for (let i = 0; i < v; i++) probs[i] /= sum;
 }
 const B1 = 0.9, B2 = 0.999, EPS = 1e-8;
 function trainStep(b, ex, lr, s) {
-    const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize, x = s.x, hidden = s.hidden;
+    const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+    const x = s.x, hidden1 = s.hidden;
     forward(m, ex.input, s);
     const probs = s.probs;
     const loss = -Math.log(Math.max(1e-12, probs[ex.target]));
-    for (let i = 0; i < v; i++)
-        s.dLogits[i] = probs[i] - (i === ex.target ? 1 : 0);
+    for (let i = 0; i < v; i++) s.dLogits[i] = probs[i] - (i === ex.target ? 1 : 0);
+
+    // Backpropagate with the original weights before applying any Adam updates.
     s.dHidden.fill(0);
+    const lastHidden = m.Wmid ? s.hidden2 : hidden1;
     for (let i = 0; i < v; i++) {
         const g = s.dLogits[i], row = m.W2[i];
-        for (let j = 0; j < h; j++)
-            s.dHidden[j] += row[j] * g;
+        for (let j = 0; j < h; j++) s.dHidden[j] += row[j] * g;
     }
-    for (let j = 0; j < h; j++)
-        s.dPre[j] = s.dHidden[j] * (1 - hidden[j] * hidden[j]);
+
+    if (m.Wmid) {
+        for (let j = 0; j < h; j++) s.dPre2[j] = s.dHidden[j] * (1 - s.hidden2[j] * s.hidden2[j]);
+        s.dHidden1.fill(0);
+        for (let i = 0; i < h; i++) {
+            const row = m.Wmid[i], g = s.dPre2[i];
+            for (let j = 0; j < h; j++) s.dHidden1[j] += row[j] * g;
+        }
+    } else {
+        s.dHidden1.set(s.dHidden);
+    }
+    for (let j = 0; j < h; j++) s.dPre1[j] = s.dHidden1[j] * (1 - hidden1[j] * hidden1[j]);
+
     s.dX.fill(0);
-    const xl = x.length;
     for (let i = 0; i < h; i++) {
-        const g = s.dPre[i], row = m.W1[i];
-        for (let j = 0; j < xl; j++)
-            s.dX[j] += row[j] * g;
+        const row = m.W1[i], g = s.dPre1[i];
+        for (let j = 0; j < x.length; j++) s.dX[j] += row[j] * g;
     }
+
     m.t = (Number(m.t) || 0) + 1;
     const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
+    const update = (param, grad, mom, vel) => {
+        const g = (0, exports.clamp)(grad, -5, 5);
+        mom = B1 * mom + (1 - B1) * g;
+        vel = B2 * vel + (1 - B2) * g * g;
+        return [param - (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS), mom, vel];
+    };
+
     for (let i = 0; i < v; i++) {
-        const g = s.dLogits[i], wr = m.W2[i], mr = m.m.W2[i], vr = m.vAdam.W2[i];
+        const row = m.W2[i], mr = m.m.W2[i], vr = m.vAdam.W2[i];
         for (let j = 0; j < h; j++) {
-            const grad = (0, exports.clamp)(g * hidden[j], -5, 5);
-            mr[j] = B1 * mr[j] + (1 - B1) * grad;
-            vr[j] = B2 * vr[j] + (1 - B2) * grad * grad;
-            wr[j] -= (lr * (mr[j] / c1)) / (Math.sqrt(vr[j] / c2) + EPS);
+            const u = update(row[j], s.dLogits[i] * lastHidden[j], mr[j], vr[j]);
+            row[j] = u[0]; mr[j] = u[1]; vr[j] = u[2];
         }
-        const gb = (0, exports.clamp)(g, -5, 5);
-        m.m.b2[i] = B1 * m.m.b2[i] + (1 - B1) * gb;
-        m.vAdam.b2[i] = B2 * m.vAdam.b2[i] + (1 - B2) * gb * gb;
-        m.b2[i] -= (lr * (m.m.b2[i] / c1)) / (Math.sqrt(m.vAdam.b2[i] / c2) + EPS);
+        const u = update(m.b2[i], s.dLogits[i], m.m.b2[i], m.vAdam.b2[i]);
+        m.b2[i] = u[0]; m.m.b2[i] = u[1]; m.vAdam.b2[i] = u[2];
     }
+
+    if (m.Wmid) {
+        for (let i = 0; i < h; i++) {
+            const row = m.Wmid[i], mr = m.m.Wmid[i], vr = m.vAdam.Wmid[i];
+            for (let j = 0; j < h; j++) {
+                const u = update(row[j], s.dPre2[i] * hidden1[j], mr[j], vr[j]);
+                row[j] = u[0]; mr[j] = u[1]; vr[j] = u[2];
+            }
+            const u = update(m.bmid[i], s.dPre2[i], m.m.bmid[i], m.vAdam.bmid[i]);
+            m.bmid[i] = u[0]; m.m.bmid[i] = u[1]; m.vAdam.bmid[i] = u[2];
+        }
+    }
+
     for (let i = 0; i < h; i++) {
-        const g = s.dPre[i], wr = m.W1[i], mr = m.m.W1[i], vr = m.vAdam.W1[i];
-        for (let j = 0; j < xl; j++) {
-            const grad = (0, exports.clamp)(g * x[j], -5, 5);
-            mr[j] = B1 * mr[j] + (1 - B1) * grad;
-            vr[j] = B2 * vr[j] + (1 - B2) * grad * grad;
-            wr[j] -= (lr * (mr[j] / c1)) / (Math.sqrt(vr[j] / c2) + EPS);
+        const row = m.W1[i], mr = m.m.W1[i], vr = m.vAdam.W1[i];
+        for (let j = 0; j < x.length; j++) {
+            const u = update(row[j], s.dPre1[i] * x[j], mr[j], vr[j]);
+            row[j] = u[0]; mr[j] = u[1]; vr[j] = u[2];
         }
-        const gb = (0, exports.clamp)(g, -5, 5);
-        m.m.b1[i] = B1 * m.m.b1[i] + (1 - B1) * gb;
-        m.vAdam.b1[i] = B2 * m.vAdam.b1[i] + (1 - B2) * gb * gb;
-        m.b1[i] -= (lr * (m.m.b1[i] / c1)) / (Math.sqrt(m.vAdam.b1[i] / c2) + EPS);
+        const u = update(m.b1[i], s.dPre1[i], m.m.b1[i], m.vAdam.b1[i]);
+        m.b1[i] = u[0]; m.m.b1[i] = u[1]; m.vAdam.b1[i] = u[2];
     }
+
     s.touched.length = 0;
     s.seen.fill(0);
     for (let p = 0; p < c; p++) {
         const id = ex.input[p] >= 0 && ex.input[p] < v ? ex.input[p] : 1;
-        if (!s.seen[id]) {
-            s.seen[id] = 1;
-            s.touched.push(id);
-        }
+        if (!s.seen[id]) { s.seen[id] = 1; s.touched.push(id); }
         const off = p * e;
-        for (let k = 0; k < e; k++)
-            s.embGrad[id * e + k] += s.dX[off + k];
+        for (let k = 0; k < e; k++) s.embGrad[id * e + k] += s.dX[off + k];
     }
     for (const id of s.touched) {
-        const wr = m.embeddings[id], mr = m.m.embeddings[id], vr = m.vAdam.embeddings[id], off = id * e;
+        const row = m.embeddings[id], mr = m.m.embeddings[id], vr = m.vAdam.embeddings[id], off = id * e;
         for (let k = 0; k < e; k++) {
-            const grad = (0, exports.clamp)(s.embGrad[off + k], -5, 5);
-            mr[k] = B1 * mr[k] + (1 - B1) * grad;
-            vr[k] = B2 * vr[k] + (1 - B2) * grad * grad;
-            wr[k] -= (lr * (mr[k] / c1)) / (Math.sqrt(vr[k] / c2) + EPS);
+            const u = update(row[k], s.embGrad[off + k], mr[k], vr[k]);
+            row[k] = u[0]; mr[k] = u[1]; vr[k] = u[2];
             s.embGrad[off + k] = 0;
         }
     }
@@ -4223,13 +4270,13 @@ function BrainTab({ lab }) {
     const c = lab.config;
     const [prompt, setPrompt] = (0, react_1.useState)(b?.settings?.systemPrompt || '');
     (0, react_1.useEffect)(() => { setPrompt(b?.settings?.systemPrompt || ''); }, [b]);
-    const est = (0, brain_1.paramCount)({ embeddingSize: c.embed, hiddenSize: c.hidden, contextSize: c.context }, 1200);
+    const est = (0, brain_1.paramCount)({ embeddingSize: c.embed, hiddenSize: c.hidden, contextSize: c.context, layerCount: 2, Wmid: true }, 1200);
     const guard = (fn) => () => {
         if (b && b.training.steps > 0 && !confirm('Текущий мозг в этой вкладке будет заменён. Скачай его заранее, если он нужен. Продолжить?'))
             return;
         fn();
     };
-    return ((0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-2", children: [(0, jsx_runtime_1.jsxs)("div", { className: "space-y-5", children: [(0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u0421\u043E\u0437\u0434\u0430\u0442\u044C \u043D\u043E\u0432\u044B\u0439 \u043C\u043E\u0437\u0433 \u0441 \u043D\u0443\u043B\u044F", subtitle: "\u0420\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u0434\u0430\u0436\u0435 \u0431\u0435\u0437 \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0430: \u0441\u043B\u043E\u0432\u0430\u0440\u044C \u0440\u0430\u0441\u0448\u0438\u0440\u0438\u0442\u0441\u044F \u043F\u0440\u0438 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0435 \u0434\u0430\u043D\u043D\u044B\u0445", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Sparkles, { className: "h-4 w-4" }), children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-4", children: [(0, jsx_runtime_1.jsx)(ui_1.Slider, { label: "Embedding (\u0440\u0430\u0437\u043C\u0435\u0440 \u0432\u0435\u043A\u0442\u043E\u0440\u0430 \u0442\u043E\u043A\u0435\u043D\u0430)", value: c.embed, min: 4, max: 48, onChange: (n) => lab.setConfig({ embed: n }) }), (0, jsx_runtime_1.jsx)(ui_1.Slider, { label: "Hidden (\u043D\u0435\u0439\u0440\u043E\u043D\u043E\u0432 \u0432 \u0441\u043A\u0440\u044B\u0442\u043E\u043C \u0441\u043B\u043E\u0435)", value: c.hidden, min: 8, max: 128, onChange: (n) => lab.setConfig({ hidden: n }) }), (0, jsx_runtime_1.jsx)(ui_1.Slider, { label: "\u041A\u043E\u043D\u0442\u0435\u043A\u0441\u0442 (\u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u043F\u0430\u043C\u044F\u0442\u0438)", value: c.context, min: 1, max: 12, onChange: (n) => lab.setConfig({ context: n }) }), (0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap items-center gap-2 rounded-xl bg-white/[0.04] p-3 text-xs text-slate-400", children: [(0, jsx_runtime_1.jsxs)(ui_1.Badge, { tone: "indigo", children: ["\u2248 ", (est / 1000).toFixed(0), "K \u043F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u043E\u0432"] }), (0, jsx_runtime_1.jsx)("span", { children: "\u043F\u0440\u0438 \u0441\u043B\u043E\u0432\u0430\u0440\u0435 1200 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u00B7 \u0431\u043E\u043B\u044C\u0448\u0435 hidden = \u0443\u043C\u043D\u0435\u0435, \u043D\u043E \u043C\u0435\u0434\u043B\u0435\u043D\u043D\u0435\u0435" })] }), (0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap gap-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BrainCircuit, { className: "h-4 w-4" }), onClick: guard(lab.createNew), children: "\u0421\u043E\u0437\u0434\u0430\u0442\u044C \u043D\u043E\u0432\u044B\u0439 \u043C\u043E\u0437\u0433" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Sparkles, { className: "h-4 w-4" }), onClick: guard(lab.quickStart), children: "\u0414\u0435\u043C\u043E: \u043C\u043E\u0437\u0433 + \u0434\u0430\u043D\u043D\u044B\u0435 + \u044D\u0442\u0430\u043B\u043E\u043D\u044B" })] }), (0, jsx_runtime_1.jsx)("p", { className: "text-[11px] leading-relaxed text-slate-500", children: "\u041D\u043E\u0432\u044B\u0439 \u043C\u043E\u0437\u0433 \u043D\u0435 \u043D\u0430\u0441\u043B\u0435\u0434\u0443\u0435\u0442 \u0432\u0435\u0441\u0430 \u0441\u0442\u0430\u0440\u043E\u0433\u043E. \u0420\u0435\u043A\u043E\u043C\u0435\u043D\u0434\u0430\u0446\u0438\u044F \u0434\u043B\u044F \u043D\u0430\u0447\u0430\u043B\u0430: Embedding 16, Hidden 48, \u041A\u043E\u043D\u0442\u0435\u043A\u0441\u0442 12." })] }) }), (0, jsx_runtime_1.jsxs)(ui_1.Card, { title: "\u0417\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044C \u0441\u0443\u0449\u0435\u0441\u0442\u0432\u0443\u044E\u0449\u0438\u0439 \u043C\u043E\u0437\u0433", subtitle: "JSON \u0444\u043E\u0440\u043C\u0430\u0442\u0430 ScratchAiLearnAddition.Brain v1 \u2014 \u0430\u0440\u0445\u0438\u0442\u0435\u043A\u0442\u0443\u0440\u0430 \u0438 \u0441\u043B\u043E\u0432\u0430\u0440\u044C \u0441\u043E\u0445\u0440\u0430\u043D\u044F\u044E\u0442\u0441\u044F", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Download, { className: "h-4 w-4 rotate-180" }), children: [(0, jsx_runtime_1.jsx)(ui_1.Dropzone, { accept: ".json,application/json", title: "\u041F\u0435\u0440\u0435\u0442\u0430\u0449\u0438 \u0444\u0430\u0439\u043B \u043C\u043E\u0437\u0433\u0430 \u0438\u043B\u0438 \u043D\u0430\u0436\u043C\u0438", hint: ".json \u00B7 \u0432\u0435\u0441\u0430 \u0438 \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435 Adam", onFile: (f) => lab.loadBrainFile(f) }), (0, jsx_runtime_1.jsx)("div", { className: "mt-3 flex flex-wrap gap-2", children: (0, jsx_runtime_1.jsxs)(ui_1.Button, { variant: "secondary", size: "sm", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.History, { className: "h-4 w-4" }), disabled: !lab.hasAutosave, onClick: lab.restoreAutosave, children: ["\u0412\u043E\u0441\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C \u0430\u0432\u0442\u043E\u0441\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u0438\u0435", lab.autosaveAt ? ' · ' + new Date(lab.autosaveAt).toLocaleString('ru-RU') : ''] }) })] })] }), (0, jsx_runtime_1.jsxs)("div", { className: "space-y-5", children: [(0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u0422\u0435\u043A\u0443\u0449\u0438\u0439 \u043C\u043E\u0437\u0433", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BrainCircuit, { className: "h-4 w-4" }), right: b ? (0, jsx_runtime_1.jsx)(ui_1.Badge, { tone: "green", children: "\u0437\u0430\u0433\u0440\u0443\u0436\u0435\u043D" }) : (0, jsx_runtime_1.jsx)(ui_1.Badge, { tone: "yellow", children: "\u043D\u0435\u0442 \u043C\u043E\u0437\u0433\u0430" }), children: b ? ((0, jsx_runtime_1.jsxs)("div", { className: "space-y-4", children: [(0, jsx_runtime_1.jsxs)("div", { className: "grid grid-cols-2 gap-3", children: [(0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u0422\u043E\u043A\u0435\u043D\u043E\u0432 \u0432 \u0441\u043B\u043E\u0432\u0430\u0440\u0435", value: b.vocab.length.toLocaleString('ru-RU'), sub: 'из 1 200 (' + Math.round((b.vocab.length / 1200) * 100) + '%)' }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u043E\u0432", value: (0, brain_1.paramCount)(b.model, b.vocab.length).toLocaleString('ru-RU') }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "Embedding / hidden", value: b.model.embeddingSize + ' / ' + b.model.hiddenSize }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u041A\u043E\u043D\u0442\u0435\u043A\u0441\u0442 \u00B7 \u0448\u0430\u0433\u043E\u0432", value: b.model.contextSize + ' · ' + Number(b.training.steps).toLocaleString('ru-RU') })] }), (0, jsx_runtime_1.jsx)("div", { className: "h-2 overflow-hidden rounded-full bg-white/[0.07]", children: (0, jsx_runtime_1.jsx)("div", { className: "h-full rounded-full bg-gradient-to-r from-indigo-400 to-fuchsia-400", style: { width: (b.vocab.length / 1200) * 100 + '%' } }) }), (0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap gap-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "success", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Save, { className: "h-4 w-4" }), onClick: lab.downloadBrain, children: "\u0421\u043A\u0430\u0447\u0430\u0442\u044C \u043C\u043E\u0437\u0433 JSON" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Download, { className: "h-4 w-4" }), disabled: !lab.bestInfo, onClick: lab.downloadBest, children: "\u041B\u0443\u0447\u0448\u0438\u0439 checkpoint" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Undo2, { className: "h-4 w-4" }), disabled: !lab.bestInfo, onClick: lab.restoreBest, children: "\u0412\u0435\u0440\u043D\u0443\u0442\u044C \u043B\u0443\u0447\u0448\u0438\u0435 \u0432\u0435\u0441\u0430" })] })] })) : ((0, jsx_runtime_1.jsx)("div", { className: "rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-400", children: "\u0421\u043E\u0437\u0434\u0430\u0439 \u043D\u043E\u0432\u044B\u0439 \u043C\u043E\u0437\u0433 \u0441\u043B\u0435\u0432\u0430 \u0438\u043B\u0438 \u0437\u0430\u0433\u0440\u0443\u0437\u0438 \u0433\u043E\u0442\u043E\u0432\u044B\u0439 \u0444\u0430\u0439\u043B." })) }), (0, jsx_runtime_1.jsxs)(ui_1.Card, { title: "\u0421\u0438\u0441\u0442\u0435\u043C\u043D\u044B\u0439 \u043F\u0440\u043E\u043C\u043F\u0442", subtitle: "\u0421\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442\u0441\u044F \u0432 settings.systemPrompt, \u043D\u0435 \u0441\u043C\u0435\u0448\u0438\u0432\u0430\u0435\u0442\u0441\u044F \u0441 \u0432\u0435\u0441\u0430\u043C\u0438", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.MessageSquareText, { className: "h-4 w-4" }), children: [(0, jsx_runtime_1.jsx)("textarea", { className: ui_1.inputCls + ' min-h-[110px] resize-y', placeholder: "\u0422\u044B \u0434\u0440\u0443\u0436\u0435\u043B\u044E\u0431\u043D\u044B\u0439 \u0441\u043E\u0431\u0435\u0441\u0435\u0434\u043D\u0438\u043A\u2026", value: prompt, onChange: (e) => setPrompt(e.target.value), disabled: !b }), (0, jsx_runtime_1.jsx)("div", { className: "mt-3", children: (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", disabled: !b, onClick: () => { lab.applyPrompt(prompt); lab.notify('Системный промпт применён', 'ok'); }, children: "\u041F\u0440\u0438\u043C\u0435\u043D\u0438\u0442\u044C" }) })] })] })] }));
+    return ((0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-2", children: [(0, jsx_runtime_1.jsxs)("div", { className: "space-y-5", children: [(0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u0421\u043E\u0437\u0434\u0430\u0442\u044C \u043D\u043E\u0432\u044B\u0439 \u043C\u043E\u0437\u0433 \u0441 \u043D\u0443\u043B\u044F", subtitle: "\u0420\u0430\u0431\u043E\u0442\u0430\u0435\u0442 \u0434\u0430\u0436\u0435 \u0431\u0435\u0437 \u0434\u0430\u0442\u0430\u0441\u0435\u0442\u0430: \u0441\u043B\u043E\u0432\u0430\u0440\u044C \u0440\u0430\u0441\u0448\u0438\u0440\u0438\u0442\u0441\u044F \u043F\u0440\u0438 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0435 \u0434\u0430\u043D\u043D\u044B\u0445", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Sparkles, { className: "h-4 w-4" }), children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-4", children: [(0, jsx_runtime_1.jsx)(ui_1.Slider, { label: "Embedding (\u0440\u0430\u0437\u043C\u0435\u0440 \u0432\u0435\u043A\u0442\u043E\u0440\u0430 \u0442\u043E\u043A\u0435\u043D\u0430)", value: c.embed, min: 4, max: 48, onChange: (n) => lab.setConfig({ embed: n }) }), (0, jsx_runtime_1.jsx)(ui_1.Slider, { label: "Hidden (нейронов в каждом из двух скрытых слоёв)", value: c.hidden, min: 8, max: 128, onChange: (n) => lab.setConfig({ hidden: n }) }), (0, jsx_runtime_1.jsx)(ui_1.Slider, { label: "\u041A\u043E\u043D\u0442\u0435\u043A\u0441\u0442 (\u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u043F\u0430\u043C\u044F\u0442\u0438)", value: c.context, min: 1, max: 12, onChange: (n) => lab.setConfig({ context: n }) }), (0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap items-center gap-2 rounded-xl bg-white/[0.04] p-3 text-xs text-slate-400", children: [(0, jsx_runtime_1.jsxs)(ui_1.Badge, { tone: "indigo", children: ["\u2248 ", (est / 1000).toFixed(0), "K \u043F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u043E\u0432"] }), (0, jsx_runtime_1.jsx)("span", { children: "\u043F\u0440\u0438 \u0441\u043B\u043E\u0432\u0430\u0440\u0435 1200 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u00B7 \u0431\u043E\u043B\u044C\u0448\u0435 hidden = \u0443\u043C\u043D\u0435\u0435, \u043D\u043E \u043C\u0435\u0434\u043B\u0435\u043D\u043D\u0435\u0435" })] }), (0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap gap-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BrainCircuit, { className: "h-4 w-4" }), onClick: guard(lab.createNew), children: "\u0421\u043E\u0437\u0434\u0430\u0442\u044C \u043D\u043E\u0432\u044B\u0439 \u043C\u043E\u0437\u0433" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Sparkles, { className: "h-4 w-4" }), onClick: guard(lab.quickStart), children: "\u0414\u0435\u043C\u043E: \u043C\u043E\u0437\u0433 + \u0434\u0430\u043D\u043D\u044B\u0435 + \u044D\u0442\u0430\u043B\u043E\u043D\u044B" })] }), (0, jsx_runtime_1.jsx)("p", { className: "text-[11px] leading-relaxed text-slate-500", children: "\u041D\u043E\u0432\u044B\u0439 \u043C\u043E\u0437\u0433 \u043D\u0435 \u043D\u0430\u0441\u043B\u0435\u0434\u0443\u0435\u0442 \u0432\u0435\u0441\u0430 \u0441\u0442\u0430\u0440\u043E\u0433\u043E. \u0420\u0435\u043A\u043E\u043C\u0435\u043D\u0434\u0430\u0446\u0438\u044F \u0434\u043B\u044F \u043D\u0430\u0447\u0430\u043B\u0430: Embedding 16, Hidden 48, \u041A\u043E\u043D\u0442\u0435\u043A\u0441\u0442 12." })] }) }), (0, jsx_runtime_1.jsxs)(ui_1.Card, { title: "\u0417\u0430\u0433\u0440\u0443\u0437\u0438\u0442\u044C \u0441\u0443\u0449\u0435\u0441\u0442\u0432\u0443\u044E\u0449\u0438\u0439 \u043C\u043E\u0437\u0433", subtitle: "JSON формата Brain v1/v2: старые мозги v1 остаются совместимыми, новые создаются с двумя скрытыми слоями", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Download, { className: "h-4 w-4 rotate-180" }), children: [(0, jsx_runtime_1.jsx)(ui_1.Dropzone, { accept: ".json,application/json", title: "\u041F\u0435\u0440\u0435\u0442\u0430\u0449\u0438 \u0444\u0430\u0439\u043B \u043C\u043E\u0437\u0433\u0430 \u0438\u043B\u0438 \u043D\u0430\u0436\u043C\u0438", hint: ".json \u00B7 \u0432\u0435\u0441\u0430 \u0438 \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435 Adam", onFile: (f) => lab.loadBrainFile(f) }), (0, jsx_runtime_1.jsx)("div", { className: "mt-3 flex flex-wrap gap-2", children: (0, jsx_runtime_1.jsxs)(ui_1.Button, { variant: "secondary", size: "sm", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.History, { className: "h-4 w-4" }), disabled: !lab.hasAutosave, onClick: lab.restoreAutosave, children: ["\u0412\u043E\u0441\u0441\u0442\u0430\u043D\u043E\u0432\u0438\u0442\u044C \u0430\u0432\u0442\u043E\u0441\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u0438\u0435", lab.autosaveAt ? ' · ' + new Date(lab.autosaveAt).toLocaleString('ru-RU') : ''] }) })] })] }), (0, jsx_runtime_1.jsxs)("div", { className: "space-y-5", children: [(0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u0422\u0435\u043A\u0443\u0449\u0438\u0439 \u043C\u043E\u0437\u0433", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BrainCircuit, { className: "h-4 w-4" }), right: b ? (0, jsx_runtime_1.jsx)(ui_1.Badge, { tone: "green", children: "\u0437\u0430\u0433\u0440\u0443\u0436\u0435\u043D" }) : (0, jsx_runtime_1.jsx)(ui_1.Badge, { tone: "yellow", children: "\u043D\u0435\u0442 \u043C\u043E\u0437\u0433\u0430" }), children: b ? ((0, jsx_runtime_1.jsxs)("div", { className: "space-y-4", children: [(0, jsx_runtime_1.jsxs)("div", { className: "grid grid-cols-2 gap-3", children: [(0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u0422\u043E\u043A\u0435\u043D\u043E\u0432 \u0432 \u0441\u043B\u043E\u0432\u0430\u0440\u0435", value: b.vocab.length.toLocaleString('ru-RU'), sub: 'из 1 200 (' + Math.round((b.vocab.length / 1200) * 100) + '%)' }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u043E\u0432", value: (0, brain_1.paramCount)(b.model, b.vocab.length).toLocaleString('ru-RU') }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "Embedding / hidden", value: b.model.embeddingSize + ' / ' + b.model.hiddenSize + ' ×' + (b.model.layerCount || 1) }), (0, jsx_runtime_1.jsx)(ui_1.Stat, { label: "\u041A\u043E\u043D\u0442\u0435\u043A\u0441\u0442 \u00B7 \u0448\u0430\u0433\u043E\u0432", value: b.model.contextSize + ' · ' + Number(b.training.steps).toLocaleString('ru-RU') })] }), (0, jsx_runtime_1.jsx)("div", { className: "h-2 overflow-hidden rounded-full bg-white/[0.07]", children: (0, jsx_runtime_1.jsx)("div", { className: "h-full rounded-full bg-gradient-to-r from-indigo-400 to-fuchsia-400", style: { width: (b.vocab.length / 1200) * 100 + '%' } }) }), (0, jsx_runtime_1.jsxs)("div", { className: "flex flex-wrap gap-2", children: [(0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "success", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Save, { className: "h-4 w-4" }), onClick: lab.downloadBrain, children: "\u0421\u043A\u0430\u0447\u0430\u0442\u044C \u043C\u043E\u0437\u0433 JSON" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Download, { className: "h-4 w-4" }), disabled: !lab.bestInfo, onClick: lab.downloadBest, children: "\u041B\u0443\u0447\u0448\u0438\u0439 checkpoint" }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Undo2, { className: "h-4 w-4" }), disabled: !lab.bestInfo, onClick: lab.restoreBest, children: "\u0412\u0435\u0440\u043D\u0443\u0442\u044C \u043B\u0443\u0447\u0448\u0438\u0435 \u0432\u0435\u0441\u0430" })] })] })) : ((0, jsx_runtime_1.jsx)("div", { className: "rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-slate-400", children: "\u0421\u043E\u0437\u0434\u0430\u0439 \u043D\u043E\u0432\u044B\u0439 \u043C\u043E\u0437\u0433 \u0441\u043B\u0435\u0432\u0430 \u0438\u043B\u0438 \u0437\u0430\u0433\u0440\u0443\u0437\u0438 \u0433\u043E\u0442\u043E\u0432\u044B\u0439 \u0444\u0430\u0439\u043B." })) }), (0, jsx_runtime_1.jsxs)(ui_1.Card, { title: "\u0421\u0438\u0441\u0442\u0435\u043C\u043D\u044B\u0439 \u043F\u0440\u043E\u043C\u043F\u0442", subtitle: "\u0421\u043E\u0445\u0440\u0430\u043D\u044F\u0435\u0442\u0441\u044F \u0432 settings.systemPrompt, \u043D\u0435 \u0441\u043C\u0435\u0448\u0438\u0432\u0430\u0435\u0442\u0441\u044F \u0441 \u0432\u0435\u0441\u0430\u043C\u0438", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.MessageSquareText, { className: "h-4 w-4" }), children: [(0, jsx_runtime_1.jsx)("textarea", { className: ui_1.inputCls + ' min-h-[110px] resize-y', placeholder: "\u0422\u044B \u0434\u0440\u0443\u0436\u0435\u043B\u044E\u0431\u043D\u044B\u0439 \u0441\u043E\u0431\u0435\u0441\u0435\u0434\u043D\u0438\u043A\u2026", value: prompt, onChange: (e) => setPrompt(e.target.value), disabled: !b }), (0, jsx_runtime_1.jsx)("div", { className: "mt-3", children: (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "secondary", disabled: !b, onClick: () => { lab.applyPrompt(prompt); lab.notify('Системный промпт применён', 'ok'); }, children: "\u041F\u0440\u0438\u043C\u0435\u043D\u0438\u0442\u044C" }) })] })] })] }));
 }
 
 },
