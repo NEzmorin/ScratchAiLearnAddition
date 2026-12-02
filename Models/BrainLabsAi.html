@@ -2792,7 +2792,7 @@ function paramCount(m, vocab) {
         const keys = ['embeddings', 'positionEmbeddings', 'Wq', 'Wk', 'Wv', 'Wo', 'Wff1', 'bff1', 'Wff2', 'bff2', 'Wout', 'bout'];
         if (Array.isArray(m.embeddings)) return keys.reduce((sum, key) => sum + (m[key] || []).reduce((n, row) => n + (Array.isArray(row) ? row.length : 1), 0), 0);
         const e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
-        return vocab * e + c * e + 4 * e * e + 2 * e * h + h + 2 * e + vocab * e + vocab;
+        return 2 * vocab * e + c * e + 4 * e * e + 2 * e * h + h + e + vocab;
     }
     const e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     return vocab * e + h * c * e + h + (m.Wmid ? h * h + h : 0) + vocab * h + vocab;
