@@ -65,3 +65,8 @@ The extension is independent of any chat interface or specific AI brand. It load
 
 ## License
 MIT
+
+
+## Text understanding prototype
+
+The browser Brain Lab includes an inspectable rule-based analyzer for negation, intent, sentiment cues, possible sarcasm, colloquial language and salient words. It is an experimental preprocessing/diagnostic layer, not a trained classifier, and it does not modify generated responses yet. See [Models/README.md](Models/README.md) for its current limits.
