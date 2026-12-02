@@ -38,6 +38,10 @@ Universal trainable language-model extension for TurboWarp.
 
 This is a small educational neural language model, not a modern large language model. A low training loss does not guarantee coherent answers or generalization. Generation quality depends heavily on corpus size, diversity, vocabulary and model capacity.
 
+## Experimental thinking mode
+
+The standalone browser trainer includes a Chat mode called **Размышление**. It samples several short candidate continuations, ranks them using the model's token likelihood and repetition/length heuristics, then generates and ranks two final drafts conditioned on the selected candidate. This is an experimental multi-pass decoding feature, not a trained reasoning model or a semantic fact-checker. The current Brain v2 context window remains at most 12 tokens.
+
 ## Brain format
 JSON format identifier: `ScratchAiLearnAddition.Brain`.
 - Version 1: legacy single-hidden-layer architecture.
