@@ -4346,8 +4346,8 @@ function useLab() {
             else if (score !== null)
                 improved = score > (best?.score ?? -1) + 0.005;
             if (improved) {
-                bestRef.current = { json: JSON.stringify(brain), val: valL, score, step: startSteps + done };
-                setBestInfo({ val: valL, score, step: startSteps + done });
+                bestRef.current = { json: JSON.stringify(brain), val: valL, score, step: startSteps + updates };
+                setBestInfo({ val: valL, score, step: startSteps + updates });
                 if (mode !== 'manual')
                     (0, storage_1.writeAutosave)(bestRef.current.json).then(() => { setHasAutosave(true); setAutosaveAt(Date.now()); }).catch((e) => log('Автосохранение: ' + e.message, 'warn'));
             }
