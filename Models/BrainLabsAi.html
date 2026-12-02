@@ -3065,8 +3065,7 @@ function trainStep(b, ex, lr, s) {
     for (const id of s.touched) {
         const row = m.embeddings[id], mr = m.m.embeddings[id], vr = m.vAdam.embeddings[id], off = id * e;
         for (let k = 0; k < e; k++) {
-            const u = update(row[k], s.embGrad[off + k], mr[k], vr[k]);
-            row[k] = u[0]; mr[k] = u[1]; vr[k] = u[2];
+            row[k] = update(row[k], s.embGrad[off + k], mr, vr, k);
             s.embGrad[off + k] = 0;
         }
     }
