@@ -9,7 +9,7 @@ Open `BrainLabsAi.html` in a modern browser. It has no build step and no externa
 ## Workflow
 
 1. You can import the CSV/TSV/JSON dialogue file **before or after** loading a brain. The file picker and JSON import are available immediately.
-2. Either load a brain JSON exported by the AI Trainer extension (`ScratchAiLearnAddition.Brain`, version 1 or 2), or import dialogs and click **Создать новый мозг с нуля**. The fresh brain initializes a new vocabulary from the imported dialogue corpus and random model weights; it does not reuse NON’S v0.2 weights. New brains use two tanh hidden layers and export Brain v2. Existing Brain v1 files remain supported.
+2. Either load a brain JSON exported by the AI Trainer extension (`ScratchAiLearnAddition.Brain`, version 1 or 2), or import dialogs and click **Создать новый мозг с нуля**. The fresh brain initializes a new vocabulary from the imported dialogue corpus and random model weights; it does not reuse NON’S v0.2 weights. New brains use the experimental one-head causal Transformer and export Brain v3. Existing Brain v1/v2 files remain supported.
 3. Get dialogue pairs:
    - Recommended starter source: [Tiny-Russian-Dialogs on Hugging Face](https://huggingface.co/datasets/Fmluder/Tiny-Russian-Dialogs). Its card describes 125,000 Russian synthetic `q`/ `a` pairs and marks the dataset CC0-1.0.
    - Open the dataset page, choose **Files and versions**, and download the CSV file.
@@ -37,7 +37,7 @@ The importer normalizes records into three types:
 
 `weight` is clamped to 0.25–5. CSV accepts `type`, `text`, `q`, `a`, `category`, and `weight` columns; the existing Tiny-Russian-Dialogs `q,a` file is treated as Q&A. A small reviewed smoke-test corpus is available at `DataBase/Nons-Mixed-Starter.json` (40 records: 18 text, 18 Q&A, 4 edge cases). It is only a format/demo seed, not enough data for a useful model.
 
-The current network predicts the next token in a sequence and uses two tanh hidden layers for newly created Brain v2 models. Standalone `text` records therefore teach continuation patterns, while Q&A and edge records teach assistant responses conditioned on a user message. This does not add semantic labels or a dedicated classification head.
+The model predicts the next token in a sequence. New Brain v3 models use a compact causal self-attention block; older Brain v1/v2 models retain their original MLP architecture. Standalone `text` records teach continuation patterns, while Q&A and edge records teach assistant responses conditioned on a user message. The separate text analyzer is rule-based and is not a trained classification head.
 
 ## Experimental response modes
 
@@ -53,7 +53,7 @@ This is candidate generation and reranking, not a trained semantic critic or a g
 - The vocabulary is capped at 1,200 tokens. For a loaded brain, new embedding and output rows are initialized while old weights and optimizer state are preserved; a fresh brain builds its vocabulary before random initialization.
 - Dialogue training uses the `<assistant>` marker and predicts assistant-side tokens, matching `prepareDialogs`. The current browser trainer still accepts dialogue pairs, not a separate raw-sentence corpus; a 45% standalone-sentence / 45% Q&A / 10% edge-case mixture needs a prepared, labelled dataset before it can be trained as requested.
 - Validation is split by whole dialogue pairs, not by token examples. Small datasets (<10 pairs) have no held-out validation split.
-- This is still a small next-token MLP, not a Transformer. Brain v2 adds a second tanh hidden layer; it does not add attention or long-range memory and cannot guarantee coherent conversation.
+- Brain v3 is a small experimental Transformer, not a modern large language model. It currently has one attention head and one attention/FFN block, with a context window capped at 32 tokens. It is still limited by the small vocabulary, model capacity and training corpus, so it cannot guarantee coherent conversation.
 - The browser trainer is CPU-only and multi-worker. The TurboWarp extension's own `train model` block remains a separate sequential training path.
 - The system prompt is stored in `settings.systemPrompt`. The current model has a very short context window, so the prompt can only influence generation to the extent its tokens fit and exist in the vocabulary.
 - Always keep an untouched backup of the original brain before training.
@@ -78,3 +78,6 @@ New brains are created as **Brain v3**, a compact decoder-style network with one
 Brain v3 has its own JSON format version and Adam state. Existing Brain v1/v2 files remain loadable and keep their original MLP forward/training paths. Vocabulary expansion initializes new token embeddings and output-head weights for every architecture. Brain v3 currently uses the sequential CPU trainer with cooperative browser yields; the existing Web Worker kernel remains for v1/v2 only. The worker-count setting does not parallelize v3 yet.
 
 Transformer v3 has not yet been ported to the TurboWarp/Scratch extension. It can be created, trained, evaluated, generated from and exported as Brain v3 JSON by the browser trainer. Runtime compatibility and the future Scratch 3.0 port are separate tasks; do not load Brain v3 into the extension until that work is completed.
+
+
+The parameter-count estimate in the Brain tab counts the Transformer matrices and vectors when a new Brain v3 is selected. Legacy MLP counts remain supported for loaded Brain v1/v2 models.
