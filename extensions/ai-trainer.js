@@ -392,15 +392,17 @@
       const v = this.vocab.length;
       const inputSize = this.contextSize * e;
       const model = {
-        version: 1, contextSize: this.contextSize, embeddingSize: e, hiddenSize: h, vocabSize: v,
+        version: 2, layerCount: 2, contextSize: this.contextSize, embeddingSize: e, hiddenSize: h, vocabSize: v,
         embeddings: Array.from({ length: v }, () => Array.from({ length: e }, () => rand(0.08))),
         W1: Array.from({ length: h }, () => Array.from({ length: inputSize }, () => rand(Math.sqrt(2 / inputSize)))),
         b1: new Array(h).fill(0),
+        Wmid: Array.from({ length: h }, () => Array.from({ length: h }, () => rand(Math.sqrt(2 / h)))),
+        bmid: new Array(h).fill(0),
         W2: Array.from({ length: v }, () => Array.from({ length: h }, () => rand(Math.sqrt(2 / h)))),
         b2: new Array(v).fill(0),
         m: {}, vAdam: {}, t: 0
       };
-      for (const key of ["embeddings", "W1", "b1", "W2", "b2"]) {
+      for (const key of ["embeddings", "W1", "b1", "Wmid", "bmid", "W2", "b2"]) {
         model.m[key] = model[key].map(row => Array.isArray(row) ? row.map(() => 0) : 0);
         model.vAdam[key] = model[key].map(row => Array.isArray(row) ? row.map(() => 0) : 0);
       }
@@ -427,13 +429,23 @@
         for (let j = 0; j < x.length; j++) z += m.W1[i][j] * x[j];
         hidden[i] = Math.tanh(z);
       }
+      let hidden2 = null;
+      if (m.Wmid) {
+        hidden2 = new Array(h);
+        for (let i = 0; i < h; i++) {
+          let z = m.bmid[i];
+          for (let j = 0; j < h; j++) z += m.Wmid[i][j] * hidden[j];
+          hidden2[i] = Math.tanh(z);
+        }
+      }
+      const outputHidden = hidden2 || hidden;
       const logits = new Array(m.vocabSize);
       for (let i = 0; i < m.vocabSize; i++) {
         let z = m.b2[i];
-        for (let j = 0; j < h; j++) z += m.W2[i][j] * hidden[j];
+        for (let j = 0; j < h; j++) z += m.W2[i][j] * outputHidden[j];
         logits[i] = z;
       }
-      return { x, hidden, probs: softmax(logits) };
+      return { x, hidden, hidden2, outputHidden, probs: softmax(logits) };
     }
 
     trainOne(example, lr) {
@@ -444,14 +456,28 @@
       const dLogits = probs.slice();
       dLogits[example.target] -= 1;
 
+      const outputHidden = f.outputHidden || f.hidden;
       const dW2 = Array.from({ length: v }, () => new Array(h).fill(0));
       const db2 = dLogits.slice();
       const dHidden = new Array(h).fill(0);
       for (let i = 0; i < v; i++) for (let j = 0; j < h; j++) {
-        dW2[i][j] = dLogits[i] * f.hidden[j];
+        dW2[i][j] = dLogits[i] * outputHidden[j];
         dHidden[j] += m.W2[i][j] * dLogits[i];
       }
-      const dPre = dHidden.map((g, i) => g * (1 - f.hidden[i] * f.hidden[i]));
+
+      let dWmid = null, dbmid = null, dHidden1 = dHidden;
+      if (m.Wmid) {
+        const dMidPre = dHidden.map((g, i) => g * (1 - f.hidden2[i] * f.hidden2[i]));
+        dWmid = Array.from({ length: h }, () => new Array(h).fill(0));
+        dbmid = dMidPre.slice();
+        dHidden1 = new Array(h).fill(0);
+        for (let i = 0; i < h; i++) for (let j = 0; j < h; j++) {
+          dWmid[i][j] = dMidPre[i] * f.hidden[j];
+          dHidden1[j] += m.Wmid[i][j] * dMidPre[i];
+        }
+      }
+
+      const dPre = dHidden1.map((g, i) => g * (1 - f.hidden[i] * f.hidden[i]));
       const dW1 = Array.from({ length: h }, () => new Array(f.x.length).fill(0));
       const db1 = dPre.slice();
       const dX = new Array(f.x.length).fill(0);
@@ -465,7 +491,7 @@
         for (let k = 0; k < e; k++) dEmb[id][k] += dX[p * e + k];
       }
 
-      const grads = { embeddings: dEmb, W1: dW1, b1: db1, W2: dW2, b2: db2 };
+      const grads = { embeddings: dEmb, W1: dW1, b1: db1, ...(dWmid ? { Wmid: dWmid, bmid: dbmid } : {}), W2: dW2, b2: db2 };
       m.t++;
       const b1corr = 1 - Math.pow(this.beta1, m.t);
       const b2corr = 1 - Math.pow(this.beta2, m.t);
@@ -658,7 +684,7 @@
       if (!this.model) return "";
       return JSON.stringify({
         format: "ScratchAiLearnAddition.Brain",
-        formatVersion: 1,
+        formatVersion: this.model.Wmid ? 2 : 1,
         vocab: this.vocab,
         contextSize: this.contextSize,
         model: this.model,
@@ -670,7 +696,8 @@
     loadBrain(args) {
       try {
         const data = JSON.parse(String(args.JSON || "{}"));
-        if (data.format !== "ScratchAiLearnAddition.Brain" || data.formatVersion !== 1) throw new Error("Неподдерживаемый формат мозга");
+        if (data.format !== "ScratchAiLearnAddition.Brain" || ![1, 2].includes(Number(data.formatVersion))) throw new Error("Неподдерживаемый формат мозга");
+        if (Number(data.formatVersion) === 2 && (!data.model || data.model.layerCount !== 2 || !Array.isArray(data.model.Wmid) || !Array.isArray(data.model.bmid))) throw new Error("Некорректная структура второго скрытого слоя");
         if (!Array.isArray(data.vocab) || !data.model) throw new Error("В файле отсутствуют словарь или веса");
         const m = data.model;
         if (m.vocabSize !== data.vocab.length || !Array.isArray(m.embeddings) || !Array.isArray(m.W1) || !Array.isArray(m.W2)) throw new Error("Повреждённая структура весов");
