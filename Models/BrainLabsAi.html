@@ -3082,10 +3082,10 @@ self.onmessage = function (event) {
   const id = data.id;
   try {
     const meta = data.meta;
-    const w = new Float64Array(data.weightsBuffer);
+    const w = new Float32Array(data.weightsBuffer);
     const inputs = new Int32Array(data.inputsBuffer);
     const targets = new Int32Array(data.targetsBuffer);
-    const g = new Float64Array(meta.total);
+    const g = new Float32Array(meta.total);
     const v = meta.vocabSize, e = meta.embeddingSize, h = meta.hiddenSize, c = meta.contextSize;
     const inputSize = c * e, mid = !!meta.hasMid, off = meta.offsets;
     const x = new Float64Array(inputSize), h1 = new Float64Array(h);
@@ -3208,7 +3208,7 @@ function cpuParameterLayout(model) {
     };
 }
 function cpuPackParameters(model, layout) {
-    const packed = new Float64Array(layout.meta.total);
+    const packed = new Float32Array(layout.meta.total);
     let cursor = 0;
     const copy = (value) => {
         if (Array.isArray(value[0])) {
@@ -3295,6 +3295,8 @@ function createCpuWorkerPool(brain, requestedWorkers = 0) {
     });
     return {
         workers: count,
+        logicalCores,
+        reservedCores: Math.max(1, logicalCores - count),
         async runBatch(examples, lr) {
             if (closed) throw new Error('CPU worker pool уже закрыт');
             if (!examples.length) return { loss: 0, count: 0, updates: 0 };
@@ -3619,6 +3621,7 @@ const demo_1 = require("./demo");
 const storage_1 = require("./storage");
 exports.DEFAULT_CONFIG = {
     embed: 16, hidden: 48, context: 12,
+    cpuWorkers: 0, cpuBatchPerWorker: 8,
     maxSteps: 2000000, minutes: 20, lr: 0.003, evalEvery: 500, patience: 8, patienceEnabled: true, minDelta: 0.001,
     targetScore: 0.85, passThreshold: 0.6, drill: true, drillProb: 0.2, adaptiveLR: true,
     temperature: 0.7, topK: 20, repPenalty: 1.15, dialogLimit: 10000,
