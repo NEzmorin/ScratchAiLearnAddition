@@ -2566,7 +2566,7 @@ exports.FORMAT = 'ScratchAiLearnAddition.Brain';
 exports.MAX_VOCAB = 1200;
 exports.MAX_HIDDEN = 128;
 exports.MAX_EMBED = 48;
-exports.MAX_CTX = 12;
+exports.MAX_CTX = 32;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 exports.clamp = clamp;
 let idCounter = 0;
@@ -2734,26 +2734,40 @@ function assertShape(value, rows, cols, name) {
 }
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function validateBrain(data) {
-    if (!data || data.format !== exports.FORMAT || ![1, 2].includes(Number(data.formatVersion)))
-        throw new Error('Нужен JSON формата ScratchAiLearnAddition.Brain, версия 1 или 2');
+    const formatVersion = Number(data?.formatVersion);
+    if (!data || data.format !== exports.FORMAT || ![1, 2, 3].includes(formatVersion))
+        throw new Error('Нужен JSON формата ScratchAiLearnAddition.Brain, версия 1, 2 или 3');
     if (!Array.isArray(data.vocab) || !data.model)
         throw new Error('В файле нет словаря или модели');
     const m = data.model, v = data.vocab.length, e = Number(m.embeddingSize), h = Number(m.hiddenSize), c = Number(m.contextSize);
     if (!v || m.vocabSize !== v || !Number.isInteger(e) || !Number.isInteger(h) || !Number.isInteger(c) || c < 1 || c > exports.MAX_CTX || e < 1 || h < 1)
         throw new Error('Некорректные размеры модели');
     assertShape(m.embeddings, v, e, 'embeddings');
-    assertShape(m.W1, h, c * e, 'W1');
-    assertShape(m.W2, v, h, 'W2');
-    if (!Array.isArray(m.b1) || m.b1.length !== h || !Array.isArray(m.b2) || m.b2.length !== v)
-        throw new Error('Некорректные bias-массивы');
-    if (Number(data.formatVersion) === 2) {
-        if (m.layerCount !== 2) throw new Error('Brain v2 должен содержать два скрытых слоя');
-        assertShape(m.Wmid, h, h, 'Wmid');
-        if (!Array.isArray(m.bmid) || m.bmid.length !== h) throw new Error('Некорректный bias второго скрытого слоя');
+    if (formatVersion === 3) {
+        if (m.architecture !== 'transformer-causal-1h-v1' || m.heads !== 1)
+            throw new Error('Неизвестная архитектура Transformer Brain v3');
+        assertShape(m.positionEmbeddings, c, e, 'positionEmbeddings');
+        for (const key of ['Wq', 'Wk', 'Wv', 'Wo']) assertShape(m[key], e, e, key);
+        assertShape(m.Wff1, e, h, 'Wff1');
+        assertShape(m.Wff2, h, e, 'Wff2');
+        assertShape(m.Wout, e, v, 'Wout');
+        for (const [key, size] of [['bff1', h], ['bff2', e], ['bout', v]]) {
+            if (!Array.isArray(m[key]) || m[key].length !== size) throw new Error('Некорректный вектор: ' + key);
+        }
+    } else {
+        assertShape(m.W1, h, c * e, 'W1');
+        assertShape(m.W2, v, h, 'W2');
+        if (!Array.isArray(m.b1) || m.b1.length !== h || !Array.isArray(m.b2) || m.b2.length !== v)
+            throw new Error('Некорректные bias-массивы');
+        if (formatVersion === 2) {
+            if (m.layerCount !== 2) throw new Error('Brain v2 должен содержать два скрытых слоя');
+            assertShape(m.Wmid, h, h, 'Wmid');
+            if (!Array.isArray(m.bmid) || m.bmid.length !== h) throw new Error('Некорректный bias второго слоя');
+        }
     }
     if (!m.m || !m.vAdam)
         throw new Error('В мозге нет состояния Adam (m/vAdam). Нельзя безопасно продолжить обучение.');
-    const optimizerKeys = ['embeddings', 'W1', 'b1', ...(m.Wmid ? ['Wmid', 'bmid'] : []), 'W2', 'b2'];
+    const optimizerKeys = Object.keys(m).filter((key) => Array.isArray(m[key]));
     for (const key of optimizerKeys) {
         const p = m[key], mm = m.m[key], vv = m.vAdam[key];
         if (!Array.isArray(mm) || !Array.isArray(vv) || mm.length !== p.length || vv.length !== p.length)
@@ -2762,9 +2776,9 @@ function validateBrain(data) {
             if (Array.isArray(p[i])) {
                 if (!Array.isArray(mm[i]) || !Array.isArray(vv[i]) || mm[i].length !== p[i].length || vv[i].length !== p[i].length)
                     throw new Error('Неверные размеры Adam: ' + key);
-            }
-            else if (typeof mm[i] !== 'number' || typeof vv[i] !== 'number')
+            } else if (typeof mm[i] !== 'number' || typeof vv[i] !== 'number') {
                 throw new Error('Неверные значения Adam: ' + key);
+            }
         }
     }
     if (v > exports.MAX_VOCAB || h > exports.MAX_HIDDEN || e > exports.MAX_EMBED)
@@ -2774,21 +2788,20 @@ function validateBrain(data) {
     return data;
 }
 function paramCount(m, vocab) {
+    if (m.architecture === 'transformer-causal-1h-v1') {
+        const keys = ['embeddings', 'positionEmbeddings', 'Wq', 'Wk', 'Wv', 'Wo', 'Wff1', 'bff1', 'Wff2', 'bff2', 'Wout', 'bout'];
+        return keys.reduce((sum, key) => sum + (m[key] || []).reduce((n, row) => n + (Array.isArray(row) ? row.length : 1), 0), 0);
+    }
     const e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     return vocab * e + h * c * e + h + (m.Wmid ? h * h + h : 0) + vocab * h + vocab;
 }
-const zerosLike = (p) => ({
-    embeddings: p.embeddings.map((r) => r.map(() => 0)),
-    W1: p.W1.map((r) => r.map(() => 0)),
-    b1: p.b1.map(() => 0),
-    ...(p.Wmid ? { Wmid: p.Wmid.map((r) => r.map(() => 0)), bmid: p.bmid.map(() => 0) } : {}),
-    W2: p.W2.map((r) => r.map(() => 0)),
-    b2: p.b2.map(() => 0),
-});
+const zerosLike = (p) => Object.fromEntries(Object.entries(p)
+    .filter(([, value]) => Array.isArray(value))
+    .map(([key, value]) => [key, value.map((row) => Array.isArray(row) ? row.map(() => 0) : 0)]));
 function createBrain(texts, e, h, c) {
     e = (0, exports.clamp)(Math.floor(e) || 16, 4, exports.MAX_EMBED);
     h = (0, exports.clamp)(Math.floor(h) || 48, 8, exports.MAX_HIDDEN);
-    c = (0, exports.clamp)(Math.floor(c) || 12, 1, exports.MAX_CTX);
+    c = (0, exports.clamp)(Math.floor(c) || 24, 4, exports.MAX_CTX);
     const counts = new Map();
     for (const t of texts)
         for (const tok of (0, exports.tokenize)(t))
@@ -2797,30 +2810,32 @@ function createBrain(texts, e, h, c) {
     const known = new Set(vocab);
     const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru'));
     for (const [tok] of sorted) {
-        if (!known.has(tok)) {
-            vocab.push(tok);
-            known.add(tok);
-        }
-        if (vocab.length >= exports.MAX_VOCAB)
-            break;
+        if (!known.has(tok)) { vocab.push(tok); known.add(tok); }
+        if (vocab.length >= exports.MAX_VOCAB) break;
     }
-    const v = vocab.length, inp = c * e;
-    const rnd = (scale) => (Math.random() * 2 - 1) * scale;
+    const v = vocab.length, rnd = (scale) => (Math.random() * 2 - 1) * scale;
+    const matrix = (rows, cols, scale) => Array.from({ length: rows }, () => Array.from({ length: cols }, () => rnd(scale)));
     const base = {
-        embeddings: Array.from({ length: v }, () => Array.from({ length: e }, () => rnd(0.08))),
-        W1: Array.from({ length: h }, () => Array.from({ length: inp }, () => rnd(Math.sqrt(2 / inp)))),
-        b1: new Array(h).fill(0),
-        Wmid: Array.from({ length: h }, () => Array.from({ length: h }, () => rnd(Math.sqrt(2 / h)))),
-        bmid: new Array(h).fill(0),
-        W2: Array.from({ length: v }, () => Array.from({ length: h }, () => rnd(Math.sqrt(2 / h)))),
-        b2: new Array(v).fill(0),
+        embeddings: matrix(v, e, 0.08),
+        positionEmbeddings: matrix(c, e, 0.02),
+        Wq: matrix(e, e, Math.sqrt(1 / e)),
+        Wk: matrix(e, e, Math.sqrt(1 / e)),
+        Wv: matrix(e, e, Math.sqrt(1 / e)),
+        Wo: matrix(e, e, Math.sqrt(1 / e)),
+        Wff1: matrix(e, h, Math.sqrt(2 / e)),
+        bff1: new Array(h).fill(0),
+        Wff2: matrix(h, e, Math.sqrt(2 / h)),
+        bff2: new Array(e).fill(0),
+        Wout: matrix(e, v, Math.sqrt(2 / e)),
+        bout: new Array(v).fill(0),
     };
     const model = {
-        version: 2, layerCount: 2, contextSize: c, embeddingSize: e, hiddenSize: h, vocabSize: v,
+        version: 3, architecture: 'transformer-causal-1h-v1', heads: 1,
+        layerCount: 1, contextSize: c, embeddingSize: e, hiddenSize: h, vocabSize: v,
         ...base, m: zerosLike(base), vAdam: zerosLike(base), t: 0,
     };
     return {
-        format: exports.FORMAT, formatVersion: 2, vocab, contextSize: c, model,
+        format: exports.FORMAT, formatVersion: 3, vocab, contextSize: c, model,
         training: { steps: 0, loss: 0, trainLoss: 0, validationLoss: 0, learningRate: 0.001 },
         settings: { systemPrompt: '' },
     };
@@ -2841,6 +2856,29 @@ function extendVocab(brain, texts) {
     const room = Math.max(0, exports.MAX_VOCAB - brain.vocab.length);
     const additions = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru')).slice(0, room);
     const e = m.embeddingSize, h = m.hiddenSize;
+    if (m.architecture === 'transformer-causal-1h-v1') {
+        for (const [tok] of additions) {
+            brain.vocab.push(tok);
+            m.embeddings.push(Array.from({ length: e }, () => (Math.random() * 2 - 1) * 0.08));
+            m.m.embeddings.push(new Array(e).fill(0));
+            m.vAdam.embeddings.push(new Array(e).fill(0));
+            for (let k = 0; k < e; k++) {
+                m.Wout[k].push((Math.random() * 2 - 1) * Math.sqrt(2 / e));
+                m.m.Wout[k].push(0);
+                m.vAdam.Wout[k].push(0);
+            }
+            m.bout.push(0);
+            m.m.bout.push(0);
+            m.vAdam.bout.push(0);
+        }
+        m.vocabSize = brain.vocab.length;
+        if (additions.length) {
+            brain.training.loss = 0;
+            brain.training.trainLoss = 0;
+            brain.training.validationLoss = 0;
+        }
+        return { added: additions.length, remaining: counts.size - additions.length, total: brain.vocab.length };
+    }
     for (const [tok] of additions) {
         brain.vocab.push(tok);
         m.embeddings.push(Array.from({ length: e }, () => (Math.random() * 2 - 1) * 0.08));
@@ -3074,24 +3112,100 @@ function makeCursor(groups) {
 }
 function makeScratch(b) {
     const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+    if (m.architecture === 'transformer-causal-1h-v1') {
+        return {
+            x: new Float64Array(c * e), q: new Float64Array(e),
+            k: new Float64Array(c * e), values: new Float64Array(c * e),
+            scores: new Float64Array(c), att: new Float64Array(c),
+            context: new Float64Array(e), attOut: new Float64Array(e),
+            hidden: new Float64Array(e), ff1: new Float64Array(h),
+            ff2: new Float64Array(e), final: new Float64Array(e),
+            logits: new Float64Array(v), probs: new Float64Array(v),
+            dLogits: new Float64Array(v), dFinal: new Float64Array(e),
+            dPreFinal: new Float64Array(e), dHidden: new Float64Array(e),
+            dPreHidden: new Float64Array(e), dFF1: new Float64Array(h),
+            dPreFF1: new Float64Array(h), dContext: new Float64Array(e),
+            dAttOut: new Float64Array(e), dQ: new Float64Array(e),
+            dK: new Float64Array(c * e), dV: new Float64Array(c * e),
+            dX: new Float64Array(c * e), grad: zerosLike(m),
+        };
+    }
     return {
-        x: new Float64Array(c * e),
-        hidden: new Float64Array(h),
-        hidden2: new Float64Array(h),
-        logits: new Float64Array(v),
-        probs: new Float64Array(v),
-        dLogits: new Float64Array(v),
-        dHidden: new Float64Array(h),
-        dHidden1: new Float64Array(h),
-        dPre1: new Float64Array(h),
-        dPre2: new Float64Array(h),
-        dX: new Float64Array(c * e),
-        embGrad: new Float64Array(v * e),
-        seen: new Uint8Array(v),
-        touched: [],
+        x: new Float64Array(c * e), hidden: new Float64Array(h), hidden2: new Float64Array(h),
+        logits: new Float64Array(v), probs: new Float64Array(v), dLogits: new Float64Array(v),
+        dHidden: new Float64Array(h), dHidden1: new Float64Array(h), dPre1: new Float64Array(h),
+        dPre2: new Float64Array(h), dX: new Float64Array(c * e),
+        embGrad: new Float64Array(v * e), seen: new Uint8Array(v), touched: [],
     };
 }
+function forwardTransformer(m, input, s) {
+    const v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+    const invScale = 1 / Math.sqrt(e), last = c - 1, lastOff = last * e;
+    const x = s.x, q = s.q, active = [];
+    for (let p = 0; p < c; p++) {
+        const raw = input[p], id = raw >= 0 && raw < v ? raw : 1;
+        const emb = m.embeddings[id], pos = m.positionEmbeddings[p], off = p * e;
+        for (let j = 0; j < e; j++) x[off + j] = emb[j] + pos[j];
+        if (id !== 0) active.push(p);
+    }
+    if (!active.length) active.push(last);
+    q.fill(0);
+    for (let out = 0; out < e; out++)
+        for (let j = 0; j < e; j++) q[out] += x[lastOff + j] * m.Wq[j][out];
+    let maxScore = -Infinity;
+    s.att.fill(0);
+    for (const p of active) {
+        const off = p * e;
+        let score = 0;
+        for (let out = 0; out < e; out++) {
+            let key = 0, value = 0;
+            for (let j = 0; j < e; j++) {
+                key += x[off + j] * m.Wk[j][out];
+                value += x[off + j] * m.Wv[j][out];
+            }
+            s.k[off + out] = key;
+            s.values[off + out] = value;
+            score += q[out] * key;
+        }
+        s.scores[p] = score * invScale;
+        if (s.scores[p] > maxScore) maxScore = s.scores[p];
+    }
+    let denom = 0;
+    for (const p of active) { s.att[p] = Math.exp((0, exports.clamp)(s.scores[p] - maxScore, -40, 40)); denom += s.att[p]; }
+    for (const p of active) s.att[p] /= denom;
+    s.context.fill(0);
+    for (const p of active) {
+        const off = p * e, a = s.att[p];
+        for (let j = 0; j < e; j++) s.context[j] += a * s.values[off + j];
+    }
+    s.attOut.fill(0);
+    for (let out = 0; out < e; out++)
+        for (let j = 0; j < e; j++) s.attOut[out] += s.context[j] * m.Wo[j][out];
+    for (let j = 0; j < e; j++) s.hidden[j] = Math.tanh(x[lastOff + j] + s.attOut[j]);
+    for (let out = 0; out < h; out++) {
+        let z = m.bff1[out];
+        for (let j = 0; j < e; j++) z += s.hidden[j] * m.Wff1[j][out];
+        s.ff1[out] = Math.tanh(z);
+    }
+    for (let out = 0; out < e; out++) {
+        let z = m.bff2[out];
+        for (let j = 0; j < h; j++) z += s.ff1[j] * m.Wff2[j][out];
+        s.ff2[out] = z;
+        s.final[out] = Math.tanh(s.hidden[out] + z);
+    }
+    let maxLogit = -Infinity;
+    for (let token = 0; token < v; token++) {
+        let z = m.bout[token];
+        for (let j = 0; j < e; j++) z += s.final[j] * m.Wout[j][token];
+        s.logits[token] = z;
+        if (z > maxLogit) maxLogit = z;
+    }
+    let sum = 0;
+    for (let token = 0; token < v; token++) { const p = Math.exp((0, exports.clamp)(s.logits[token] - maxLogit, -40, 40)); s.probs[token] = p; sum += p; }
+    for (let token = 0; token < v; token++) s.probs[token] /= sum;
+}
 function forward(m, input, s) {
+    if (m.architecture === 'transformer-causal-1h-v1') return forwardTransformer(m, input, s);
     const v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     const x = s.x, hidden1 = s.hidden, logits = s.logits, probs = s.probs;
     for (let p = 0; p < c; p++) {
@@ -3134,76 +3248,184 @@ function forward(m, input, s) {
     for (let i = 0; i < v; i++) probs[i] /= sum;
 }
 const B1 = 0.9, B2 = 0.999, EPS = 1e-8;
+function trainTransformerStep(b, ex, lr, s) {
+    const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+    const g = s.grad, invScale = 1 / Math.sqrt(e), last = c - 1, lastOff = last * e;
+    forwardTransformer(m, ex.input, s);
+    const loss = -Math.log(Math.max(1e-12, s.probs[ex.target]));
+    for (let i = 0; i < v; i++) s.dLogits[i] = s.probs[i] - (i === ex.target ? 1 : 0);
+    for (const key of Object.keys(g)) {
+        const value = g[key];
+        if (Array.isArray(value[0])) for (const row of value) row.fill(0);
+        else value.fill(0);
+    }
+    s.dFinal.fill(0);
+    for (let token = 0; token < v; token++) {
+        const d = s.dLogits[token];
+        g.bout[token] += d;
+        for (let j = 0; j < e; j++) {
+            g.Wout[j][token] += s.final[j] * d;
+            s.dFinal[j] += m.Wout[j][token] * d;
+        }
+    }
+    s.dPreFinal.fill(0); s.dHidden.fill(0); s.dFF1.fill(0); s.dPreFF1.fill(0);
+    for (let j = 0; j < e; j++) {
+        s.dPreFinal[j] = s.dFinal[j] * (1 - s.final[j] * s.final[j]);
+        s.dHidden[j] = s.dPreFinal[j];
+        g.bff2[j] += s.dPreFinal[j];
+        for (let k = 0; k < h; k++) {
+            g.Wff2[k][j] += s.ff1[k] * s.dPreFinal[j];
+            s.dFF1[k] += m.Wff2[k][j] * s.dPreFinal[j];
+        }
+    }
+    for (let k = 0; k < h; k++) {
+        s.dPreFF1[k] = s.dFF1[k] * (1 - s.ff1[k] * s.ff1[k]);
+        g.bff1[k] += s.dPreFF1[k];
+        for (let j = 0; j < e; j++) {
+            g.Wff1[j][k] += s.hidden[j] * s.dPreFF1[k];
+            s.dHidden[j] += m.Wff1[j][k] * s.dPreFF1[k];
+        }
+    }
+    s.dPreHidden.fill(0); s.dAttOut.fill(0);
+    for (let j = 0; j < e; j++) {
+        s.dPreHidden[j] = s.dHidden[j] * (1 - s.hidden[j] * s.hidden[j]);
+        s.dX[lastOff + j] = s.dPreHidden[j];
+        s.dAttOut[j] = s.dPreHidden[j];
+    }
+    s.dContext.fill(0);
+    for (let j = 0; j < e; j++) {
+        for (let k = 0; k < e; k++) {
+            g.Wo[j][k] += s.context[j] * s.dAttOut[k];
+            s.dContext[j] += m.Wo[j][k] * s.dAttOut[k];
+        }
+    }
+    s.dQ.fill(0); s.dK.fill(0); s.dV.fill(0);
+    let weightedAttGrad = 0;
+    for (let p = 0; p < c; p++) {
+        const a = s.att[p];
+        if (!a) continue;
+        const off = p * e;
+        let dA = 0;
+        for (let j = 0; j < e; j++) {
+            dA += s.dContext[j] * s.values[off + j];
+            s.dV[off + j] = a * s.dContext[j];
+        }
+        weightedAttGrad += a * dA;
+    }
+    for (let p = 0; p < c; p++) {
+        const a = s.att[p];
+        if (!a) continue;
+        const off = p * e;
+        let dA = 0;
+        for (let j = 0; j < e; j++) dA += s.dContext[j] * s.values[off + j];
+        const dScore = a * (dA - weightedAttGrad);
+        for (let out = 0; out < e; out++) {
+            s.dQ[out] += dScore * s.k[off + out] * invScale;
+            s.dK[off + out] = dScore * s.q[out] * invScale;
+        }
+    }
+    for (let p = 0; p < c; p++) {
+        if (!s.att[p]) continue;
+        const off = p * e;
+        for (let j = 0; j < e; j++) {
+            let dxKey = 0, dxValue = 0;
+            for (let out = 0; out < e; out++) {
+                g.Wk[j][out] += s.x[off + j] * s.dK[off + out];
+                g.Wv[j][out] += s.x[off + j] * s.dV[off + out];
+                dxKey += m.Wk[j][out] * s.dK[off + out];
+                dxValue += m.Wv[j][out] * s.dV[off + out];
+            }
+            s.dX[off + j] += dxKey + dxValue;
+        }
+    }
+    for (let j = 0; j < e; j++) {
+        for (let out = 0; out < e; out++) {
+            g.Wq[j][out] += s.x[lastOff + j] * s.dQ[out];
+            s.dX[lastOff + j] += m.Wq[j][out] * s.dQ[out];
+        }
+    }
+    for (let p = 0; p < c; p++) {
+        const off = p * e, raw = ex.input[p], id = raw >= 0 && raw < v ? raw : 1;
+        for (let j = 0; j < e; j++) {
+            g.positionEmbeddings[p][j] += s.dX[off + j];
+            if (id !== 0) g.embeddings[id][j] += s.dX[off + j];
+        }
+    }
+    m.t = (Number(m.t) || 0) + 1;
+    const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
+    for (const key of Object.keys(g)) {
+        const params = m[key], moments = m.m[key], variances = m.vAdam[key], grads = g[key];
+        if (Array.isArray(params[0])) {
+            for (let i = 0; i < params.length; i++) for (let j = 0; j < params[i].length; j++) {
+                const grad = (0, exports.clamp)(grads[i][j], -5, 5);
+                const mom = B1 * moments[i][j] + (1 - B1) * grad;
+                const vel = B2 * variances[i][j] + (1 - B2) * grad * grad;
+                moments[i][j] = mom; variances[i][j] = vel;
+                params[i][j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
+            }
+        } else for (let j = 0; j < params.length; j++) {
+            const grad = (0, exports.clamp)(grads[j], -5, 5);
+            const mom = B1 * moments[j] + (1 - B1) * grad;
+            const vel = B2 * variances[j] + (1 - B2) * grad * grad;
+            moments[j] = mom; variances[j] = vel;
+            params[j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
+        }
+    }
+    return loss;
+}
 function trainStep(b, ex, lr, s) {
+    if (b.model.architecture === 'transformer-causal-1h-v1') return trainTransformerStep(b, ex, lr, s);
     const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     const x = s.x, hidden1 = s.hidden;
     forward(m, ex.input, s);
     const probs = s.probs;
     const loss = -Math.log(Math.max(1e-12, probs[ex.target]));
     for (let i = 0; i < v; i++) s.dLogits[i] = probs[i] - (i === ex.target ? 1 : 0);
-
-    // Backpropagate with the original weights before applying any Adam updates.
     s.dHidden.fill(0);
     const lastHidden = m.Wmid ? s.hidden2 : hidden1;
     for (let i = 0; i < v; i++) {
-        const g = s.dLogits[i], row = m.W2[i];
-        for (let j = 0; j < h; j++) s.dHidden[j] += row[j] * g;
+        const grad = s.dLogits[i], row = m.W2[i];
+        for (let j = 0; j < h; j++) s.dHidden[j] += row[j] * grad;
     }
-
     if (m.Wmid) {
         for (let j = 0; j < h; j++) s.dPre2[j] = s.dHidden[j] * (1 - s.hidden2[j] * s.hidden2[j]);
         s.dHidden1.fill(0);
         for (let i = 0; i < h; i++) {
-            const row = m.Wmid[i], g = s.dPre2[i];
-            for (let j = 0; j < h; j++) s.dHidden1[j] += row[j] * g;
+            const row = m.Wmid[i], grad = s.dPre2[i];
+            for (let j = 0; j < h; j++) s.dHidden1[j] += row[j] * grad;
         }
-    } else {
-        s.dHidden1.set(s.dHidden);
-    }
+    } else s.dHidden1.set(s.dHidden);
     for (let j = 0; j < h; j++) s.dPre1[j] = s.dHidden1[j] * (1 - hidden1[j] * hidden1[j]);
-
     s.dX.fill(0);
     for (let i = 0; i < h; i++) {
-        const row = m.W1[i], g = s.dPre1[i];
-        for (let j = 0; j < x.length; j++) s.dX[j] += row[j] * g;
+        const row = m.W1[i], grad = s.dPre1[i];
+        for (let j = 0; j < x.length; j++) s.dX[j] += row[j] * grad;
     }
-
     m.t = (Number(m.t) || 0) + 1;
     const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
     const update = (param, grad, moments, variances, index) => {
         const g = (0, exports.clamp)(grad, -5, 5);
         const mom = B1 * moments[index] + (1 - B1) * g;
         const vel = B2 * variances[index] + (1 - B2) * g * g;
-        moments[index] = mom;
-        variances[index] = vel;
+        moments[index] = mom; variances[index] = vel;
         return param - (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
     };
-
     for (let i = 0; i < v; i++) {
         const row = m.W2[i], mr = m.m.W2[i], vr = m.vAdam.W2[i];
-        for (let j = 0; j < h; j++)
-            row[j] = update(row[j], s.dLogits[i] * lastHidden[j], mr, vr, j);
+        for (let j = 0; j < h; j++) row[j] = update(row[j], s.dLogits[i] * lastHidden[j], mr, vr, j);
         m.b2[i] = update(m.b2[i], s.dLogits[i], m.m.b2, m.vAdam.b2, i);
     }
-
-    if (m.Wmid) {
-        for (let i = 0; i < h; i++) {
-            const row = m.Wmid[i], mr = m.m.Wmid[i], vr = m.vAdam.Wmid[i];
-            for (let j = 0; j < h; j++)
-                row[j] = update(row[j], s.dPre2[i] * hidden1[j], mr, vr, j);
-            m.bmid[i] = update(m.bmid[i], s.dPre2[i], m.m.bmid, m.vAdam.bmid, i);
-        }
+    if (m.Wmid) for (let i = 0; i < h; i++) {
+        const row = m.Wmid[i], mr = m.m.Wmid[i], vr = m.vAdam.Wmid[i];
+        for (let j = 0; j < h; j++) row[j] = update(row[j], s.dPre2[i] * hidden1[j], mr, vr, j);
+        m.bmid[i] = update(m.bmid[i], s.dPre2[i], m.m.bmid, m.vAdam.bmid, i);
     }
-
     for (let i = 0; i < h; i++) {
         const row = m.W1[i], mr = m.m.W1[i], vr = m.vAdam.W1[i];
-        for (let j = 0; j < x.length; j++)
-            row[j] = update(row[j], s.dPre1[i] * x[j], mr, vr, j);
+        for (let j = 0; j < x.length; j++) row[j] = update(row[j], s.dPre1[i] * x[j], mr, vr, j);
         m.b1[i] = update(m.b1[i], s.dPre1[i], m.m.b1, m.vAdam.b1, i);
     }
-
-    s.touched.length = 0;
-    s.seen.fill(0);
+    s.touched.length = 0; s.seen.fill(0);
     for (let p = 0; p < c; p++) {
         const id = ex.input[p] >= 0 && ex.input[p] < v ? ex.input[p] : 1;
         if (!s.seen[id]) { s.seen[id] = 1; s.touched.push(id); }
@@ -3212,10 +3434,7 @@ function trainStep(b, ex, lr, s) {
     }
     for (const id of s.touched) {
         const row = m.embeddings[id], mr = m.m.embeddings[id], vr = m.vAdam.embeddings[id], off = id * e;
-        for (let k = 0; k < e; k++) {
-            row[k] = update(row[k], s.embGrad[off + k], mr, vr, k);
-            s.embGrad[off + k] = 0;
-        }
+        for (let k = 0; k < e; k++) { row[k] = update(row[k], s.embGrad[off + k], mr, vr, k); s.embGrad[off + k] = 0; }
     }
     return loss;
 }
