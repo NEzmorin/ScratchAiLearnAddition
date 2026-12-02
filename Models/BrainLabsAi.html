@@ -3254,8 +3254,7 @@ function createCpuWorkerPool(brain, requestedWorkers = 0) {
         throw new Error('Браузер не поддерживает Web Workers');
     const logicalCores = Math.max(1, Number(typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2);
     const safeMaximum = Math.max(1, logicalCores);
-    const autoReserve = Math.max(1, Math.ceil(logicalCores * 0.2));
-    const autoWorkers = Math.max(1, logicalCores - autoReserve);
+    const autoWorkers = Math.max(1, logicalCores - 1);
     const count = requestedWorkers > 0
         ? (0, exports.clamp)(Math.floor(requestedWorkers), 1, safeMaximum)
         : autoWorkers;
