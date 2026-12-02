@@ -41,13 +41,13 @@ The model predicts the next token in a sequence. New Brain v3 models use a compa
 
 ## Experimental response modes
 
-The Chat tab has two response modes. **Быстрый** uses the original single autoregressive generation pass. **Размышление** is an experimental multi-pass pipeline: it samples 2–5 short candidate continuations, ranks them by the model's average token log-probability plus simple repetition/length heuristics, then generates two final drafts conditioned on the selected candidate and ranks those drafts the same way. The selected candidate is injected into the prompt context (up to three tokens, depending on the model's context size). The UI exposes candidate texts and scores for inspection.
+The Chat tab has two response modes. **Быстрый** uses one autoregressive generation pass. **Размышление** samples 2–5 short candidate continuations, ranks them using token likelihood plus simple repetition/length heuristics, then generates two final drafts conditioned on the selected candidate. The UI exposes candidate texts and scores for inspection.
 
-This is candidate generation and reranking, not a trained semantic critic or a guarantee of factual checking. The current network has a maximum 12-token context and no attention mechanism; it may ignore much of a long prompt, and a high score means the model considers a sequence locally probable—not that it is correct. The new mode does not change model weights or the Brain JSON format. More reliable planning will require a larger-context architecture and training examples specifically teaching plan generation and evaluation.
+This is candidate generation and reranking, not a trained semantic critic or a guarantee of factual checking. Brain v1/v2 MLP models have a maximum 12-token context and no attention. Brain v3 adds one causal attention head and supports up to 32 tokens, but remains a small experiment with limited capacity and no trained semantic/factual evaluator. A high sequence score means locally probable text—not verified correctness.
 
 ## Compatibility and limitations
 
-- Continuing from a loaded brain keeps its architecture, vocabulary, embeddings, dense-layer weights, and Adam state. The new-brain option initializes a fresh Brain v2 model with two hidden layers. Legacy Brain v1 models remain loadable and trainable with their original one-hidden-layer architecture.
+- Continuing from a loaded brain keeps its architecture, vocabulary, embeddings, dense-layer weights, and Adam state. The new-brain option initializes a Brain v3 causal Transformer. Legacy Brain v1/v2 models remain loadable and trainable with their original MLP architectures.
 - CPU training uses synchronous mini-batches across Web Workers. The default worker count uses all but one logical processor reported by the browser; set `CPU-потоки` manually to use every reported logical processor. Each worker receives a slice of the batch, calculates gradients, and returns them for averaging before one Adam update. The default mini-batch is 32 examples per worker, with a 2 ms pause between batches. Worker count, batch size and pause are adjustable in the Training tab. The pause and reserved processors reduce sustained load, but no browser setting can guarantee a fixed temperature or prevent Windows from scheduling other work.
 - The Tiny-Russian-Dialogs source is synthetic, has many templated/reused answers, and is not multi-turn conversation data. Treat it as a starter experiment, not as a high-quality general conversational corpus.
 - The vocabulary is capped at 1,200 tokens. For a loaded brain, new embedding and output rows are initialized while old weights and optimizer state are preserved; a fresh brain builds its vocabulary before random initialization.
@@ -60,7 +60,7 @@ This is candidate generation and reranking, not a trained semantic critic or a g
 
 ## Files
 
-- `BrainLabsAi.html` — standalone CPU-only multi-worker trainer and test UI with Brain v1/v2 support, gradient-averaged mini-batches, adjustable CPU worker count, load pacing, dialogue-balanced sampling, vocabulary expansion, best-validation checkpoint restore/export, top-K sampling and repetition penalty.
+- `BrainLabsAi.html` — standalone CPU trainer and test UI. Brain v1/v2 use the multi-worker MLP kernel; Brain v3 uses the sequential Transformer trainer. Supports dialogue-balanced sampling, vocabulary expansion, validation checkpoints, top-K sampling and repetition penalty.
 - `nons-mini.js` — separate greeting-response prototype; it is not the neural brain.
 
 
