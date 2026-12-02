@@ -3227,28 +3227,28 @@ function cpuApplyGradients(brain, gradient, exampleCount, lr, layout) {
     const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
     const apply = (params, moments, variances, offset) => {
         let index = offset;
-        const update = (p, g, j) => {
+        const update = (p, g, momentRow, varianceRow, j) => {
             g = (0, exports.clamp)(g / exampleCount, -5, 5);
-            const mom = B1 * moments[j] + (1 - B1) * g;
-            const vel = B2 * variances[j] + (1 - B2) * g * g;
-            moments[j] = mom;
-            variances[j] = vel;
+            const mom = B1 * momentRow[j] + (1 - B1) * g;
+            const vel = B2 * varianceRow[j] + (1 - B2) * g * g;
+            momentRow[j] = mom;
+            varianceRow[j] = vel;
             return p - (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
         };
         if (Array.isArray(params[0])) {
             for (let i = 0; i < params.length; i++)
                 for (let j = 0; j < params[i].length; j++)
-                    params[i][j] = update(params[i][j], gradient[index++], moments[i][j], variances[i][j], j);
+                    params[i][j] = update(params[i][j], gradient[index++], moments[i], variances[i], j);
         } else {
             for (let j = 0; j < params.length; j++)
-                params[j] = update(params[j], gradient[index++], moments[j], variances[j], j);
+                params[j] = update(params[j], gradient[index++], moments, variances, j);
         }
     };
     for (const key of Object.keys(layout.sizes))
         apply(m[key], m.m[key], m.vAdam[key], layout.meta.offsets[key]);
 }
 function createCpuWorkerPool(brain, requestedWorkers = 0) {
-    if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || !URL || typeof URL.createObjectURL !== 'function')
+    if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function')
         throw new Error('Браузер не поддерживает Web Workers');
     const logicalCores = Math.max(1, Number(typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2);
     const safeMaximum = Math.max(1, logicalCores - 1);
