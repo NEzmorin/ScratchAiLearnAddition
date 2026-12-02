@@ -3,7 +3,7 @@
 Universal trainable language-model extension for TurboWarp.
 
 ## Current version
-**AI Trainer v1.1.0** — two-hidden-layer Brain v2, with Brain v1 loading compatibility.
+**AI Trainer v1.2.0 experimental** — Transformer Brain v3 with Brain v1/v2 loading compatibility.
 
 ## Files
 - `extensions/ai-trainer.js` — standalone TurboWarp custom extension.
@@ -70,3 +70,8 @@ MIT
 ## Text understanding prototype
 
 The browser Brain Lab includes an inspectable rule-based analyzer for negation, intent, sentiment cues, possible sarcasm, colloquial language and salient words. It is an experimental preprocessing/diagnostic layer, not a trained classifier, and it does not modify generated responses yet. See [Models/README.md](Models/README.md) for its current limits.
+
+
+## Experimental Transformer Brain v3
+
+New brains from the browser trainer use a compact one-head causal self-attention block with learned positional embeddings, residual connections and a feed-forward block. Existing Brain v1/v2 MLP models remain loadable and retain their old architecture. Brain v3 currently uses sequential CPU training; the existing Web Worker kernel remains for v1/v2. **TurboWarp extension support for Brain v3 is not included yet** and will be a separate porting/compatibility task.
