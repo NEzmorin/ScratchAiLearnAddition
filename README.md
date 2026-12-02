@@ -3,7 +3,7 @@
 Universal trainable language-model extension for TurboWarp.
 
 ## Current version
-**AI Trainer v1.0.0** — first experimental version.
+**AI Trainer v1.1.0** — two-hidden-layer Brain v2, with Brain v1 loading compatibility.
 
 ## Files
 - `extensions/ai-trainer.js` — standalone TurboWarp custom extension.
@@ -29,7 +29,8 @@ Universal trainable language-model extension for TurboWarp.
 - Fixed vocabulary built during data preparation.
 - Context window of 1–12 tokens.
 - Trainable token embeddings.
-- One tanh hidden layer.
+- Two tanh hidden layers for newly created Brain v2 models.
+- Brain v1 single-hidden-layer models remain loadable and trainable without changing their existing weights.
 - Softmax next-token output.
 - Backpropagation and Adam optimizer.
 - Random one-example Adam updates.
@@ -38,8 +39,10 @@ Universal trainable language-model extension for TurboWarp.
 This is a small educational neural language model, not a modern large language model. A low training loss does not guarantee coherent answers or generalization. Generation quality depends heavily on corpus size, diversity, vocabulary and model capacity.
 
 ## Brain format
-JSON format identifier: `ScratchAiLearnAddition.Brain`, version 1.
-The brain includes vocabulary, model weights, optimizer state and basic training metrics.
+JSON format identifier: `ScratchAiLearnAddition.Brain`.
+- Version 1: legacy single-hidden-layer architecture.
+- Version 2: two hidden layers (`W1/b1` and `Wmid/bmid`) with an output head (`W2/b2`).
+Both versions include vocabulary, model weights, Adam optimizer state and basic training metrics.
 
 ## Important limits
 - Text input: up to 20,000 characters per call.
@@ -50,7 +53,7 @@ The brain includes vocabulary, model weights, optimizer state and basic training
 - Model dimensions are capped to keep TurboWarp responsive.
 
 ## Compatibility
-The extension is independent of any chat interface or specific AI brand. External model formats are not automatically compatible; adapters/importers will be added separately when their formats are defined.
+The extension is independent of any chat interface or specific AI brand. It loads Brain v1 and v2 files and exports new models as v2. External model formats are not automatically compatible; adapters/importers will be added separately when their formats are defined.
 
 ## License
 MIT
