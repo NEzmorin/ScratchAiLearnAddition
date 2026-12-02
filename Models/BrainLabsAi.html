@@ -2740,7 +2740,7 @@ function validateBrain(data) {
     if (!Array.isArray(data.vocab) || !data.model)
         throw new Error('В файле нет словаря или модели');
     const m = data.model, v = data.vocab.length, e = Number(m.embeddingSize), h = Number(m.hiddenSize), c = Number(m.contextSize);
-    if (!v || m.vocabSize !== v || !Number.isInteger(e) || !Number.isInteger(h) || !Number.isInteger(c) || c < 1 || c > exports.MAX_CTX || e < 1 || h < 1)
+    if (!v || m.vocabSize !== v || !Number.isInteger(e) || !Number.isInteger(h) || !Number.isInteger(c) || c < 1 || c > (formatVersion === 3 ? exports.MAX_CTX : 12) || e < 1 || h < 1)
         throw new Error('Некорректные размеры модели');
     assertShape(m.embeddings, v, e, 'embeddings');
     if (formatVersion === 3) {
