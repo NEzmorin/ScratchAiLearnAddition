@@ -2665,8 +2665,9 @@ function analyzeText(input) {
     const sentimentConfidence = polarityHits.length ? Math.min(0.96, 0.5 + Math.abs(sentimentScore) * 0.12 + Math.min(0.12, polarityHits.length * 0.03)) : 0.42;
 
     const strongProfanityStems = ['пизд', 'еб', 'бля', 'сука', 'нах', 'мудак'];
-    const mildProfanityStems = ['блин', 'черт', 'хрен', 'охрен'];
-    const profanityWords = words.filter((w) => strongProfanityStems.some((s) => w.startsWith(s)) || mildProfanityStems.some((s) => w.startsWith(s)));
+    const mildProfanityStems = ['блин', 'черт', 'хрен'];
+    const mildProfanityWords = new Set(['охренел', 'охренела', 'охренели', 'охренеть']);
+    const profanityWords = words.filter((w) => strongProfanityStems.some((s) => w.startsWith(s)) || mildProfanityStems.some((s) => w.startsWith(s)) || mildProfanityWords.has(w));
     const profanityLevel = profanityWords.some((w) => strongProfanityStems.some((s) => w.startsWith(s))) ? 'Грубая' : profanityWords.length ? 'Мягкая' : 'Не обнаружена';
     const insultWords = new Set(['идиот', 'дурак', 'тупой', 'тупица', 'дебил', 'мудак', 'урод', 'охренел', 'охренела', 'козел', 'козёл']);
     const insultHits = words.filter((w) => insultWords.has(w) || ['туп', 'дебил', 'мудак', 'урод'].some((s) => w.startsWith(s)));
@@ -2674,6 +2675,21 @@ function analyzeText(input) {
     const sarcasmCue = hasAny(['ага конечно', 'ну да конечно', 'да уж', 'ну просто прекрасно', 'просто гениально', 'очень смешно']);
     const sarcasmPossible = sarcasmCue || (sentimentScore > 0 && words.some((w) => ['ужас', 'бесит', 'плохо', 'достал'].includes(w)));
     const sarcasm = { label: sarcasmPossible ? 'Возможен — нужна проверка контекста' : 'Явных признаков не найдено', confidence: sarcasmPossible ? 0.58 : 0.35 };
+
+    const emotionStems = {
+        anger: ['зл', 'бес', 'раздраж', 'ненавид', 'ярост', 'беш', 'достал', 'охренел', 'охренела'],
+        sadness: ['груст', 'печал', 'тоск', 'одинок', 'плачу', 'расстро', 'огорч', 'скуча'],
+        joy: ['счастлив', 'радост', 'рад', 'весел', 'доволен', 'довольна', 'обож', 'классн', 'прекрасн', 'великолеп']
+    };
+    const hasEmotionCue = (stems) => words.some((word, index) =>
+        stems.some((stem) => word.startsWith(stem)) &&
+        !words.slice(Math.max(0, index - 3), index).some((w) => negators.has(w))
+    );
+    const moodLabel = hasEmotionCue(emotionStems.anger) ? 'Злость / раздражение'
+        : hasEmotionCue(emotionStems.sadness) ? 'Грусть'
+        : sentimentScore > 0.45 ? 'Радость / позитив'
+        : sentimentScore < -0.45 ? 'Негатив / недовольство'
+        : 'Нейтральное';
 
     const importantWords = [];
     for (const word of words) {
@@ -2685,6 +2701,7 @@ function analyzeText(input) {
         source,
         tokens,
         negations,
+        mood: { label: moodLabel },
         sentiment: {
             label: sentimentLabel,
             score: Number(sentimentScore.toFixed(2)),
@@ -4921,7 +4938,8 @@ function ChatTab({ lab }) {
                                                             lab.fixAnswer(m.prompt, fix.trim()); setFixing(null); }, children: "\u0412 \u0434\u0430\u0442\u0430\u0441\u0435\u0442" })] }))] })] }, m.id))), (0, jsx_runtime_1.jsx)("div", { ref: end })] }), (0, jsx_runtime_1.jsxs)("form", { className: "flex gap-2", onSubmit: (e) => { e.preventDefault(); send(); }, children: [(0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls, placeholder: "\u0421\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F\u2026", value: text, onChange: (e) => setText(e.target.value), disabled: !lab.brain }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", type: "submit", disabled: !lab.brain || !text.trim(), icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Send, { className: "h-4 w-4" }), children: "\u041E\u0442\u043F\u0440\u0430\u0432\u0438\u0442\u044C" })] })] }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B \u0433\u0435\u043D\u0435\u0440\u0430\u0446\u0438\u0438", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.SlidersHorizontal, { className: "h-4 w-4" }), subtitle: "\u0412\u043B\u0438\u044F\u044E\u0442 \u043D\u0430 \u0442\u0435\u0441\u0442 \u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443 \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432 (\u0442\u0430\u043C \u2014 \u0436\u0430\u0434\u043D\u044B\u0439 \u0440\u0435\u0436\u0438\u043C)", children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-3", children: [chatMode === 'think' && (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Количество концептов", hint: "Число коротких вариантов до финальной генерации.", value: c.thinkCandidates || 3, min: 2, max: 5, step: 1, onChange: (v) => lab.setConfig({ thinkCandidates: Math.max(2, Math.min(5, Math.round(v))) }) }),
         (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430", hint: "\u043D\u0438\u0436\u0435 \u2014 \u043F\u0440\u0435\u0434\u0441\u043A\u0430\u0437\u0443\u0435\u043C\u0435\u0435, \u0432\u044B\u0448\u0435 \u2014 \u043A\u0440\u0435\u0430\u0442\u0438\u0432\u043D\u0435\u0435", value: c.temperature, min: 0.05, max: 3, step: 0.05, onChange: (v) => lab.setConfig({ temperature: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Top-K", hint: "\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u043B\u0443\u0447\u0448\u0438\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u0440\u0430\u0441\u0441\u043C\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044C", value: c.topK, min: 1, max: 1000, onChange: (v) => lab.setConfig({ topK: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0428\u0442\u0440\u0430\u0444 \u043F\u043E\u0432\u0442\u043E\u0440\u043E\u0432", hint: "1 \u2014 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D", value: c.repPenalty, min: 1, max: 2.5, step: 0.05, onChange: (v) => lab.setConfig({ repPenalty: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", onClick: () => setMsgs([]), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C \u0447\u0430\u0442" })] }) }) , (0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "lg:col-span-3", title: "Анализ текста", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Brain, { className: "h-4 w-4" }), subtitle: "Предварительное распознавание признаков сообщения. Сейчас это словари и правила, не обученная нейросеть; анализ пока не меняет ответ модели.", children: [analysisSource ? (0, jsx_runtime_1.jsxs)("div", { className: "grid gap-3 md:grid-cols-2", children: [
     (0, jsx_runtime_1.jsxs)("div", { className: "space-y-2 rounded-xl bg-white/[0.03] p-3", children: [
-        (0, jsx_runtime_1.jsxs)("div", { className: "text-sm font-medium text-slate-200", children: ["Настроение: ", analysis.sentiment.label, " · уверенность ", Math.round(analysis.sentiment.confidence * 100), "%"] }),
+        (0, jsx_runtime_1.jsxs)("div", { className: "text-sm font-medium text-slate-200", children: ["Эмоция: ", analysis.mood.label] }),
+        (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-400", children: ["Тональность: ", analysis.sentiment.label, " · уверенность ", Math.round(analysis.sentiment.confidence * 100), "%"] }),
         (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-400", children: ["Намерение: ", analysis.primaryIntent] }),
         (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-400", children: ["Возможный сарказм: ", analysis.sarcasm.label] }),
         (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-400", children: ["Грубая лексика: ", analysis.profanity.level, analysis.profanity.words.length ? " (" + analysis.profanity.words.join(", ") + ")" : ""] }),
