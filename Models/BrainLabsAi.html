@@ -3298,6 +3298,7 @@ function createCpuWorkerPool(brain, requestedWorkers = 0) {
         }
     });
     return {
+        mode: 'workers',
         workers: count,
         logicalCores,
         reservedCores: Math.max(0, logicalCores - count),
@@ -3355,6 +3356,7 @@ function createCpuSequentialFallback(brain) {
     const scratch = (0, exports.makeScratch)(brain);
     let closed = false;
     return {
+        mode: 'sequential',
         workers: 1,
         logicalCores,
         reservedCores: Math.max(0, logicalCores - 1),
@@ -3646,7 +3648,7 @@ const demo_1 = require("./demo");
 const storage_1 = require("./storage");
 exports.DEFAULT_CONFIG = {
     embed: 16, hidden: 48, context: 12,
-    cpuWorkers: 0, cpuBatchPerWorker: 32, cpuPauseMs: 8,
+    cpuWorkers: 0, cpuBatchPerWorker: 32, cpuPauseMs: 2,
     maxSteps: 2000000, minutes: 20, lr: 0.003, evalEvery: 500, patience: 8, patienceEnabled: true, minDelta: 0.001,
     targetScore: 0.85, passThreshold: 0.6, drill: true, drillProb: 0.2, adaptiveLR: true,
     temperature: 0.7, topK: 20, repPenalty: 1.15, dialogLimit: 10000,
@@ -4365,18 +4367,28 @@ function useLab() {
         };
         let cpuPool = null;
         try {
-            try {
-                cpuPool = (0, brain_1.createCpuWorkerPool)(brain, cfg.cpuWorkers);
-            }
-            catch (workerError) {
+            const detectedCores = Math.max(1, Number(typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2);
+            if (!(Number(cfg.cpuWorkers) > 0) && detectedCores === 1) {
                 cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
-                log('Параллельные потоки недоступны: ' + (workerError?.message || String(workerError)) + '. Используется резервное CPU-обучение на одном потоке.', 'warn');
+                log('Обнаружено одно логическое ядро: включено щадящее последовательное CPU-обучение с передачей управления интерфейсу.', 'warn');
+            } else {
+                try {
+                    cpuPool = (0, brain_1.createCpuWorkerPool)(brain, cfg.cpuWorkers);
+                }
+                catch (workerError) {
+                    cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
+                    log('Параллельные потоки недоступны: ' + (workerError?.message || String(workerError)) + '. Используется резервное CPU-обучение на одном потоке.', 'warn');
+                }
             }
             const batchPerWorker = (0, brain_1.clamp)(Math.floor(cfg.cpuBatchPerWorker) || 32, 4, 128);
             const batchSize = cpuPool.workers * batchPerWorker;
-            log('CPU-only обучение · Web Workers: ' + cpuPool.workers + '/' + cpuPool.logicalCores +
-                ' логических потоков · резерв системе: ' + cpuPool.reservedCores +
-                ' · пакет: ' + batchSize + ' примеров · пауза: ' + (cfg.cpuPauseMs || 0) + ' мс', 'ok');
+            log(cpuPool.mode === 'workers'
+                ? 'CPU-only обучение · Web Workers: ' + cpuPool.workers + '/' + cpuPool.logicalCores +
+                    ' логических потоков · резерв системе: ' + cpuPool.reservedCores +
+                    ' · пакет: ' + batchSize + ' примеров · пауза: ' + (cfg.cpuPauseMs || 0) + ' мс'
+                : 'CPU-only обучение · последовательный режим · логических потоков: ' + cpuPool.logicalCores +
+                    ' · пакет: ' + batchSize + ' примеров · пауза: ' + (cfg.cpuPauseMs || 0) + ' мс',
+                cpuPool.mode === 'workers' ? 'ok' : 'warn');
             while (true) {
                 const elapsed = performance.now() - t0;
                 if (stopRef.current) {
