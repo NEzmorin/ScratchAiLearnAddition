@@ -3251,10 +3251,10 @@ function createCpuWorkerPool(brain, requestedWorkers = 0) {
     if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function')
         throw new Error('Браузер не поддерживает Web Workers');
     const logicalCores = Math.max(1, Number(typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2);
-    const safeMaximum = Math.max(1, logicalCores - 1);
+    const safeMaximum = Math.max(1, logicalCores);
     const count = requestedWorkers > 0
         ? (0, exports.clamp)(Math.floor(requestedWorkers), 1, safeMaximum)
-        : safeMaximum;
+        : Math.max(1, logicalCores - 1);
     const layout = cpuParameterLayout(brain.model);
     const objectUrl = URL.createObjectURL(new Blob([cpuWorkerSource()], { type: 'text/javascript' }));
     const workers = [];
@@ -3621,7 +3621,7 @@ const demo_1 = require("./demo");
 const storage_1 = require("./storage");
 exports.DEFAULT_CONFIG = {
     embed: 16, hidden: 48, context: 12,
-    cpuWorkers: 0, cpuBatchPerWorker: 8,
+    cpuWorkers: 0, cpuBatchPerWorker: 32,
     maxSteps: 2000000, minutes: 20, lr: 0.003, evalEvery: 500, patience: 8, patienceEnabled: true, minDelta: 0.001,
     targetScore: 0.85, passThreshold: 0.6, drill: true, drillProb: 0.2, adaptiveLR: true,
     temperature: 0.7, topK: 20, repPenalty: 1.15, dialogLimit: 10000,
@@ -4337,7 +4337,13 @@ function useLab() {
             }
             return improved;
         };
+        let cpuPool = null;
         try {
+            cpuPool = (0, brain_1.createCpuWorkerPool)(brain, cfg.cpuWorkers);
+            const batchPerWorker = (0, brain_1.clamp)(Math.floor(cfg.cpuBatchPerWorker) || 32, 4, 128);
+            const batchSize = cpuPool.workers * batchPerWorker;
+            log('CPU-only обучение · Web Workers: ' + cpuPool.workers + '/' + cpuPool.logicalCores +
+                ' логических потоков · пакет: ' + batchSize + ' примеров · одно ядро оставлено системе по умолчанию', 'ok');
             while (true) {
                 const elapsed = performance.now() - t0;
                 if (stopRef.current) {
@@ -4352,20 +4358,25 @@ function useLab() {
                     reason = 'Достигнут лимит шагов';
                     break;
                 }
-                const sliceStart = performance.now();
-                for (let n = 0; n < 200 && done < maxSteps; n++) {
+                const batch = [];
+                const requested = Math.min(batchSize, maxSteps - done);
+                for (let n = 0; n < requested; n++) {
                     const ex = dr.cur && Math.random() < cfg.drillProb
                         ? dr.cur.next()
                         : prep.streamFiles ? await cursor.next() : cursor.next();
-                    if (!ex)
-                        break;
-                    const loss = (0, brain_1.trainStep)(brain, ex, lr, scratch);
-                    emaN++;
-                    ema = emaN === 1 ? loss : ema + (loss - ema) * Math.max(0.01, 1 / emaN);
-                    done++;
-                    if ((n & 3) === 3 && performance.now() - sliceStart > 40)
-                        break;
+                    if (!ex) break;
+                    batch.push(ex);
                 }
+                if (!batch.length) {
+                    reason = 'Подготовленные данные закончились';
+                    break;
+                }
+                const batchResult = await cpuPool.runBatch(batch, lr);
+                emaN += batchResult.count;
+                ema = emaN === batchResult.count
+                    ? batchResult.loss
+                    : ema + (batchResult.loss - ema) * Math.min(1, batchResult.count / emaN);
+                done += batchResult.count;
                 brain.training.steps = startSteps + done;
                 const now = performance.now();
                 if (now - lastAutosaveAt >= 60000) {
@@ -4427,6 +4438,7 @@ function useLab() {
             notify('Ошибка обучения: ' + e.message, 'error');
         }
         finally {
+            if (cpuPool) cpuPool.close();
             runningRef.current = false;
             bump();
         }
