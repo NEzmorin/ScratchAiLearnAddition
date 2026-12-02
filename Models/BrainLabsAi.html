@@ -2555,6 +2555,7 @@ exports.makeScratch = makeScratch;
 exports.forward = forward;
 exports.trainStep = trainStep;
 exports.createCpuWorkerPool = createCpuWorkerPool;
+exports.createCpuSequentialFallback = createCpuSequentialFallback;
 exports.cpuWorkerSource = cpuWorkerSource;
 exports.evaluate = evaluate;
 exports.generate = generate;
@@ -3347,6 +3348,27 @@ function createCpuWorkerPool(brain, requestedWorkers = 0) {
             for (const worker of workers) worker.terminate();
             URL.revokeObjectURL(objectUrl);
         },
+    };
+}
+function createCpuSequentialFallback(brain) {
+    const logicalCores = Math.max(1, Number(typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2);
+    const scratch = (0, exports.makeScratch)(brain);
+    let closed = false;
+    return {
+        workers: 1,
+        logicalCores,
+        reservedCores: Math.max(0, logicalCores - 1),
+        async runBatch(examples, lr) {
+            if (closed) throw new Error('CPU fallback уже закрыт');
+            let lossSum = 0;
+            for (let i = 0; i < examples.length; i++) {
+                lossSum += (0, exports.trainStep)(brain, examples[i], lr, scratch);
+                if ((i & 15) === 15)
+                    await new Promise((resolve) => setTimeout(resolve, 0));
+            }
+            return { loss: examples.length ? lossSum / examples.length : 0, count: examples.length, updates: examples.length };
+        },
+        close() { closed = true; },
     };
 }
 function evaluate(b, examples, maxN = 500) {
@@ -4343,7 +4365,13 @@ function useLab() {
         };
         let cpuPool = null;
         try {
-            cpuPool = (0, brain_1.createCpuWorkerPool)(brain, cfg.cpuWorkers);
+            try {
+                cpuPool = (0, brain_1.createCpuWorkerPool)(brain, cfg.cpuWorkers);
+            }
+            catch (workerError) {
+                cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
+                log('Параллельные потоки недоступны: ' + (workerError?.message || String(workerError)) + '. Используется резервное CPU-обучение на одном потоке.', 'warn');
+            }
             const batchPerWorker = (0, brain_1.clamp)(Math.floor(cfg.cpuBatchPerWorker) || 32, 4, 128);
             const batchSize = cpuPool.workers * batchPerWorker;
             log('CPU-only обучение · Web Workers: ' + cpuPool.workers + '/' + cpuPool.logicalCores +
@@ -4376,7 +4404,18 @@ function useLab() {
                     reason = 'Подготовленные данные закончились';
                     break;
                 }
-                const batchResult = await cpuPool.runBatch(batch, lr);
+                let batchResult;
+                try {
+                    batchResult = await cpuPool.runBatch(batch, lr);
+                }
+                catch (workerError) {
+                    if (cpuPool.workers === 1)
+                        throw workerError;
+                    cpuPool.close();
+                    cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
+                    log('Рабочий поток завершился с ошибкой: ' + (workerError?.message || String(workerError)) + '. Переключаюсь на резервное CPU-обучение.', 'warn');
+                    batchResult = await cpuPool.runBatch(batch, lr);
+                }
                 const cpuPause = (0, brain_1.clamp)(Math.floor(cfg.cpuPauseMs) || 0, 0, 100);
                 if (cpuPause > 0)
                     await new Promise((resolve) => setTimeout(resolve, cpuPause));
