@@ -4,12 +4,12 @@ A browser-only continuation trainer for brains exported by the TurboWarp extensi
 
 ## Open
 
-Open `trainer.html` in a modern browser. It has no build step and no external dependencies. All selected files are processed locally in the browser.
+Open `BrainLabsAi.html` in a modern browser. It has no build step and no external dependencies. All selected files are processed locally in the browser.
 
 ## Workflow
 
 1. You can import the CSV/TSV/JSON dialogue file **before or after** loading a brain. The file picker and JSON import are available immediately.
-2. Either load a brain JSON exported by the AI Trainer extension (`ScratchAiLearnAddition.Brain`, version 1), or import dialogs and click **Создать новый мозг с нуля**. The fresh brain initializes a new vocabulary from the imported dialogue corpus and random model weights; it does not reuse NON’S v0.2 weights. It exports the same v1 format for TurboWarp compatibility.
+2. Either load a brain JSON exported by the AI Trainer extension (`ScratchAiLearnAddition.Brain`, version 1 or 2), or import dialogs and click **Создать новый мозг с нуля**. The fresh brain initializes a new vocabulary from the imported dialogue corpus and random model weights; it does not reuse NON’S v0.2 weights. New brains use two tanh hidden layers and export Brain v2. Existing Brain v1 files remain supported.
 3. Get dialogue pairs:
    - Recommended starter source: [Tiny-Russian-Dialogs on Hugging Face](https://huggingface.co/datasets/Fmluder/Tiny-Russian-Dialogs). Its card describes 125,000 Russian synthetic `q`/ `a` pairs and marks the dataset CC0-1.0.
    - Open the dataset page, choose **Files and versions**, and download the CSV file.
@@ -37,21 +37,22 @@ The importer normalizes records into three types:
 
 `weight` is clamped to 0.25–5. CSV accepts `type`, `text`, `q`, `a`, `category`, and `weight` columns; the existing Tiny-Russian-Dialogs `q,a` file is treated as Q&A. A small reviewed smoke-test corpus is available at `DataBase/Nons-Mixed-Starter.json` (40 records: 18 text, 18 Q&A, 4 edge cases). It is only a format/demo seed, not enough data for a useful model.
 
-The current network predicts the next token in a sequence. Standalone `text` records therefore teach continuation patterns, while Q&A and edge records teach assistant responses conditioned on a user message. This does not add semantic labels or a dedicated classification head.
+The current network predicts the next token in a sequence and uses two tanh hidden layers for newly created Brain v2 models. Standalone `text` records therefore teach continuation patterns, while Q&A and edge records teach assistant responses conditioned on a user message. This does not add semantic labels or a dedicated classification head.
 
 ## Compatibility and limitations
 
-- Continuing from a loaded brain keeps its architecture, vocabulary, embeddings, dense-layer weights, and Adam state. The new-brain option instead initializes a fresh v1-compatible model and vocabulary from the imported corpus.
+- Continuing from a loaded brain keeps its architecture, vocabulary, embeddings, dense-layer weights, and Adam state. The new-brain option initializes a fresh Brain v2 model with two hidden layers. Legacy Brain v1 models remain loadable and trainable with their original one-hidden-layer architecture.
 - Training uses the same one-example Adam update and the same fixed beta/epsilon values as the extension. Work is divided into small asynchronous chunks to keep the page responsive.
 - The Tiny-Russian-Dialogs source is synthetic, has many templated/reused answers, and is not multi-turn conversation data. Treat it as a starter experiment, not as a high-quality general conversational corpus.
 - The vocabulary is capped at 1,200 tokens. For a loaded brain, new embedding and output rows are initialized while old weights and optimizer state are preserved; a fresh brain builds its vocabulary before random initialization.
 - Dialogue training uses the `<assistant>` marker and predicts assistant-side tokens, matching `prepareDialogs`. The current browser trainer still accepts dialogue pairs, not a separate raw-sentence corpus; a 45% standalone-sentence / 45% Q&A / 10% edge-case mixture needs a prepared, labelled dataset before it can be trained as requested.
 - Validation is split by whole dialogue pairs, not by token examples. Small datasets (<10 pairs) have no held-out validation split.
-- This is still the original tiny next-token MLP, not a Transformer. These changes improve data balance, checkpoint selection and sampling, but they do not add attention or long-range memory and cannot guarantee coherent conversation.
+- This is still a small next-token MLP, not a Transformer. Brain v2 adds a second tanh hidden layer; it does not add attention or long-range memory and cannot guarantee coherent conversation.
+- Training is currently sequential in the browser thread. A multi-core Web Worker training backend has not yet been implemented.
 - The system prompt is stored in `settings.systemPrompt`. The current model has a very short context window, so the prompt can only influence generation to the extent its tokens fit and exist in the vocabulary.
 - Always keep an untouched backup of the original brain before training.
 
 ## Files
 
-- `trainer.html` — standalone trainer and test UI with dialogue-balanced sampling, vocabulary expansion, best-validation checkpoint restore/export, top-K sampling and repetition penalty.
+- `BrainLabsAi.html` — standalone trainer and test UI with Brain v1/v2 support, dialogue-balanced sampling, vocabulary expansion, best-validation checkpoint restore/export, top-K sampling and repetition penalty.
 - `nons-mini.js` — separate greeting-response prototype; it is not the neural brain.
