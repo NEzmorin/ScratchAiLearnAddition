@@ -2553,6 +2553,8 @@ exports.makeCursor = makeCursor;
 exports.makeScratch = makeScratch;
 exports.forward = forward;
 exports.trainStep = trainStep;
+exports.createCpuWorkerPool = createCpuWorkerPool;
+exports.cpuWorkerSource = cpuWorkerSource;
 exports.evaluate = evaluate;
 exports.generate = generate;
 exports.scoreAnswer = scoreAnswer;
@@ -3070,6 +3072,277 @@ function trainStep(b, ex, lr, s) {
         }
     }
     return loss;
+}
+
+function cpuWorkerSource() {
+    return `
+"use strict";
+self.onmessage = function (event) {
+  const data = event.data || {};
+  const id = data.id;
+  try {
+    const meta = data.meta;
+    const w = new Float64Array(data.weightsBuffer);
+    const inputs = new Int32Array(data.inputsBuffer);
+    const targets = new Int32Array(data.targetsBuffer);
+    const g = new Float64Array(meta.total);
+    const v = meta.vocabSize, e = meta.embeddingSize, h = meta.hiddenSize, c = meta.contextSize;
+    const inputSize = c * e, mid = !!meta.hasMid, off = meta.offsets;
+    const x = new Float64Array(inputSize), h1 = new Float64Array(h);
+    const h2 = mid ? new Float64Array(h) : null;
+    const probs = new Float64Array(v), dLogits = new Float64Array(v);
+    const dLast = new Float64Array(h), dFirst = new Float64Array(h);
+    const dPre2 = mid ? new Float64Array(h) : null;
+    const dPre1 = new Float64Array(h), dX = new Float64Array(inputSize);
+    let lossSum = 0;
+    for (let n = 0; n < targets.length; n++) {
+      const inputBase = n * c;
+      for (let p = 0; p < c; p++) {
+        const token = inputs[inputBase + p];
+        const tokenId = token >= 0 && token < v ? token : 1;
+        const embBase = off.embeddings + tokenId * e;
+        for (let k = 0; k < e; k++) x[p * e + k] = w[embBase + k];
+      }
+      for (let i = 0; i < h; i++) {
+        let z = w[off.b1 + i];
+        const row = off.W1 + i * inputSize;
+        for (let j = 0; j < inputSize; j++) z += w[row + j] * x[j];
+        h1[i] = Math.tanh(z);
+      }
+      if (mid) {
+        for (let i = 0; i < h; i++) {
+          let z = w[off.bmid + i];
+          const row = off.Wmid + i * h;
+          for (let j = 0; j < h; j++) z += w[row + j] * h1[j];
+          h2[i] = Math.tanh(z);
+        }
+      }
+      const lastHidden = mid ? h2 : h1;
+      let maxLogit = -Infinity;
+      for (let i = 0; i < v; i++) {
+        let z = w[off.b2 + i];
+        const row = off.W2 + i * h;
+        for (let j = 0; j < h; j++) z += w[row + j] * lastHidden[j];
+        probs[i] = z;
+        if (z > maxLogit) maxLogit = z;
+      }
+      let denom = 0;
+      for (let i = 0; i < v; i++) {
+        const p = Math.exp(Math.max(-40, Math.min(40, probs[i] - maxLogit)));
+        probs[i] = p;
+        denom += p;
+      }
+      for (let i = 0; i < v; i++) probs[i] /= denom;
+      const target = targets[n];
+      lossSum += -Math.log(Math.max(1e-12, probs[target]));
+      for (let i = 0; i < v; i++) dLogits[i] = probs[i] - (i === target ? 1 : 0);
+
+      dLast.fill(0);
+      for (let i = 0; i < v; i++) {
+        const d = dLogits[i], row = off.W2 + i * h;
+        g[off.b2 + i] += d;
+        for (let j = 0; j < h; j++) {
+          g[row + j] += d * lastHidden[j];
+          dLast[j] += w[row + j] * d;
+        }
+      }
+
+      if (mid) {
+        dFirst.fill(0);
+        for (let i = 0; i < h; i++) {
+          const d = dLast[i] * (1 - h2[i] * h2[i]);
+          dPre2[i] = d;
+          g[off.bmid + i] += d;
+          const row = off.Wmid + i * h;
+          for (let j = 0; j < h; j++) {
+            g[row + j] += d * h1[j];
+            dFirst[j] += w[row + j] * d;
+          }
+        }
+      } else {
+        dFirst.set(dLast);
+      }
+
+      dX.fill(0);
+      for (let i = 0; i < h; i++) {
+        const d = dFirst[i] * (1 - h1[i] * h1[i]);
+        dPre1[i] = d;
+        g[off.b1 + i] += d;
+        const row = off.W1 + i * inputSize;
+        for (let j = 0; j < inputSize; j++) {
+          g[row + j] += d * x[j];
+          dX[j] += w[row + j] * d;
+        }
+      }
+      for (let p = 0; p < c; p++) {
+        const raw = inputs[inputBase + p];
+        const tokenId = raw >= 0 && raw < v ? raw : 1;
+        const row = off.embeddings + tokenId * e;
+        const xBase = p * e;
+        for (let k = 0; k < e; k++) g[row + k] += dX[xBase + k];
+      }
+    }
+    self.postMessage({ id: id, gradientBuffer: g.buffer, lossSum: lossSum, count: targets.length }, [g.buffer]);
+  } catch (error) {
+    self.postMessage({ id: id, error: String(error && error.message || error) });
+  }
+};
+`;
+}
+function cpuParameterLayout(model) {
+    const v = model.vocabSize, e = model.embeddingSize, h = model.hiddenSize, c = model.contextSize;
+    const sizes = {
+        embeddings: v * e, W1: h * c * e, b1: h,
+        ...(model.Wmid ? { Wmid: h * h, bmid: h } : {}),
+        W2: v * h, b2: v,
+    };
+    const offsets = {};
+    let total = 0;
+    for (const key of Object.keys(sizes)) {
+        offsets[key] = total;
+        total += sizes[key];
+    }
+    return {
+        meta: { vocabSize: v, embeddingSize: e, hiddenSize: h, contextSize: c, hasMid: !!model.Wmid, offsets, total },
+        sizes,
+    };
+}
+function cpuPackParameters(model, layout) {
+    const packed = new Float64Array(layout.meta.total);
+    let cursor = 0;
+    const copy = (value) => {
+        if (Array.isArray(value[0])) {
+            for (const row of value)
+                for (let j = 0; j < row.length; j++) packed[cursor++] = row[j];
+        } else {
+            for (let j = 0; j < value.length; j++) packed[cursor++] = value[j];
+        }
+    };
+    for (const key of Object.keys(layout.sizes)) copy(model[key]);
+    return packed;
+}
+function cpuApplyGradients(brain, gradient, exampleCount, lr, layout) {
+    const m = brain.model;
+    m.t = (Number(m.t) || 0) + 1;
+    const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
+    const apply = (params, moments, variances, offset) => {
+        let index = offset;
+        const update = (p, g, j) => {
+            g = (0, exports.clamp)(g / exampleCount, -5, 5);
+            const mom = B1 * moments[j] + (1 - B1) * g;
+            const vel = B2 * variances[j] + (1 - B2) * g * g;
+            moments[j] = mom;
+            variances[j] = vel;
+            return p - (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
+        };
+        if (Array.isArray(params[0])) {
+            for (let i = 0; i < params.length; i++)
+                for (let j = 0; j < params[i].length; j++)
+                    params[i][j] = update(params[i][j], gradient[index++], moments[i][j], variances[i][j], j);
+        } else {
+            for (let j = 0; j < params.length; j++)
+                params[j] = update(params[j], gradient[index++], moments[j], variances[j], j);
+        }
+    };
+    for (const key of Object.keys(layout.sizes))
+        apply(m[key], m.m[key], m.vAdam[key], layout.meta.offsets[key]);
+}
+function createCpuWorkerPool(brain, requestedWorkers = 0) {
+    if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || !URL || typeof URL.createObjectURL !== 'function')
+        throw new Error('Браузер не поддерживает Web Workers');
+    const logicalCores = Math.max(1, Number(typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2);
+    const safeMaximum = Math.max(1, logicalCores - 1);
+    const count = requestedWorkers > 0
+        ? (0, exports.clamp)(Math.floor(requestedWorkers), 1, safeMaximum)
+        : safeMaximum;
+    const layout = cpuParameterLayout(brain.model);
+    const objectUrl = URL.createObjectURL(new Blob([cpuWorkerSource()], { type: 'text/javascript' }));
+    const workers = [];
+    let nextId = 1, closed = false;
+    try {
+        for (let i = 0; i < count; i++) {
+            const worker = new Worker(objectUrl);
+            worker.__cpuPending = null;
+            worker.onmessage = (event) => {
+                const pending = worker.__cpuPending;
+                if (!pending || event.data?.id !== pending.id) return;
+                worker.__cpuPending = null;
+                if (event.data.error) pending.reject(new Error(event.data.error));
+                else pending.resolve(event.data);
+            };
+            worker.onerror = (event) => {
+                const pending = worker.__cpuPending;
+                worker.__cpuPending = null;
+                if (pending) pending.reject(new Error(event.message || 'Ошибка CPU worker'));
+            };
+            workers.push(worker);
+        }
+    } catch (error) {
+        for (const worker of workers) worker.terminate();
+        URL.revokeObjectURL(objectUrl);
+        throw error;
+    }
+    const dispatch = (worker, payload, transfer) => new Promise((resolve, reject) => {
+        const id = nextId++;
+        worker.__cpuPending = { id, resolve, reject };
+        payload.id = id;
+        try {
+            worker.postMessage(payload, transfer);
+        } catch (error) {
+            worker.__cpuPending = null;
+            reject(error);
+        }
+    });
+    return {
+        workers: count,
+        async runBatch(examples, lr) {
+            if (closed) throw new Error('CPU worker pool уже закрыт');
+            if (!examples.length) return { loss: 0, count: 0, updates: 0 };
+            const weights = cpuPackParameters(brain.model, layout);
+            const active = Math.min(count, examples.length);
+            const perWorker = Math.ceil(examples.length / active);
+            const jobs = [];
+            for (let workerIndex = 0; workerIndex < active; workerIndex++) {
+                const from = workerIndex * perWorker;
+                const to = Math.min(examples.length, from + perWorker);
+                if (from >= to) break;
+                const size = to - from;
+                const inputs = new Int32Array(size * layout.meta.contextSize);
+                const targets = new Int32Array(size);
+                for (let n = 0; n < size; n++) {
+                    const example = examples[from + n];
+                    targets[n] = example.target;
+                    for (let p = 0; p < layout.meta.contextSize; p++)
+                        inputs[n * layout.meta.contextSize + p] = example.input[p] || 0;
+                }
+                const workerWeights = weights.slice();
+                const job = dispatch(workers[workerIndex], {
+                    meta: layout.meta,
+                    weightsBuffer: workerWeights.buffer,
+                    inputsBuffer: inputs.buffer,
+                    targetsBuffer: targets.buffer,
+                }, [workerWeights.buffer, inputs.buffer, targets.buffer]);
+                jobs.push(job);
+            }
+            const results = await Promise.all(jobs);
+            const totalCount = results.reduce((sum, result) => sum + result.count, 0);
+            const combined = new Float64Array(layout.meta.total);
+            let lossSum = 0;
+            for (const result of results) {
+                const part = new Float64Array(result.gradientBuffer);
+                for (let i = 0; i < combined.length; i++) combined[i] += part[i];
+                lossSum += result.lossSum;
+            }
+            cpuApplyGradients(brain, combined, totalCount, lr, layout);
+            return { loss: lossSum / totalCount, count: totalCount, updates: 1 };
+        },
+        close() {
+            if (closed) return;
+            closed = true;
+            for (const worker of workers) worker.terminate();
+            URL.revokeObjectURL(objectUrl);
+        },
+    };
 }
 function evaluate(b, examples, maxN = 500) {
     if (!examples.length)
