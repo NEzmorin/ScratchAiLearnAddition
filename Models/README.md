@@ -62,3 +62,10 @@ This is candidate generation and reranking, not a trained semantic critic or a g
 
 - `BrainLabsAi.html` — standalone CPU-only multi-worker trainer and test UI with Brain v1/v2 support, gradient-averaged mini-batches, adjustable CPU worker count, load pacing, dialogue-balanced sampling, vocabulary expansion, best-validation checkpoint restore/export, top-K sampling and repetition penalty.
 - `nons-mini.js` — separate greeting-response prototype; it is not the neural brain.
+
+
+## Text-understanding prototype
+
+The Chat tab includes a transparent, rule-based text analyzer for the current input (or the latest user message). It reports likely intent (greeting, request, question, joke, thanks, farewell, apology, desire/refusal), nearby negation cues, a small sentiment lexicon, possible sarcasm, colloquial/profane wording, direct-address insult cues, and salient words.
+
+This is an inspectable first-stage heuristic layer, **not a trained neural classifier**. It does not update the brain's weights and does not yet alter generated replies. It can miss inflections, idioms, irony, and longer-range context; its confidence values are heuristic, not calibrated probabilities. Use the panel to find failure cases and build reviewed labelled examples before training a learned text-understanding component.
