@@ -538,6 +538,7 @@
 
     train(args) {
       if (!this.model) return this.setError("Сначала создайте модель");
+      if (!this.examples.length) return this.setError("Сначала подготовьте примеры для обучения");
       const count = clamp(Math.floor(Number(args.STEPS) || 1), 1, 2000);
       const lr = clamp(Number(args.LR) || 0.01, 0.000001, 0.1);
       this.learningRate = lr;
@@ -790,6 +791,8 @@
       if (marker === undefined) return this.setError("В словаре модели нет токена <assistant>");
       const ctx = this.contextSize;
       const examples = [];
+      this.examples = [];
+      this.validationExamples = [];
       for (const pair of this.rawDialogs) {
         const tokens = ["<user>", ...tokenize(pair.user), "<assistant>", ...tokenize(pair.assistant), "<eos>"];
         const ids = tokens.map(token => this.tokenToId[token] === undefined ? 1 : this.tokenToId[token]);
