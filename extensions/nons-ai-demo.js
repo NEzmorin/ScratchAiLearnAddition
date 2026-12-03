@@ -903,7 +903,7 @@
         ids.push(id);
         context.dynamic = context.dynamic.concat([id]).slice(-context.dynCap);
       }
-      const words = continuation.toLocaleLowerCase("ru").match(/[\\p{L}\\p{N}]+/gu) || [];
+      const words = continuation.toLocaleLowerCase("ru").match(/[\p{L}\p{N}]+/gu) || [];
       const seen = new Set(), bigrams = new Set();
       let repeatedTokens = 0, repeatedBigrams = 0;
       for (let i = 0; i < words.length; i++) {
