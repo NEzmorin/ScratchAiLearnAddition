@@ -87,6 +87,7 @@
           { opcode: "clearSystemPrompt", blockType: Scratch.BlockType.COMMAND, text: "очистить системный промпт" },
           { opcode: "generateReply", blockType: Scratch.BlockType.COMMAND, text: "ответить токенов [COUNT] на [PROMPT] температура [TEMP]", arguments: { COUNT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 20 }, PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "Привет! Как дела?" }, TEMP: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.8 } } },
           { opcode: "loadBrainURL", blockType: Scratch.BlockType.COMMAND, text: "загрузить мозг по URL [URL]", arguments: { URL: { type: Scratch.ArgumentType.STRING, defaultValue: "https://raw.githubusercontent.com/NEzmorin/ScratchAiLearnAddition/main/Models/NonsBrainAi65Kparamtrov.json" } } },
+          { opcode: "loadBrainFile", blockType: Scratch.BlockType.COMMAND, text: "загрузить мозг из JSON-файла" },
           { opcode: "thinkReply", blockType: Scratch.BlockType.COMMAND, text: "режим размышления на [PROMPT] токенов [COUNT] температура [TEMP] кандидатов [CANDIDATES]", arguments: { PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "Привет! Как дела?" }, COUNT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 60 }, TEMP: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.7 }, CANDIDATES: { type: Scratch.ArgumentType.NUMBER, defaultValue: 3 } } },
           { opcode: "prepareFineTune", blockType: Scratch.BlockType.COMMAND, text: "подготовить дообучение на добавленных диалогах" },
           { opcode: "getLastReply", blockType: Scratch.BlockType.REPORTER, text: "последний ответ Non's" },
@@ -781,6 +782,32 @@
         this.loadBrain({ JSON: json });
       } catch (e) {
         this.setError("Загрузка мозга по URL: " + (e && e.message ? e.message : e));
+      }
+    }
+
+
+    async loadBrainFile() {
+      try {
+        if (typeof document === "undefined") throw new Error("Выбор файла недоступен в этой среде");
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = ".json,application/json";
+        input.style.display = "none";
+        const file = await new Promise(resolve => {
+          input.onchange = () => resolve(input.files && input.files[0] ? input.files[0] : null);
+          input.oncancel = () => resolve(null);
+          document.body.appendChild(input);
+          input.click();
+        });
+        if (input.parentNode) input.parentNode.removeChild(input);
+        if (!file) {
+          this.status = "Загрузка файла отменена";
+          return;
+        }
+        const json = await file.text();
+        this.loadBrain({ JSON: json });
+      } catch (e) {
+        this.setError("Загрузка JSON-файла: " + (e && e.message ? e.message : e));
       }
     }
 
