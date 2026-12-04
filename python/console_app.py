@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import gc
 import json
 import os
 import sys
@@ -126,9 +127,10 @@ class TrainingThread(QThread):
 
     def __init__(self, brain: dict, paths: list[Path], records: list[dict], config: dict, cases: list[dict], parent=None):
         super().__init__(parent)
-        self.brain = copy.deepcopy(brain)
+        # Share the Brain object: deep-copying millions of Python floats and Adam moments doubles RAM.
+        self.brain = brain
         self.paths = list(paths)
-        self.records = copy.deepcopy(records)
+        self.records = list(records)
         self.config = dict(config)
         self.cases = copy.deepcopy(cases)
         self.stop_event = threading.Event()
@@ -529,8 +531,10 @@ class MainWindow(QMainWindow):
         result_row = QHBoxLayout()
         self.best_info = label("BEST CHECKPOINT: —", "amber")
         result_row.addWidget(self.best_info, 1)
-        result_row.addWidget(button("ВОССТАНОВИТЬ ЛУЧШИЕ ВЕСА", self.restore_best))
-        result_row.addWidget(button("СОХРАНИТЬ ТЕКУЩИЙ BRAIN", self.save_brain_dialog))
+        self.restore_best_button = button("ВОССТАНОВИТЬ ЛУЧШИЕ ВЕСА", self.restore_best)
+        self.save_train_button = button("СОХРАНИТЬ ТЕКУЩИЙ BRAIN", self.save_brain_dialog)
+        result_row.addWidget(self.restore_best_button)
+        result_row.addWidget(self.save_train_button)
         rv.addLayout(result_row)
         layout.addWidget(run, 1)
         return page
@@ -991,6 +995,12 @@ class MainWindow(QMainWindow):
             return
         if self.worker and self.worker.isRunning():
             return
+        if self.job and self.job.isRunning():
+            QMessageBox.information(self, "Задача выполняется", "Дождись завершения текущего сканирования/импорта.")
+            return
+        if self.chat_job and self.chat_job.isRunning():
+            QMessageBox.information(self, "Чат занят", "Дождись завершения текущей генерации.")
+            return
         config = {
             "mode": self.train_mode.currentData(),
             "learning_rate": self.lr_spin.value(), "minutes": self.minutes_spin.value(),
@@ -1013,6 +1023,14 @@ class MainWindow(QMainWindow):
         self.phase_label.setText("Подготовка...")
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
+        self.restore_best_button.setEnabled(False)
+        self.save_train_button.setEnabled(False)
+        for tab_index in range(self.tabs.count()):
+            self.tabs.setTabEnabled(tab_index, tab_index == 3)
+        self.runtime = None
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         self.worker = TrainingThread(self.brain, self.dataset_paths, self.records, config, self.cases, self)
         self.worker.event.connect(self.on_training_event)
         self.worker.failed.connect(self.on_training_failed)
@@ -1061,6 +1079,15 @@ class MainWindow(QMainWindow):
     def on_training_failed(self, error: str):
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
+        self.restore_best_button.setEnabled(True)
+        self.save_train_button.setEnabled(True)
+        for tab_index in range(self.tabs.count()):
+            self.tabs.setTabEnabled(tab_index, True)
+        try:
+            self._rebuild_runtime()
+            self._refresh_all()
+        except Exception as restore_error:
+            self.log("Не удалось пересоздать chat runtime: " + str(restore_error))
         self.phase_label.setText("ERROR")
         self.log("TRAIN ERROR: " + error)
         QMessageBox.critical(self, "Ошибка обучения", error)
@@ -1071,6 +1098,10 @@ class MainWindow(QMainWindow):
         self._rebuild_runtime()
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
+        self.restore_best_button.setEnabled(True)
+        self.save_train_button.setEnabled(True)
+        for tab_index in range(self.tabs.count()):
+            self.tabs.setTabEnabled(tab_index, True)
         self.progress_bar.setValue(1000)
         self.phase_label.setText("ГОТОВО · Brain сохранён")
         self._refresh_all()
@@ -1294,9 +1325,18 @@ class MainWindow(QMainWindow):
         self._run_job(evaluate, done)
 
     def closeEvent(self, event):
-        if self.worker and self.worker.isRunning():
-            self.worker.stop()
-            self.worker.wait(3000)
+        threads = [self.worker, self.job, self.chat_job]
+        for thread in threads:
+            if thread and thread.isRunning():
+                if isinstance(thread, TrainingThread):
+                    thread.stop()
+                if not thread.wait(5000):
+                    QMessageBox.information(
+                        self, "Задача ещё выполняется",
+                        "Остановка запрошена. Дождись завершения текущей операции и закрой окно ещё раз."
+                    )
+                    event.ignore()
+                    return
         if self.brain:
             try:
                 save_brain(AUTOSAVE_FILE, self.brain)
