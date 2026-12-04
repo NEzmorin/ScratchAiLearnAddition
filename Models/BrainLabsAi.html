@@ -3975,6 +3975,7 @@ function createCpuSequentialFallback(brain) {
         async runBatch(examples, lr) {
             if (closed) throw new Error('CPU fallback уже закрыт');
             if (brain.model.architecture === 'mlp-deep-v1') {
+                if (!examples.length) return { loss: 0, count: 0, updates: 0 };
                 clearDeepMlpGradients(scratch);
                 let lossSum = 0;
                 for (let i = 0; i < examples.length; i++) {
@@ -4446,10 +4447,9 @@ function generateThinking(b, prompt, systemPrompt, o = {}) {
                 (candidate.qualityScore === bestQuality.qualityScore && candidate.score > bestQuality.score)) {
                 bestQuality = candidate;
             }
-            if (candidate.qualityScore >= 0.90 &&
-                (!strongChoice || candidate.qualityScore > strongChoice.qualityScore ||
-                (candidate.qualityScore === strongChoice.qualityScore && candidate.score > strongChoice.score))) {
+            if (candidate.qualityScore >= 0.90) {
                 strongChoice = candidate;
+                break;
             }
         }
         if (strongChoice) break;
