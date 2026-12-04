@@ -133,7 +133,7 @@ class BrainEngineSmokeTests(unittest.TestCase):
             ([token_to_id.get(token, 1) for token in row], token_to_id.get(target, 1), weight)
             for row, target, weight in validation_sample
         ]
-        self.assertTrue(any(target == token_to_id["кварцит"] for _, target, _ in mapped))
+        self.assertTrue(any(token_to_id["кварцит"] in row for row, _, _ in mapped))
 
     def test_legacy_mlp_formats(self):
         for version in (1, 2):
