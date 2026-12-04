@@ -4194,7 +4194,7 @@ exports.DEFAULT_CONFIG = {
     cpuWorkers: 0, cpuBatchPerWorker: 32, cpuPauseMs: 2,
     maxSteps: 2000000, minutes: 20, lr: 0.003, evalEvery: 500, patience: 8, patienceEnabled: true, minDelta: 0.001,
     targetScore: 0.85, passThreshold: 0.6, drill: true, drillProb: 0.2, adaptiveLR: true,
-    temperature: 0.7, topK: 20, repPenalty: 1.15, thinkCandidates: 3, dialogLimit: 10000,
+    temperature: 0.7, topK: 20, repPenalty: 1.15, thinkCandidates: 3, dialogLimit: 10000, adaptiveLearning: false,
 };
 const IDLE = { running: false, mode: null, done: 0, elapsed: 0, budget: 0, epoch: 1, speed: 0, ema: 0, lr: 0, phase: '', maxSteps: 0 };
 
@@ -5131,10 +5131,64 @@ function useLab() {
         else if (prefs.verbosity === 'detailed') { options.thinkMaxTokens = 100; options.conceptTokens = 18; }
         return (0, brain_1.generateThinking)(b, prompt, systemPrompt, options);
     }, []);
-    const fixAnswer = (0, react_1.useCallback)((prompt, expected) => {
-        setCases([...casesRef.current, { id: (0, brain_1.uid)(), prompt, expected, keywords: '' }]);
-        setRecords([...recordsRef.current, { id: (0, brain_1.uid)(), type: 'qa', user: prompt, assistant: expected, weight: 3, category: 'qa' }]);
-        notify('Исправление добавлено в датасет (вес 3) и в эталоны', 'ok');
+    const fixAnswer = (0, react_1.useCallback)(async (prompt, expected) => {
+        prompt = String(prompt || '').trim();
+        expected = String(expected || '').trim();
+        if (!prompt || !expected) return notify('Нужны и исходный вопрос, и исправленный ответ', 'warn');
+        const record = { id: (0, brain_1.uid)(), type: 'qa', user: prompt, assistant: expected, weight: 3, category: 'user-correction' };
+        setCases([...casesRef.current, { id: (0, brain_1.uid)(), prompt, expected, keywords: '', category: 'user-correction' }]);
+        setRecords([...recordsRef.current, record]);
+        if (!cfgRef.current.adaptiveLearning) {
+            notify('Исправление добавлено в датасет. Автообучение на исправлениях выключено.', 'ok');
+            return;
+        }
+        if (runningRef.current) {
+            notify('Исправление сохранено в датасет. Мгновенное обновление весов пропущено, потому что уже идёт полное обучение.', 'warn');
+            return;
+        }
+        const brain = brainRef.current;
+        if (!brain) return notify('Исправление сохранено, но мозг не загружен для адаптации.', 'warn');
+        const checkpoint = JSON.stringify(brain);
+        try {
+            (0, brain_1.extendVocab)(brain, [prompt, expected]);
+            const examples = (0, brain_1.makeExamples)(brain, [record]).examples;
+            if (!examples.length) throw new Error('Не удалось построить обучающие примеры');
+            const lossBefore = (0, brain_1.evaluate)(brain, examples, examples.length);
+            const scratch = (0, brain_1.makeScratch)(brain);
+            const updates = Math.min(32, Math.max(4, examples.length * 2));
+            const lr = (0, brain_1.clamp)((Number(cfgRef.current.lr) || 0.003) * 0.08, 0.00005, 0.0005);
+            let lossSum = 0;
+            for (let i = 0; i < updates; i++) {
+                const ex = examples[i % examples.length];
+                lossSum += (0, brain_1.trainStep)(brain, ex, lr, scratch);
+                if ((i & 3) === 3) await new Promise((resolve) => setTimeout(resolve, 0));
+            }
+            const lossAfter = (0, brain_1.evaluate)(brain, examples, examples.length);
+            const finiteTree = (value) => Array.isArray(value)
+                ? value.every(finiteTree)
+                : typeof value !== 'number' || Number.isFinite(value);
+            const finite = Object.values(brain.model).every(finiteTree);
+            if (!finite || !Number.isFinite(lossAfter) || lossAfter > lossBefore * 1.15) {
+                brainRef.current = (0, brain_1.validateBrain)(JSON.parse(checkpoint));
+                bump();
+                notify('Защитная проверка отклонила адаптацию: исходные веса восстановлены. Исправление осталось в датасете.', 'warn');
+                return;
+            }
+            brain.training.steps = (Number(brain.training.steps) || 0) + updates;
+            brain.training.loss = lossAfter;
+            brain.training.trainLoss = lossAfter;
+            brain.training.learningRate = lr;
+            dirtyRef.current = true;
+            prepRef.current = null;
+            setPrepInfo(null);
+            bump();
+            notify('BrainLabsAi подстроил веса по исправлению: ' + updates + ' обновлений, loss ' + lossBefore.toFixed(3) + ' → ' + lossAfter.toFixed(3) + '.', 'ok');
+        }
+        catch (error) {
+            brainRef.current = (0, brain_1.validateBrain)(JSON.parse(checkpoint));
+            bump();
+            notify('Мгновенная адаптация не выполнена: ' + (error?.message || String(error)) + '. Исходные веса восстановлены; исправление сохранено в датасете.', 'warn');
+        }
     }, [notify, setCases, setRecords]);
     const pickCasesFromData = (0, react_1.useCallback)((n) => {
         const qa = recordsRef.current.filter((r) => r.type !== 'text');
@@ -5350,7 +5404,7 @@ function ChatTab({ lab }) {
                                                             setFixing(null);
                                                         } } }), (0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "success", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { className: "h-4 w-4" }), disabled: !fix.trim(), onClick: () => { if (m.prompt)
                                                             lab.fixAnswer(m.prompt, fix.trim()); setFixing(null); }, children: "\u0412 \u0434\u0430\u0442\u0430\u0441\u0435\u0442" })] }))] })] }, m.id))), (0, jsx_runtime_1.jsx)("div", { ref: end })] }), (0, jsx_runtime_1.jsxs)("form", { className: "flex gap-2", onSubmit: (e) => { e.preventDefault(); send(); }, children: [(0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls, placeholder: "\u0421\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F\u2026", value: text, onChange: (e) => setText(e.target.value), disabled: !lab.brain }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", type: "submit", disabled: !lab.brain || !text.trim(), icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Send, { className: "h-4 w-4" }), children: "\u041E\u0442\u043F\u0440\u0430\u0432\u0438\u0442\u044C" })] })] }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B \u0433\u0435\u043D\u0435\u0440\u0430\u0446\u0438\u0438", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.SlidersHorizontal, { className: "h-4 w-4" }), subtitle: "\u0412\u043B\u0438\u044F\u044E\u0442 \u043D\u0430 \u0442\u0435\u0441\u0442 \u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443 \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432 (\u0442\u0430\u043C \u2014 \u0436\u0430\u0434\u043D\u044B\u0439 \u0440\u0435\u0436\u0438\u043C)", children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-3", children: [chatMode === 'think' && (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Количество концептов", hint: "Число коротких вариантов до финальной генерации.", value: c.thinkCandidates || 3, min: 2, max: 5, step: 1, onChange: (v) => lab.setConfig({ thinkCandidates: Math.max(2, Math.min(5, Math.round(v))) }) }),
-        (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430", hint: "\u043D\u0438\u0436\u0435 \u2014 \u043F\u0440\u0435\u0434\u0441\u043A\u0430\u0437\u0443\u0435\u043C\u0435\u0435, \u0432\u044B\u0448\u0435 \u2014 \u043A\u0440\u0435\u0430\u0442\u0438\u0432\u043D\u0435\u0435", value: c.temperature, min: 0.05, max: 3, step: 0.05, onChange: (v) => lab.setConfig({ temperature: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Top-K", hint: "\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u043B\u0443\u0447\u0448\u0438\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u0440\u0430\u0441\u0441\u043C\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044C", value: c.topK, min: 1, max: 1000, onChange: (v) => lab.setConfig({ topK: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0428\u0442\u0440\u0430\u0444 \u043F\u043E\u0432\u0442\u043E\u0440\u043E\u0432", hint: "1 \u2014 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D", value: c.repPenalty, min: 1, max: 2.5, step: 0.05, onChange: (v) => lab.setConfig({ repPenalty: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", onClick: () => setMsgs([]), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C \u0447\u0430\u0442" })] }) }) , (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "Память пользователя", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BrainCircuit, { className: "h-4 w-4" }), subtitle: "Запоминает только повторяющиеся явные просьбы. Веса нейросети не меняются.", children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-3 text-xs", children: [
+        (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430", hint: "\u043D\u0438\u0436\u0435 \u2014 \u043F\u0440\u0435\u0434\u0441\u043A\u0430\u0437\u0443\u0435\u043C\u0435\u0435, \u0432\u044B\u0448\u0435 \u2014 \u043A\u0440\u0435\u0430\u0442\u0438\u0432\u043D\u0435\u0435", value: c.temperature, min: 0.05, max: 3, step: 0.05, onChange: (v) => lab.setConfig({ temperature: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Top-K", hint: "\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u043B\u0443\u0447\u0448\u0438\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u0440\u0430\u0441\u0441\u043C\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044C", value: c.topK, min: 1, max: 1000, onChange: (v) => lab.setConfig({ topK: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0428\u0442\u0440\u0430\u0444 \u043F\u043E\u0432\u0442\u043E\u0440\u043E\u0432", hint: "1 \u2014 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D", value: c.repPenalty, min: 1, max: 2.5, step: 0.05, onChange: (v) => lab.setConfig({ repPenalty: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", onClick: () => setMsgs([]), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C \u0447\u0430\u0442" })] }) }) , (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "Память пользователя", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BrainCircuit, { className: "h-4 w-4" }), subtitle: "Профиль стиля хранится отдельно. Весами можно управлять отдельно — только по вашим явным исправлениям.", children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-3 text-xs", children: [
     (0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.04] p-3", children: [
         (0, jsx_runtime_1.jsxs)("div", { className: "text-slate-200", children: ["Длина ответа: ", memory.verbosity.active === 'short' ? 'короче' : memory.verbosity.active === 'detailed' ? 'подробнее' : 'обычная'] }),
         (0, jsx_runtime_1.jsx)("div", { className: "mt-1 text-slate-500", children: memory.verbosity.pending ? "Ожидает ещё одного подтверждения: " + (memory.verbosity.pending === 'short' ? 'короче' : 'подробнее') : memory.verbosity.active !== 'normal' ? "Подтверждений: " + memory.verbosity.confirmations : "Пока нет устойчивого предпочтения" })
@@ -5358,6 +5412,13 @@ function ChatTab({ lab }) {
     (0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.04] p-3", children: [
         (0, jsx_runtime_1.jsxs)("div", { className: "text-slate-200", children: ["Эмодзи: ", memory.emoji.active === 'none' ? 'не использовать' : memory.emoji.active === 'some' ? 'иногда использовать' : 'без предпочтения'] }),
         (0, jsx_runtime_1.jsx)("div", { className: "mt-1 text-slate-500", children: memory.emoji.pending ? "Ожидает ещё одного подтверждения: " + (memory.emoji.pending === 'none' ? 'не использовать' : 'использовать') : memory.emoji.active !== 'normal' ? "Подтверждений: " + memory.emoji.confirmations : "Пока нет устойчивого предпочтения" })
+    ] }),
+    (0, jsx_runtime_1.jsxs)("label", { className: "flex cursor-pointer items-start gap-2 rounded-lg border border-indigo-400/20 bg-indigo-500/[0.06] p-3", children: [
+        (0, jsx_runtime_1.jsx)("input", { type: "checkbox", className: "mt-0.5 accent-indigo-400", checked: !!c.adaptiveLearning, onChange: (e) => lab.setConfig({ adaptiveLearning: e.target.checked }) }),
+        (0, jsx_runtime_1.jsxs)("span", { children: [
+            (0, jsx_runtime_1.jsx)("span", { className: "block font-medium text-slate-200", children: "Адаптивное обучение на исправлениях" }),
+            (0, jsx_runtime_1.jsx)("span", { className: "mt-1 block text-slate-500", children: "При нажатии «В датасет» модель сразу делает небольшую серию обновлений весов. Работает с MLP v1/v2 и Transformer v3; не зависит от режима чата." })
+        ] })
     ] }),
     (0, jsx_runtime_1.jsxs)("div", { className: "flex items-center justify-between gap-2", children: [
         (0, jsx_runtime_1.jsx)("span", { className: "text-slate-500", children: "Хранится локально в этом браузере." }),
