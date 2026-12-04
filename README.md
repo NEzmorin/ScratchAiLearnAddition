@@ -42,6 +42,10 @@ This is a small educational neural language model, not a modern large language m
 
 The standalone browser trainer includes a Chat mode called **Размышление**. It samples several short candidate continuations, ranks them using the model's token likelihood and repetition/length heuristics, then generates and ranks two final drafts conditioned on the selected candidate. This is an experimental multi-pass decoding feature, not a trained reasoning model or a semantic fact-checker. The current Brain v2 context window remains at most 12 tokens.
 
+## User preference memory
+
+The browser Chat tab has a separate local preference profile. Repeated explicit requests can enable shorter or more detailed answers and emoji preferences. The profile is stored in browser local storage, is not included in brain JSON, and never changes neural weights or optimizer state. A preference requires two confirmations and can be cleared from the Chat tab.
+
 ## Brain format
 JSON format identifier: `ScratchAiLearnAddition.Brain`.
 - Version 1: legacy single-hidden-layer architecture.
