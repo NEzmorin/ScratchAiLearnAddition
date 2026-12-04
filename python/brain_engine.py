@@ -1162,7 +1162,7 @@ class RuntimeFromModel(BrainRuntime):
         self.model = model.eval()
         self.vocab = vocab
         self.token_to_id = {token: i for i, token in enumerate(vocab)}
-        self.system_prompt = ""}
+        self.system_prompt = ""
 
 
 def train_correction(brain: dict[str, Any], prompt: str, answer: str, updates: int = 8, learning_rate: float = 0.0002,
