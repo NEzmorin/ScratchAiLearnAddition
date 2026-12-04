@@ -29,7 +29,7 @@ from brain_engine import (
     create_brain, extend_vocab, iter_records, load_brain, normalize_record,
     parameter_count, preference_update, apply_preferences, strip_emoji,
     record_text, tokenize, validation_record, train_model, train_correction,
-    run_cases, save_brain,
+    run_cases, save_brain, analyze_text, preference_self_test,
 )
 
 APP_DIR = Path(os.getenv("APPDATA", Path.home())) / "ScratchAiLearnAddition"
@@ -279,6 +279,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._page_data(), "ДАТАСЕТ")
         self.tabs.addTab(self._page_train(), "ОБУЧЕНИЕ")
         self.tabs.addTab(self._page_chat(), "ЧАТ")
+        self.tabs.addTab(self._page_analyzer(), "АНАЛИЗ")
         self.tabs.addTab(self._page_eval(), "EVAL")
         outer.addWidget(self.tabs, 1)
 
@@ -483,6 +484,8 @@ class MainWindow(QMainWindow):
         self.early_stop_check.setChecked(True)
         self.adaptive_lr_check = QCheckBox("Адаптивный learning rate на плато")
         self.adaptive_lr_check.setChecked(True)
+        self.drill_check = QCheckBox("Дотренировка провальных эталонов (SMART)")
+        self.drill_probability_spin = double_spin(0.20, 0.05, 0.60, 2, 0.05)
         fields = [
             ("MODE", self.train_mode), ("LEARNING RATE", self.lr_spin),
             ("TIME BUDGET · MIN", self.minutes_spin), ("BATCH SIZE", self.batch_spin),
@@ -499,6 +502,9 @@ class MainWindow(QMainWindow):
         form.addWidget(self.extend_vocab_check, 6, 2, 1, 2)
         form.addWidget(self.early_stop_check, 7, 0, 1, 2)
         form.addWidget(self.adaptive_lr_check, 7, 2, 1, 2)
+        form.addWidget(self.drill_check, 8, 0, 1, 2)
+        form.addWidget(label("DRILL PROBABILITY"), 8, 2)
+        form.addWidget(self.drill_probability_spin, 8, 3)
         layout.addWidget(controls)
 
         run = QGroupBox("TRAIN CONTROL  /  ХОД ОБУЧЕНИЯ")
@@ -543,6 +549,8 @@ class MainWindow(QMainWindow):
         control.addWidget(self.chat_mode, 1)
         control.addWidget(self.chat_emoji_check)
         control.addWidget(self.adaptive_check)
+        control.addWidget(button("ПРОВЕРИТЬ ПАМЯТЬ", self.test_preferences))
+        control.addWidget(button("СБРОСИТЬ ПАМЯТЬ", self.reset_preferences))
         layout.addLayout(control)
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
@@ -566,6 +574,23 @@ class MainWindow(QMainWindow):
         fix.addWidget(self.fix_answer, 2)
         fix.addWidget(button("В ДАТАСЕТ", self.apply_correction))
         layout.addWidget(fix_group)
+        return page
+
+    def _page_analyzer(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        intro = label("RULE-BASED TEXT INSPECTOR  /  ПРЕДВАРИТЕЛЬНЫЙ АНАЛИЗ ТЕКСТА\n"
+                      "Отрицания, намерение, тональность, разговорные маркеры, возможный сарказм и ключевые слова. "
+                      "Это диагностические эвристики, не обученный классификатор.", "muted")
+        layout.addWidget(intro)
+        self.analyzer_input = QPlainTextEdit()
+        self.analyzer_input.setPlaceholderText("Вставь фразу или диалог для анализа…")
+        self.analyzer_input.setMaximumHeight(150)
+        layout.addWidget(self.analyzer_input)
+        layout.addWidget(button("АНАЛИЗИРОВАТЬ ТЕКСТ", self.run_text_analysis, True))
+        self.analyzer_output = QPlainTextEdit()
+        self.analyzer_output.setReadOnly(True)
+        layout.addWidget(self.analyzer_output, 1)
         return page
 
     def _page_eval(self):
@@ -979,6 +1004,8 @@ class MainWindow(QMainWindow):
             "loader_workers": self.loader_workers_spin.value(), "mixed_precision": self.mixed_precision_check.isChecked(),
             "extend_vocab": self.extend_vocab_check.isChecked(), "early_stop": self.early_stop_check.isChecked(),
             "adaptive_lr": self.adaptive_lr_check.isChecked(),
+            "drill": self.drill_check.isChecked(),
+            "drill_probability": self.drill_probability_spin.value(),
             "output": str(self._training_output_path()),
             "autosave": str(AUTOSAVE_FILE),
         }
@@ -1028,6 +1055,8 @@ class MainWindow(QMainWindow):
             self.phase_label.setText(f"RUNNING · {event.get('device','')}")
             if event.get("best_val", float("inf")) < float("inf"):
                 self.best_info.setText(f"BEST VALIDATION LOSS: {event['best_val']:.5f} · без улучшения: {event.get('no_improve',0)}")
+            elif event.get("best_score", -1) >= 0:
+                self.best_info.setText(f"BEST SMART SCORE: {event['best_score']:.1%} · без улучшения: {event.get('no_improve',0)}")
         elif kind == "finished":
             self.last_result = event
             self.log(f"TRAIN FINISHED: {event.get('reason')} · {event.get('examples',0):,} examples · {event.get('speed',0):.1f} ex/s")
@@ -1143,6 +1172,44 @@ class MainWindow(QMainWindow):
             self.log(message)
             self.fix_answer.clear()
         self._run_job(finetune, done)
+
+    def test_preferences(self):
+        result = preference_self_test()
+        self.log(f"PREFERENCE SELF-TEST: {result['passed']}/{result['total']} passed")
+        for name, passed in result["checks"]:
+            self.log(("PASS" if passed else "FAIL") + " · " + name)
+        QMessageBox.information(self, "Preference memory self-test",
+                                f"Проверено: {result['passed']} из {result['total']}\n\n" +
+                                "\n".join(("✓ " if passed else "✗ ") + name for name, passed in result["checks"]))
+
+    def reset_preferences(self):
+        self.profile = {"preferences": {}, "pending": {}}
+        self._save_settings()
+        self.log("Профиль предпочтений и счётчики подтверждений сброшены.")
+
+    def run_text_analysis(self):
+        source = self.analyzer_input.toPlainText().strip()
+        if not source:
+            return
+        result = analyze_text(source)
+        intents = ", ".join(result["intents"]) or "не определено"
+        negations = ", ".join(result["negations"]) or "нет"
+        colloquial = ", ".join(result["colloquial"]) or "нет"
+        salient = ", ".join(f"{word}×{count}" for word, count in result["salient_words"]) or "нет"
+        report = [
+            "TEXT ANALYSIS REPORT",
+            f"tokens: {result['tokens']} | words: {result['words']}",
+            f"intent: {intents}",
+            f"negation markers: {negations}",
+            f"sentiment: {result['sentiment']} ({result['sentiment_score']:+d})",
+            f"colloquial markers: {colloquial}",
+            f"possible sarcasm: {'yes / возможен' if result['possible_sarcasm'] else 'no / не найден'}",
+            f"salient words: {salient}",
+            "",
+            "NOTE: rule-based hints only; this is not semantic understanding or fact checking."
+        ]
+        self.analyzer_output.setPlainText("\n".join(report))
+        self.log("Rule-based анализ текста выполнен.")
 
     def add_case(self):
         prompt, expected = self.case_prompt.text().strip(), self.case_expected.text().strip()
