@@ -10,7 +10,7 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 import torch
 
@@ -913,6 +913,7 @@ class MainWindow(QMainWindow):
             return
         brain_copy = copy.deepcopy(self.brain)
         paths, records = list(self.dataset_paths), copy.deepcopy(self.records)
+        extend_enabled = self.extend_vocab_check.isChecked()
         def prepare(emit):
             from brain_engine import scan_dataset
             emit("Сканирование записей, train/validation и OOV...")
@@ -922,7 +923,7 @@ class MainWindow(QMainWindow):
             per_token = (2 * int(m["embeddingSize"]) + 1) if m["architecture"].startswith("transformer") else (int(m["embeddingSize"]) + int(m["hiddenSize"]) + 1)
             room = max(0, (MAX_PARAMS - parameter_count(m)) // per_token)
             allowed = Counter(dict(stats["token_counts"].most_common(min(MAX_VOCAB - len(brain_copy["vocab"]), room))))
-            added = extend_vocab(brain_copy, allowed) if self.extend_vocab_check.isChecked() else 0
+            added = extend_vocab(brain_copy, allowed) if extend_enabled else 0
             return {"brain": brain_copy, "stats": stats, "sample": len(sample), "oov": before, "added": added}
         def done(result):
             self.brain = result["brain"]
@@ -950,6 +951,15 @@ class MainWindow(QMainWindow):
         job.finished.connect(lambda: setattr(self, "job", None))
         job.start()
 
+    def _training_output_path(self) -> Path:
+        source = self.brain_path
+        if source and source != AUTOSAVE_FILE:
+            stem = source.stem
+            if stem.endswith("-trained"):
+                stem = stem[:-8]
+            return source.with_name(stem + "-trained.json")
+        return DEFAULT_BRAIN_FILE
+
     def start_training(self):
         if not self.brain:
             QMessageBox.information(self, "Нет мозга", "Сначала создай или загрузи Brain.")
@@ -969,7 +979,7 @@ class MainWindow(QMainWindow):
             "loader_workers": self.loader_workers_spin.value(), "mixed_precision": self.mixed_precision_check.isChecked(),
             "extend_vocab": self.extend_vocab_check.isChecked(), "early_stop": self.early_stop_check.isChecked(),
             "adaptive_lr": self.adaptive_lr_check.isChecked(),
-            "output": str(self.brain_path or DEFAULT_BRAIN_FILE),
+            "output": str(self._training_output_path()),
             "autosave": str(AUTOSAVE_FILE),
         }
         self.train_losses.clear()
@@ -983,6 +993,7 @@ class MainWindow(QMainWindow):
         self.worker.event.connect(self.on_training_event)
         self.worker.failed.connect(self.on_training_failed)
         self.worker.completed.connect(self.on_training_completed)
+        self.worker.finished.connect(lambda: setattr(self, "worker", None))
         self.worker.start()
         self.log("Запущен PyTorch Trainer.")
 
@@ -1027,8 +1038,6 @@ class MainWindow(QMainWindow):
         self.phase_label.setText("ERROR")
         self.log("TRAIN ERROR: " + error)
         QMessageBox.critical(self, "Ошибка обучения", error)
-        if self.worker:
-            self.worker = None
 
     def on_training_completed(self, brain: dict):
         self.brain = brain
@@ -1041,14 +1050,12 @@ class MainWindow(QMainWindow):
         self._refresh_all()
         save_brain(AUTOSAVE_FILE, brain)
         self.log("Обученная модель загружена в приложение. Brain, Adam state и autosave сохранены.")
-        self.worker = None
 
     def _chat_prompt(self, current: str) -> str:
-        turns = self.chat_history[-8:]
+        turns = self.chat_history[-9:]
         lines = []
         for role, text in turns:
             lines.append(("Пользователь: " if role == "user" else "Ассистент: ") + text)
-        lines.append("Пользователь: " + current)
         return "\n".join(lines)
 
     def send_chat(self):
