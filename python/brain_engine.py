@@ -9,6 +9,7 @@ import math
 import os
 import random
 import re
+import shutil
 import time
 import unicodedata
 from collections import Counter, deque
@@ -749,6 +750,25 @@ def save_brain(path: Path, brain: dict[str, Any]):
     tmp.replace(path)
 
 
+def copy_brain_file(source: Path, destination: Path):
+    """Copy an already serialized checkpoint without serializing the Brain again."""
+    source = Path(source)
+    destination = Path(destination)
+    if source.resolve() == destination.resolve():
+        return
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(destination.suffix + ".tmp")
+    try:
+        shutil.copyfile(source, temporary)
+        temporary.replace(destination)
+    finally:
+        if temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+
+
 def load_brain(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8-sig") as stream:
         brain = json.load(stream)
@@ -1158,9 +1178,9 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                         no_improve += 1
                     # Save a resumable current checkpoint at every evaluation, not only on improvements.
                     _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, mean_loss, val_loss, lr)
-                    save_brain(autosave_path, brain)
+                    copy_brain_file(checkpoint_path, autosave_path)
                     if improved:
-                        save_brain(best_path, brain)
+                        copy_brain_file(checkpoint_path, best_path)
                     _release_exported_weights(brain, runtime_model)
                     callback({"type": "progress", "examples": examples_seen, "updates": updates, "epoch": epoch,
                               "speed": examples_seen / elapsed, "elapsed": elapsed, "train_loss": mean_loss,
@@ -1195,7 +1215,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
             pending_examples = 0
         current_loss = loss_sum / max(1, loss_weight)
         _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, current_loss, None, lr)
-        save_brain(autosave_path, brain)
+        copy_brain_file(checkpoint_path, autosave_path)
         raise
 
     if not stop_reason:
@@ -1213,7 +1233,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     mean_loss = loss_sum / max(1, loss_weight)
     val_loss = evaluate_model(runtime_model, val_sample, device)
     _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, mean_loss, val_loss, lr)
-    save_brain(autosave_path, brain)
+    copy_brain_file(checkpoint_path, autosave_path)
     elapsed = max(1e-6, time.monotonic() - started)
     callback({"type": "finished", "reason": stop_reason, "examples": examples_seen, "updates": updates,
               "epoch": epoch, "speed": examples_seen / elapsed, "elapsed": elapsed,
