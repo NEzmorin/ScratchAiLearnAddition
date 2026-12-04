@@ -5212,11 +5212,20 @@ function useLab() {
             brain.training.loss = lossAfter;
             brain.training.trainLoss = lossAfter;
             brain.training.learningRate = lr;
+            brain.training.validationLoss = 0;
             dirtyRef.current = true;
             prepRef.current = null;
             setPrepInfo(null);
             bestRef.current = null;
             setBestInfo(null);
+            try {
+                await (0, storage_1.writeAutosave)(JSON.stringify(brain));
+                setHasAutosave(true);
+                setAutosaveAt(Date.now());
+            }
+            catch (autosaveError) {
+                notify('Веса обновлены, но автосохранение не удалось: ' + (autosaveError?.message || String(autosaveError)), 'warn');
+            }
             bump();
             notify('BrainLabsAi подстроил веса по исправлению: ' + updates + ' обновлений, loss ' + lossBefore.toFixed(3) + ' → ' + lossAfter.toFixed(3) + '.', 'ok');
         }
