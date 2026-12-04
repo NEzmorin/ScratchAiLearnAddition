@@ -41,9 +41,9 @@ The model predicts the next token in a sequence. Newly created models default to
 
 ## Experimental response modes
 
-The Chat tab has two response modes. **Быстрый** uses one autoregressive generation pass. **Размышление** samples 2–5 short candidate continuations, ranks them using token likelihood plus simple repetition/length heuristics, then generates two final drafts conditioned on the selected candidate. The UI exposes candidate texts and scores for inspection.
+The Chat tab has two response modes. **Быстрый** uses one autoregressive generation pass. **Размышление** samples 2–5 short candidate continuations, chooses a concept to condition two final drafts, and ranks both stages using a combined score: model token likelihood, repetition/length penalties, topical keyword coverage, directness for questions, answer-length adequacy, and a simple detector for explicit opposite-polarity claims inside the same draft. The UI shows the component quality, topical relevance and contradiction count for inspection.
 
-This is candidate generation and reranking, not a trained semantic critic or a guarantee of factual checking. Brain v1/v2 MLP models have a maximum 12-token context and no attention. Brain v3 adds one causal attention head and supports up to 32 tokens, but remains a small experiment with limited capacity and no trained semantic/factual evaluator. A high sequence score means locally probable text—not verified correctness.
+The extra evaluator is a transparent heuristic, not a trained semantic critic, proof of logical consistency, or fact-checker. Keyword overlap can miss paraphrases and can reward superficial word reuse; contradiction detection only covers a small set of explicit Russian/English copula-style patterns. A high combined score does not verify factual correctness. Brain v1/v2 MLP models have a maximum 12-token context and no attention. Brain v3 adds one causal attention head and supports up to 32 tokens, but remains a small experiment with limited capacity.
 
 ## User preference memory (Update 4)
 
