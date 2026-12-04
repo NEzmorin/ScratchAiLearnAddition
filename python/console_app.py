@@ -274,6 +274,8 @@ class MainWindow(QMainWindow):
             "patience": self.patience_spin, "min_delta": self.min_delta_spin,
             "target_score": self.target_score_spin, "pass_threshold": self.pass_threshold_spin,
             "loader_workers": self.loader_workers_spin, "drill_probability": self.drill_probability_spin,
+            "temperature": self.chat_temperature_spin, "top_k": self.chat_topk_spin,
+            "repetition_penalty": self.chat_repetition_spin, "think_candidates": self.chat_think_candidates_spin,
         }
         for key, widget in values.items():
             if key in saved:
@@ -854,9 +856,10 @@ class MainWindow(QMainWindow):
     def restore_best(self):
         if self.worker and self.worker.isRunning():
             return
-        candidate = DEFAULT_BRAIN_FILE.with_name(DEFAULT_BRAIN_FILE.stem + "-best" + DEFAULT_BRAIN_FILE.suffix)
-        if not candidate.exists() and self.brain_path:
-            candidate = self.brain_path.with_name(self.brain_path.stem + "-best" + self.brain_path.suffix)
+        source = self._training_output_path()
+        candidate = source.with_name(source.stem + "-best" + source.suffix)
+        if not candidate.exists():
+            candidate = DEFAULT_BRAIN_FILE.with_name(DEFAULT_BRAIN_FILE.stem + "-best" + DEFAULT_BRAIN_FILE.suffix)
         if not candidate.exists():
             QMessageBox.information(self, "Best checkpoint", "Файл лучшего checkpoint не найден. Он создаётся рядом с текущим brain во время обучения.")
             return
@@ -1350,24 +1353,27 @@ class MainWindow(QMainWindow):
         system = self.brain.get("settings", {}).get("systemPrompt", "")
         mode = self.chat_mode.currentData()
         runtime = self.runtime
+        prefs = copy.deepcopy(self.profile.get("preferences", {}))
+        adapted = apply_preferences(context, {"preferences": prefs})
+        verbosity = prefs.get("verbosity", "normal")
+        max_tokens = 32 if verbosity == "short" else 100 if verbosity == "detailed" else 80
+        temperature = self.chat_temperature_spin.value()
+        top_k = self.chat_topk_spin.value()
+        repetition_penalty = self.chat_repetition_spin.value()
+        think_candidates = self.chat_think_candidates_spin.value()
+        ignore_emoji = self.chat_emoji_check.isChecked()
         def generate(emit):
             emit("Генерация ответа...")
-            adapted = apply_preferences(context, self.profile)
-            verbosity = self.profile.get("preferences", {}).get("verbosity", "normal")
-            max_tokens = 32 if verbosity == "short" else 100 if verbosity == "detailed" else 80
-            temperature = self.chat_temperature_spin.value()
-            top_k = self.chat_topk_spin.value()
-            repetition_penalty = self.chat_repetition_spin.value()
             if mode == "think":
                 text, thoughts = __import__("brain_engine").generate_thinking(
-                    runtime, adapted, system, max_tokens, self.chat_think_candidates_spin.value(),
+                    runtime, adapted, system, max_tokens, think_candidates,
                     temperature, top_k, repetition_penalty
                 )
             else:
                 text = runtime.generate(adapted, system, max_tokens=max_tokens, temperature=temperature,
                                         top_k=top_k, repetition_penalty=repetition_penalty)
                 thoughts = None
-            if self.profile.get("preferences", {}).get("emoji") == "none" and self.chat_emoji_check.isChecked():
+            if prefs.get("emoji") == "none" and ignore_emoji:
                 text = strip_emoji(text)
             return text, thoughts, prompt
         job = FunctionThread(generate, self)
@@ -1540,10 +1546,11 @@ class MainWindow(QMainWindow):
             return
         brain_ref = self.brain
         cases = copy.deepcopy(self.cases)
+        threshold = self.pass_threshold_spin.value()
         def evaluate(emit):
             emit(f"Eval: {len(cases)} тестов, greedy decoding.")
             runtime = BrainRuntime(brain_ref, "auto")
-            return run_cases(runtime, cases, self.pass_threshold_spin.value())
+            return run_cases(runtime, cases, threshold)
         def done(result):
             for row, test in enumerate(result["results"]):
                 self.case_table.setItem(row, 3, QTableWidgetItem(test["output"]))
