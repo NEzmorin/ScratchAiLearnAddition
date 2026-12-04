@@ -448,9 +448,44 @@ def validate_brain(brain: dict[str, Any]) -> None:
             raise ValueError("Некорректные heads/layerCount/embeddingSize")
     if arch == "mlp-deep-v1" and not 2 <= int(m.get("layerCount", 0)) <= 6:
         raise ValueError("MLP v3 должен иметь от 2 до 6 скрытых слоёв")
+    def check_matrix(key: str, rows: int, cols: int):
+        value = m.get(key)
+        if not isinstance(value, list) or len(value) != rows or any(not isinstance(row, list) or len(row) != cols for row in value):
+            raise ValueError(f"Неверная форма {key}: ожидается {rows}×{cols}")
+
+    def check_vector(key: str, size: int):
+        value = m.get(key)
+        if not isinstance(value, list) or len(value) != size:
+            raise ValueError(f"Неверная длина {key}: ожидается {size}")
+
     for key in parameter_keys(m):
         if not isinstance(m.get(key), list):
             raise ValueError(f"В модели отсутствует массив {key}")
+    check_matrix("embeddings", v, e)
+    if arch.startswith("transformer-"):
+        check_matrix("positionEmbeddings", c, e)
+        if arch == "transformer-causal-1h-v1":
+            for key in ("Wq", "Wk", "Wv", "Wo"):
+                check_matrix(key, e, e)
+            check_matrix("Wff1", e, h); check_vector("bff1", h)
+            check_matrix("Wff2", h, e); check_vector("bff2", e)
+        else:
+            for layer in range(int(m["layerCount"])):
+                suffix = str(layer)
+                for prefix in ("Wq", "Wk", "Wv", "Wo"):
+                    check_matrix(prefix + suffix, e, e)
+                check_matrix("Wff1_" + suffix, e, h); check_vector("bff1_" + suffix, h)
+                check_matrix("Wff2_" + suffix, h, e); check_vector("bff2_" + suffix, e)
+        check_matrix("Wout", e, v); check_vector("bout", v)
+    else:
+        check_matrix("W1", h, c * e); check_vector("b1", h)
+        if arch == "mlp-deep-v1":
+            for layer in range(2, int(m["layerCount"]) + 1):
+                suffix = "" if layer == 2 else str(layer - 1)
+                check_matrix("Wmid" + suffix, h, h); check_vector("bmid" + suffix, h)
+        elif "Wmid" in m:
+            check_matrix("Wmid", h, h); check_vector("bmid", h)
+        check_matrix("W2", v, h); check_vector("b2", v)
     brain.setdefault("training", {"steps": 0, "loss": 0.0, "trainLoss": 0.0, "validationLoss": 0.0, "learningRate": 0.001})
     brain.setdefault("settings", {"systemPrompt": ""})
     m.setdefault("m", {})
@@ -569,10 +604,12 @@ def extend_vocab(brain: dict[str, Any], counts: Counter) -> int:
     room = MAX_VOCAB - len(brain["vocab"])
     additions = [(token, count) for token, count in counts.items() if token not in known and count > 0]
     additions.sort(key=lambda item: (-item[1], item[0]))
-    additions = additions[:max(0, room)]
+    e, h = int(m["embeddingSize"]), int(m["hiddenSize"])
+    per_token = (2 * e + 1) if str(m.get("architecture", "")).startswith("transformer-") else (e + h + 1)
+    room_by_params = max(0, (MAX_PARAMS - parameter_count(m)) // max(1, per_token))
+    additions = additions[:max(0, min(room, room_by_params))]
     if not additions:
         return 0
-    e, h = int(m["embeddingSize"]), int(m["hiddenSize"])
     rng = random.Random()
     for token, _ in additions:
         brain["vocab"].append(token)
