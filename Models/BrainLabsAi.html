@@ -4128,32 +4128,75 @@ function scoreContinuation(b, prompt, systemPrompt, continuation, plan = '') {
 
 function generateThinking(b, prompt, systemPrompt, o = {}) {
     const requested = Math.floor(Number(o.thinkCandidates) || 3);
-    const candidateCount = (0, exports.clamp)(requested, 2, 5);
+    const perRound = (0, exports.clamp)(requested, 2, 5);
+    const maxRounds = (0, exports.clamp)(Math.floor(Number(o.thinkRounds) || 3), 1, 5);
     const baseTemp = (0, exports.clamp)(Number(o.temperature) || 0.7, 0.05, 3);
     const conceptTokens = (0, exports.clamp)(Math.floor(Number(o.conceptTokens) || 12), 4, 24);
     const tempFactors = [0.82, 1, 1.18, 0.94, 1.3];
     const concepts = [];
-    for (let i = 0; i < candidateCount; i++) {
-        const text = generate(b, prompt, systemPrompt, {
-            ...o,
-            plan: '',
-            maxTokens: conceptTokens,
-            temperature: (0, exports.clamp)(baseTemp * tempFactors[i], 0.05, 3),
-        }).trim();
-        if (!text)
-            continue;
-        const duplicate = concepts.some((x) => x.text.toLocaleLowerCase('ru') === text.toLocaleLowerCase('ru'));
-        if (duplicate)
-            continue;
-        const metrics = scoreContinuation(b, prompt, systemPrompt, text);
-        concepts.push({ text, ...metrics });
+    const seen = new Set();
+    const metricsForUI = (x) => ({
+        text: x.text, score: x.score, modelScore: x.modelScore,
+        qualityScore: x.qualityScore, relevance: x.relevance,
+        directness: x.directness, contradictions: x.contradictions,
+        meanLogProb: x.meanLogProb, repeatRatio: x.repeatRatio
+    });
+    let bestQuality = null;
+    let strongChoice = null;
+    let roundsUsed = 0;
+    for (let round = 0; round < maxRounds; round++) {
+        roundsUsed = round + 1;
+        for (let i = 0; i < perRound; i++) {
+            const factor = tempFactors[i] * (1 + round * 0.13);
+            const text = generate(b, prompt, systemPrompt, {
+                ...o,
+                plan: '',
+                maxTokens: conceptTokens,
+                temperature: (0, exports.clamp)(baseTemp * factor, 0.05, 3),
+            }).trim();
+            if (!text) continue;
+            const normalized = text.toLocaleLowerCase('ru').replace(/\\s+/g, ' ');
+            if (seen.has(normalized)) continue;
+            seen.add(normalized);
+            const candidate = { text, ...scoreContinuation(b, prompt, systemPrompt, text) };
+            concepts.push(candidate);
+            if (!bestQuality || candidate.qualityScore > bestQuality.qualityScore ||
+                (candidate.qualityScore === bestQuality.qualityScore && candidate.score > bestQuality.score)) {
+                bestQuality = candidate;
+            }
+            if (candidate.qualityScore >= 0.90 &&
+                (!strongChoice || candidate.qualityScore > strongChoice.qualityScore ||
+                (candidate.qualityScore === strongChoice.qualityScore && candidate.score > strongChoice.score))) {
+                strongChoice = candidate;
+            }
+        }
+        if (strongChoice) break;
+        if (bestQuality && bestQuality.qualityScore >= 0.70) break;
     }
-    if (!concepts.length) {
-        const fallback = generate(b, prompt, systemPrompt, { ...o, maxTokens: 60 });
-        return { text: fallback || '(модель не смогла сгенерировать ответ)', concepts: [], selectedConcept: '', finalScores: [], selectedFinal: 0 };
+    concepts.sort((a, c) => c.qualityScore - a.qualityScore || c.score - a.score);
+    if (!bestQuality || bestQuality.qualityScore < 0.70) {
+        return {
+            text: '(не удалось найти вариант с качеством не ниже 70%; ответ не сгенерирован)',
+            concepts: concepts.map(metricsForUI),
+            selectedConcept: bestQuality ? bestQuality.text : '',
+            finalScores: [],
+            selectedFinal: -1,
+            note: 'Качество всех найденных концептов ниже 70%. Генерация финального ответа остановлена, чтобы не выдавать слабый вариант. Создано концептов: ' + concepts.length + ' за ' + roundsUsed + ' раунд(а). Оценка качества эвристическая.',
+            selectionMode: 'below-threshold',
+        };
     }
-    concepts.sort((a, c) => c.score - a.score);
-    const selectedConcept = concepts[0].text;
+    if (strongChoice) {
+        return {
+            text: strongChoice.text,
+            concepts: concepts.map(metricsForUI),
+            selectedConcept: strongChoice.text,
+            finalScores: [],
+            selectedFinal: -1,
+            note: 'Найден концепт с качеством ' + Math.round(strongChoice.qualityScore * 100) + '%. Он выбран напрямую без генерации новых финальных вариантов (порог 90%).',
+            selectionMode: 'direct-high-quality',
+        };
+    }
+    const selectedConcept = bestQuality.text;
     const finals = [];
     for (let i = 0; i < 2; i++) {
         const text = generate(b, prompt, systemPrompt, {
@@ -4162,21 +4205,27 @@ function generateThinking(b, prompt, systemPrompt, o = {}) {
             maxTokens: (0, exports.clamp)(Math.floor(Number(o.thinkMaxTokens) || 60), 12, 100),
             temperature: (0, exports.clamp)(baseTemp * (i === 0 ? 0.92 : 1.12), 0.05, 3),
         }).trim();
-        if (!text)
-            continue;
-        if (finals.some((x) => x.text.toLocaleLowerCase('ru') === text.toLocaleLowerCase('ru')))
-            continue;
+        if (!text) continue;
+        if (finals.some((x) => x.text.toLocaleLowerCase('ru') === text.toLocaleLowerCase('ru'))) continue;
         finals.push({ text, ...scoreContinuation(b, prompt, systemPrompt, text, selectedConcept) });
     }
-    finals.sort((a, c) => c.score - a.score);
-    const chosen = finals[0] || { text: selectedConcept, score: concepts[0].score };
+    finals.sort((a, c) => c.qualityScore - a.qualityScore || c.score - a.score);
+    const acceptedFinal = finals.find((x) => x.qualityScore >= 0.70);
+    const chosen = acceptedFinal || bestQuality;
     return {
         text: chosen.text,
-        concepts: concepts.map((x) => ({ text: x.text, score: x.score, modelScore: x.modelScore, qualityScore: x.qualityScore, relevance: x.relevance, directness: x.directness, contradictions: x.contradictions, meanLogProb: x.meanLogProb, repeatRatio: x.repeatRatio })),
+        concepts: concepts.map(metricsForUI),
         selectedConcept,
-        finalScores: finals.map((x) => ({ score: x.score, modelScore: x.modelScore, qualityScore: x.qualityScore, relevance: x.relevance, directness: x.directness, contradictions: x.contradictions, meanLogProb: x.meanLogProb, repeatRatio: x.repeatRatio })),
-        selectedFinal: 0,
-        note: 'Варианты оцениваются по вероятности модели, повторам, тематическому совпадению, прямоте ответа и внутренним противоречиям. Это эвристическая оценка, не полноценная проверка смысла или фактов.',
+        finalScores: finals.map((x) => ({
+            score: x.score, modelScore: x.modelScore, qualityScore: x.qualityScore,
+            relevance: x.relevance, directness: x.directness,
+            contradictions: x.contradictions, meanLogProb: x.meanLogProb, repeatRatio: x.repeatRatio
+        })),
+        selectedFinal: acceptedFinal ? finals.indexOf(acceptedFinal) : -1,
+        note: acceptedFinal
+            ? 'Финальный вариант прошёл порог качества 70%.'
+            : 'Финальные черновики не прошли порог 70%; сохранён лучший исходный концепт с качеством ' + Math.round(bestQuality.qualityScore * 100) + '%.',
+        selectionMode: acceptedFinal ? 'refined' : 'concept-fallback',
     };
 }
 
