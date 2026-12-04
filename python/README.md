@@ -15,7 +15,7 @@ HTML Brain Lab остаётся интерфейсом: создание моз�
 Можно передать пути напрямую:
 
 ```powershell
-py -3.11 train_transformer_v4.py --brain "D:\AI\brain.json" --data "D:\AI\dataset" --minutes 40 --batch-size 256 --device auto
+py -3 train_transformer_v4.py --brain "D:\AI\brain.json" --data "D:\AI\dataset" --minutes 40 --batch-size 256 --device auto
 ```
 
 ## Устройства и настройки
