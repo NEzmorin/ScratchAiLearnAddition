@@ -202,8 +202,9 @@ def iter_records(path: Path, byte_range: Optional[tuple[int, int]] = None) -> It
         start, end = byte_range or (0, size)
         with path.open("rb") as stream:
             if start > 0:
-                stream.seek(start)
-                stream.readline()
+                stream.seek(start - 1)
+                if stream.read(1) != b"\\n":
+                    stream.readline()
             else:
                 stream.seek(0)
             while stream.tell() < end:
