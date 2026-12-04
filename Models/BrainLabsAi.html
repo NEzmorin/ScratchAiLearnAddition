@@ -3731,18 +3731,14 @@ function applyDeepMlpGradients(b, lr, s, divisor = 1) {
         }
     }
 }
-function trainTransformerMultiStep(b, ex, lr, s) {
+function trainTransformerMultiStep(b, ex, lr, s, accumulate = false) {
     const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     const heads = m.heads, headDim = e / heads, invScale = 1 / Math.sqrt(headDim), lastOff = (c - 1) * e;
     const g = s.grad;
+    if (!accumulate) clearDeepMlpGradients(s);
     forwardTransformerMulti(m, ex.input, s);
     const loss = -Math.log(Math.max(1e-12, s.probs[ex.target]));
     for (let i = 0; i < v; i++) s.dLogits[i] = s.probs[i] - (i === ex.target ? 1 : 0);
-    for (const value of Object.values(g)) {
-        if (!Array.isArray(value)) continue;
-        if (Array.isArray(value[0])) for (const row of value) row.fill(0);
-        else value.fill(0);
-    }
     s.dX.fill(0); s.dLast.fill(0);
     const final = s.layers[m.layerCount - 1].final;
     for (let token = 0; token < v; token++) {
@@ -3829,28 +3825,7 @@ function trainTransformerMultiStep(b, ex, lr, s) {
             if (id !== 0) g.embeddings[id][j] += s.dX[off + j];
         }
     }
-    m.t = (Number(m.t) || 0) + 1;
-    const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
-    for (const key of Object.keys(g)) {
-        const params = m[key], moments = m.m[key], variances = m.vAdam[key], grads = g[key];
-        if (Array.isArray(params[0])) {
-            for (let i = 0; i < params.length; i++) for (let j = 0; j < params[i].length; j++) {
-                const grad = (0, exports.clamp)(grads[i][j], -5, 5);
-                const mom = B1 * moments[i][j] + (1 - B1) * grad;
-                const vel = B2 * variances[i][j] + (1 - B2) * grad * grad;
-                moments[i][j] = mom; variances[i][j] = vel;
-                params[i][j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
-            }
-        } else {
-            for (let j = 0; j < params.length; j++) {
-                const grad = (0, exports.clamp)(grads[j], -5, 5);
-                const mom = B1 * moments[j] + (1 - B1) * grad;
-                const vel = B2 * variances[j] + (1 - B2) * grad * grad;
-                moments[j] = mom; variances[j] = vel;
-                params[j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
-            }
-        }
-    }
+    if (!accumulate) applyDeepMlpGradients(b, lr, s, 1);
     return loss;
 }
 
@@ -4265,6 +4240,17 @@ function createCpuSequentialFallback(brain) {
                 let lossSum = 0;
                 for (let i = 0; i < examples.length; i++) {
                     lossSum += trainDeepMlpStep(brain, examples[i], lr, scratch, true);
+                    if ((i & 3) === 3) await new Promise((resolve) => setTimeout(resolve, 0));
+                }
+                applyDeepMlpGradients(brain, lr, scratch, examples.length);
+                return { loss: lossSum / examples.length, count: examples.length, updates: 1 };
+            }
+            if (brain.model.architecture === 'transformer-mh-v1') {
+                if (!examples.length) return { loss: 0, count: 0, updates: 0 };
+                clearDeepMlpGradients(scratch);
+                let lossSum = 0;
+                for (let i = 0; i < examples.length; i++) {
+                    lossSum += trainTransformerMultiStep(brain, examples[i], lr, scratch, true);
                     if ((i & 3) === 3) await new Promise((resolve) => setTimeout(resolve, 0));
                 }
                 applyDeepMlpGradients(brain, lr, scratch, examples.length);
