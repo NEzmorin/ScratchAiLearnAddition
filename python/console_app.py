@@ -6,6 +6,7 @@ import copy
 import gc
 import json
 import os
+import random
 import sys
 import threading
 import time
@@ -36,6 +37,7 @@ from brain_engine import (
 APP_DIR = Path(os.getenv("APPDATA", Path.home())) / "ScratchAiLearnAddition"
 APP_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_FILE = APP_DIR / "desktop-settings.json"
+MEMORY_RECORDS_FILE = APP_DIR / "memory-records.json"
 AUTOSAVE_FILE = APP_DIR / "autosave-brain.json"
 DEFAULT_BRAIN_FILE = APP_DIR / "brainlab-current.json"
 
@@ -215,6 +217,7 @@ class MainWindow(QMainWindow):
         self.case_history: list[dict] = []
         self.chat_history: list[tuple[str, str]] = []
         self.profile = {"preferences": {}, "pending": {}}
+        self.saved_controls = {}
         self.worker: Optional[TrainingThread] = None
         self.job: Optional[FunctionThread] = None
         self.chat_job: Optional[FunctionThread] = None
@@ -224,6 +227,7 @@ class MainWindow(QMainWindow):
         self.last_result: Optional[dict] = None
         self._load_settings()
         self._build_ui()
+        self._apply_ui_settings()
         self._restore_autosave_prompt()
         self._refresh_all()
         self.log("BRAIN LAB DESKTOP готов. Ядро: PyTorch · интерфейс: PySide6.")
@@ -237,11 +241,88 @@ class MainWindow(QMainWindow):
             self.profile = data.get("profile", self.profile)
             self.case_history = data.get("case_history", [])
             self.cases = data.get("cases", self.cases)
+            self.saved_controls = data.get("controls", {})
+            self.dataset_paths = [Path(p) for p in data.get("dataset_paths", []) if Path(p).exists()]
+        except Exception:
+            pass
+        if MEMORY_RECORDS_FILE.is_file():
+            try:
+                raw_records = json.loads(MEMORY_RECORDS_FILE.read_text(encoding="utf-8"))
+                self.records = [record for item in raw_records if (record := normalize_record(item))]
+            except Exception:
+                self.records = []
         except Exception:
             pass
 
+    def _apply_ui_settings(self):
+        saved = self.saved_controls
+        if not saved:
+            self._refresh_records()
+            self._refresh_data()
+            return
+        combos = {
+            "architecture": self.arch_combo, "train_mode": self.train_mode,
+            "device": self.device_combo, "chat_mode": self.chat_mode,
+        }
+        for key, widget in combos.items():
+            if key in saved:
+                index = widget.findData(saved[key])
+                if index >= 0:
+                    widget.setCurrentIndex(index)
+        values = {
+            "embedding": self.emb_spin, "hidden": self.hidden_spin, "context": self.context_spin,
+            "heads": self.heads_spin, "blocks": self.blocks_spin, "layers": self.layers_spin,
+            "lr": self.lr_spin, "minutes": self.minutes_spin, "batch": self.batch_spin,
+            "max_examples": self.max_examples_spin, "eval_every": self.eval_every_spin,
+            "patience": self.patience_spin, "min_delta": self.min_delta_spin,
+            "target_score": self.target_score_spin, "pass_threshold": self.pass_threshold_spin,
+            "loader_workers": self.loader_workers_spin, "drill_probability": self.drill_probability_spin,
+        }
+        for key, widget in values.items():
+            if key in saved:
+                widget.setValue(saved[key])
+        checks = {
+            "mixed_precision": self.mixed_precision_check, "extend_vocab": self.extend_vocab_check,
+            "early_stop": self.early_stop_check, "adaptive_lr": self.adaptive_lr_check,
+            "drill": self.drill_check, "chat_emoji": self.chat_emoji_check,
+            "adaptive_chat": self.adaptive_check,
+        }
+        for key, widget in checks.items():
+            if key in saved:
+                widget.setChecked(bool(saved[key]))
+        self._refresh_records()
+        self._refresh_data()
+
+    def _save_memory_records(self):
+        try:
+            MEMORY_RECORDS_FILE.write_text(json.dumps(self.records, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        except Exception as exc:
+            self.log(f"Не удалось сохранить записи в памяти: {exc}")
+
     def _save_settings(self):
-        data = {"profile": self.profile, "case_history": self.case_history[-50:], "cases": self.cases}
+        controls = {}
+        if hasattr(self, "arch_combo"):
+            combos = {"architecture": self.arch_combo, "train_mode": self.train_mode, "device": self.device_combo, "chat_mode": self.chat_mode}
+            controls.update({key: widget.currentData() for key, widget in combos.items()})
+            values = {
+                "embedding": self.emb_spin, "hidden": self.hidden_spin, "context": self.context_spin,
+                "heads": self.heads_spin, "blocks": self.blocks_spin, "layers": self.layers_spin,
+                "lr": self.lr_spin, "minutes": self.minutes_spin, "batch": self.batch_spin,
+                "max_examples": self.max_examples_spin, "eval_every": self.eval_every_spin,
+                "patience": self.patience_spin, "min_delta": self.min_delta_spin,
+                "target_score": self.target_score_spin, "pass_threshold": self.pass_threshold_spin,
+                "loader_workers": self.loader_workers_spin, "drill_probability": self.drill_probability_spin,
+            }
+            controls.update({key: widget.value() for key, widget in values.items()})
+            checks = {
+                "mixed_precision": self.mixed_precision_check, "extend_vocab": self.extend_vocab_check,
+                "early_stop": self.early_stop_check, "adaptive_lr": self.adaptive_lr_check,
+                "drill": self.drill_check, "chat_emoji": self.chat_emoji_check,
+                "adaptive_chat": self.adaptive_check,
+            }
+            controls.update({key: widget.isChecked() for key, widget in checks.items()})
+        data = {"profile": self.profile, "case_history": self.case_history[-50:], "cases": self.cases,
+                "controls": controls, "dataset_paths": [str(p) for p in self.dataset_paths if p.exists()]}
         SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def _restore_autosave_prompt(self):
@@ -323,6 +404,7 @@ class MainWindow(QMainWindow):
         row.addWidget(button("ОТКРЫТЬ МОЗГ", lambda: self.tabs.setCurrentIndex(1)))
         row.addWidget(button("ВЫБРАТЬ ДАТАСЕТ", lambda: self.tabs.setCurrentIndex(2)))
         row.addWidget(button("ПЕРЕЙТИ К ОБУЧЕНИЮ", lambda: self.tabs.setCurrentIndex(3), True))
+        row.addWidget(button("БЫСТРЫЙ ДЕМО-СТАРТ", self.quick_start, True))
         layout.addLayout(row)
         note = label(
             "Рабочий порядок:\n"
@@ -395,7 +477,9 @@ class MainWindow(QMainWindow):
         source.addWidget(button("ДОБАВИТЬ ФАЙЛЫ", self.select_files))
         source.addWidget(button("УБРАТЬ ВСЕ ПУТИ", self.clear_paths))
         source.addWidget(button("ИМПОРТ В ПАМЯТЬ", self.import_dataset_file))
+        source.addWidget(button("ЭТАЛОНЫ ИЗ Q&A", self.pick_cases_from_data))
         source.addWidget(button("ЭКСПОРТ ЗАПИСЕЙ", self.export_records))
+        source.addWidget(button("ОЧИСТИТЬ ЗАПИСИ", self.clear_records))
         layout.addWidget(source_group)
         self.dataset_summary = label("Файлы не выбраны. Для крупных корпусов используй папку — записи будут читаться потоком.", "muted")
         layout.addWidget(self.dataset_summary)
@@ -534,6 +618,7 @@ class MainWindow(QMainWindow):
         self.restore_best_button = button("ВОССТАНОВИТЬ ЛУЧШИЕ ВЕСА", self.restore_best)
         self.save_train_button = button("СОХРАНИТЬ ТЕКУЩИЙ BRAIN", self.save_brain_dialog)
         result_row.addWidget(self.restore_best_button)
+        result_row.addWidget(button("СОХРАНИТЬ BEST…", self.save_best_checkpoint))
         result_row.addWidget(self.save_train_button)
         rv.addLayout(result_row)
         layout.addWidget(run, 1)
@@ -632,6 +717,7 @@ class MainWindow(QMainWindow):
         self.eval_summary = label("Тесты ещё не запускались.", "amber")
         row.addWidget(self.eval_summary, 1)
         row.addWidget(button("УДАЛИТЬ ВЫБРАННЫЙ ТЕСТ", self.remove_case))
+        row.addWidget(button("ОЧИСТИТЬ ИСТОРИЮ EVAL", self.clear_eval_history))
         layout.addLayout(row)
         self.refresh_cases()
         return page
@@ -828,6 +914,108 @@ class MainWindow(QMainWindow):
         self._refresh_all()
         self.log(f"Создан новый Brain v{brain['formatVersion']} · {parameter_count(brain['model']):,} параметров.")
 
+    def quick_start(self):
+        if self.worker and self.worker.isRunning():
+            return
+        demo = [
+            normalize_record({"type": "qa", "user": "Привет", "assistant": "Привет! Рад знакомству."}),
+            normalize_record({"type": "qa", "user": "Как тебя зовут?", "assistant": "Я Brain Lab — локальная языковая модель."}),
+            normalize_record({"type": "qa", "user": "Сколько будет 2 + 2?", "assistant": "4"}),
+            normalize_record({"type": "qa", "user": "Почему небо голубое?", "assistant": "Из-за рассеяния солнечного света в атмосфере."}),
+            normalize_record({"type": "qa", "user": "Что такое нейросеть?", "assistant": "Нейросеть — модель, которая учится находить закономерности в данных."}),
+            normalize_record({"type": "text", "text": "Солнце — звезда. Земля вращается вокруг Солнца."}),
+            normalize_record({"type": "edge", "user": "Ты ошибся.", "assistant": "Возможно. Покажи, где именно, и я перепроверю."}),
+        ]
+        self.records = [item for item in demo if item]
+        self.dataset_paths.clear()
+        self.cases = [
+            {"category": "dialogue", "prompt": "Привет", "expected": "Привет! Рад знакомству.", "keywords": "привет"},
+            {"category": "question", "prompt": "Сколько будет 2 + 2?", "expected": "4", "keywords": "4"},
+            {"category": "question", "prompt": "Что такое нейросеть?", "expected": "Нейросеть — модель, которая учится находить закономерности в данных.", "keywords": "нейросеть, модель"},
+        ]
+        architecture = self.arch_combo.currentData()
+        brain = create_brain(
+            architecture, self.records, self.emb_spin.value(), self.hidden_spin.value(),
+            self.context_spin.value(), self.heads_spin.value(), self.blocks_spin.value(), self.layers_spin.value()
+        )
+        self.brain = brain
+        self.brain_path = DEFAULT_BRAIN_FILE
+        self.prepared = None
+        self._rebuild_runtime()
+        save_brain(AUTOSAVE_FILE, brain)
+        self._save_memory_records()
+        self._save_settings()
+        self._refresh_all()
+        self.refresh_cases()
+        self.tabs.setCurrentIndex(3)
+        self.log(f"DEMO QUICK START: {len(self.records)} records, {len(self.cases)} Eval cases, Brain v{brain['formatVersion']}.")
+        self.prepare_dataset()
+
+    def clear_records(self):
+        if not self.records:
+            return
+        answer = QMessageBox.question(self, "Очистить записи",
+            f"Удалить {len(self.records):,} записей из памяти? Потоковые файлы на диске не затрагиваются.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.records.clear()
+        self.prepared = None
+        self._save_memory_records()
+        self._refresh_records()
+        self._refresh_data()
+        self.log("Все записи из оперативной памяти удалены. Дисковые датасеты не затронуты.")
+
+    def pick_cases_from_data(self):
+        pool = []
+        for record in self.records:
+            if record.get("type") in {"qa", "edge"} and record.get("user") and record.get("assistant"):
+                pool.append(record)
+        if not pool and self.dataset_paths:
+            for path in self.dataset_paths:
+                for record in iter_records(path):
+                    if record.get("type") in {"qa", "edge"} and record.get("user") and record.get("assistant"):
+                        pool.append(record)
+                        if len(pool) >= 200:
+                            break
+                if len(pool) >= 200:
+                    break
+        if not pool:
+            QMessageBox.information(self, "Нет Q&A", "В выбранных записях не найдено ни одной пары вопрос/ответ.")
+            return
+        count = min(20, len(pool))
+        selected = random.Random().sample(pool, count)
+        self.cases.extend({
+            "category": record.get("category", "custom"),
+            "prompt": record["user"], "expected": record["assistant"], "keywords": "",
+        } for record in selected)
+        self._save_settings()
+        self.refresh_cases()
+        self.log(f"Добавлено Eval-эталонов из Q&A-датасета: {count}.")
+
+    def clear_eval_history(self):
+        self.case_history.clear()
+        self._save_settings()
+        self.eval_summary.setText("История Eval очищена.")
+        self.log("История Eval сравнений очищена.")
+
+    def save_best_checkpoint(self):
+        source = self._training_output_path()
+        best_path = source.with_name(source.stem + "-best" + source.suffix)
+        if not best_path.is_file():
+            QMessageBox.information(self, "Best checkpoint", "Пока нет сохранённого лучшего checkpoint.")
+            return
+        target, _ = QFileDialog.getSaveFileName(self, "Сохранить лучший checkpoint", str(best_path), "Brain JSON (*.json)")
+        if not target:
+            return
+        try:
+            import shutil
+            shutil.copy2(best_path, target)
+            self.log(f"Лучший checkpoint сохранён как {target}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка сохранения", str(exc))
+
     def select_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "Выбрать папку с датасетами", str(Path.home()))
         if not folder:
@@ -896,6 +1084,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Запись не добавлена", "Для TEXT нужен текст; для Q&A/EDGE нужны вопрос и ответ.")
             return
         self.records.append(record)
+        self._save_memory_records()
         self.record_user.clear()
         self.record_answer.clear()
         self.prepared = None
@@ -912,6 +1101,7 @@ class MainWindow(QMainWindow):
             idx = start + row
             if 0 <= idx < len(self.records):
                 self.records.pop(idx)
+        self._save_memory_records()
         self._refresh_records()
         self._refresh_data()
         self.prepared = None
@@ -1203,11 +1393,15 @@ class MainWindow(QMainWindow):
         if not record:
             QMessageBox.information(self, "Нет коррекции", "Нужны вопрос и исправленный ответ.")
             return
-        self.records.append(record)
+        self.records.append({**record, "weight": 3.0, "category": "user-correction"})
+        self.cases.append({"category": "user-correction", "prompt": prompt, "expected": answer, "keywords": ""})
         self.prepared = None
+        self._save_memory_records()
+        self._save_settings()
         self._refresh_records()
         self._refresh_data()
-        self.log("Исправленный ответ добавлен в датасет.")
+        self.refresh_cases()
+        self.log("Исправленный ответ добавлен в датасет и Eval-эталоны.")
         if not self.adaptive_check.isChecked() or not self.brain:
             self.fix_answer.clear()
             return
@@ -1351,6 +1545,7 @@ class MainWindow(QMainWindow):
                     )
                     event.ignore()
                     return
+        self._save_memory_records()
         if self.brain:
             try:
                 save_brain(AUTOSAVE_FILE, self.brain)
