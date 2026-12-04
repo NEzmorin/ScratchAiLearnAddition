@@ -75,6 +75,10 @@ The extension is independent of any chat interface or specific AI brand. It load
 
 `Models/BrainLabsAi.html` is the standalone Brain Lab continuation trainer. It runs MLP training on the CPU using Web Workers and mini-batch gradient averaging; it does not use CUDA, WebGPU or a GPU backend. Its default worker setting leaves one logical CPU thread free for Windows and the interface, while the training tab allows manual worker, batch-size and pause adjustments. New browser-created models default to the two-layer MLP Brain v2, with a hard 330,000-parameter creation cap (the current supported maximum dimensions calculate to 302,768 parameters). The experimental one-head Transformer Brain v3 remains an optional choice and currently trains sequentially on one CPU thread.
 
+### Large JSONL corpus import
+
+Brain Lab's folder importer reads large JSONL/NDJSON files incrementally from disk using the browser File Streams API. The current limit is 2 GiB per file / 2 GiB total per scan. It does not materialize the whole corpus in memory; it scans for vocabulary statistics and then reopens the selected files to stream training examples on each epoch. The Den4ikAI/russian_dialogues schema (question, answer, relevance) is supported directly: rows with relevance = 0 are excluded, malformed JSONL lines are counted, and a deterministic ~10% content-hash validation split is held out from training. See Models/README.md for details and caveats.
+
 ## License
 MIT
 
