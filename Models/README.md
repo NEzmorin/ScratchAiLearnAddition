@@ -27,6 +27,16 @@ Open `BrainLabsAi.html` in a modern browser. It has no build step and no externa
 9. After training, use **Download best checkpoint** to export `nons-best-checkpoint.json`, or **Restore best weights** to return to those weights. The ordinary **Download brain JSON** exports the current weights.
 9. Load the selected JSON file using the extension's **load brain JSON** block.
 
+## Large JSONL folder imports
+
+The **Выбрать папку с датасетами** path is the large-corpus importer. It accepts JSONL/NDJSON, CSV/TSV, TXT and JSON files and scans them through the browser File.stream() / ReadableStream interface in chunks. UTF-8 decoding is incremental; the full source file is not copied into one JavaScript string or an in-memory array. The current folder-import limits are 2 GiB per file and 2 GiB total per scan. Training reopens the selected files and reads records sequentially on every epoch; only bounded token statistics, a small train/validation sample, and the current training batch are retained in memory.
+
+For **Den4ikAI/russian_dialogues** ([Hugging Face dataset](https://huggingface.co/datasets/Den4ikAI/russian_dialogues)), the file is dataset.jsonl; each line is an independent JSON object with question, answer, and relevance fields. The importer maps question to the user side and answer to the assistant side. Explicit relevance: 0 (also string "0" or boolean false) is rejected because the dataset card describes these as generated negative / mismatched-answer examples. Positive values are retained. Malformed JSONL lines are skipped and counted in the import log; empty or structurally invalid rows are also counted.
+
+Folder mode uses a deterministic content hash to reserve approximately 10% of accepted records for validation. The same records are excluded from every streamed training epoch, and the vocabulary frequency scan uses training records only. This avoids the previous leakage where sampled validation records could be read again by the training cursor. The import summary reports accepted records, train/validation counts, filtered relevance=0 rows and malformed JSONL lines.
+
+The dataset card currently shows about 2.48 million rows with question, answer and relevance columns. The source includes Telegram-chat material and automatically generated negative pairs, so the relevance filter is essential; it does not independently guarantee that every positive response is safe, factual or high quality. Review samples before long training runs.
+
 ## Mixed dataset format
 
 The importer normalizes records into three types:
