@@ -58,7 +58,10 @@
       this.beta2 = 0.999;
       this.epsilon = 1e-8;
       this.maxVocab = 12000;
+      this.maxParams = 3000000;
       this.maxExamples = 50000;
+      this.forwardCacheModel = null;
+      this.forwardCache = null;
     }
 
     getInfo() {
@@ -392,6 +395,11 @@
       const layers = clamp(Math.floor(Number(args.LAYERS) || 3), 2, 6);
       const v = this.vocab.length;
       const inputSize = this.contextSize * e;
+      const estimatedParams = v * e + h * inputSize + h + (layers - 1) * (h * h + h) + v * h + v;
+      if (estimatedParams > this.maxParams) {
+        return this.setError("Конфигурация требует " + estimatedParams.toLocaleString("ru-RU") +
+          " параметров, лимит Scratch-модели — 3 000 000. Уменьшите embedding, hidden, контекст или число слоёв.");
+      }
       const matrix = (rows, cols, scale) => Array.from({ length: rows }, () => Array.from({ length: cols }, () => rand(scale)));
       const model = {
         version: 4, architecture: "mlp-deep-v1", layerCount: layers,
@@ -425,34 +433,63 @@
 
     forward(input) {
       const m = this.model, e = m.embeddingSize, h = m.hiddenSize;
-      const x = [];
-      for (let p = 0; p < m.contextSize; p++) {
-        const id = input[p] >= 0 && input[p] < m.vocabSize ? input[p] : 1;
-        for (let k = 0; k < e; k++) x.push(m.embeddings[id][k]);
-      }
       if (m.architecture === "mlp-deep-v1") {
-        const hiddenLayers = [];
-        let previous = x;
+        if (this.forwardCacheModel !== m || !this.forwardCache) {
+          this.forwardCacheModel = m;
+          this.forwardCache = {
+            x: new Float64Array(m.contextSize * e),
+            hiddenLayers: Array.from({ length: m.layerCount }, () => new Float64Array(h)),
+            logits: new Float64Array(m.vocabSize),
+            probs: new Float64Array(m.vocabSize),
+            hidden: null, hidden2: null, outputHidden: null
+          };
+        }
+        const cache = this.forwardCache;
+        for (let p = 0; p < m.contextSize; p++) {
+          const id = input[p] >= 0 && input[p] < m.vocabSize ? input[p] : 1;
+          const row = m.embeddings[id], offset = p * e;
+          for (let k = 0; k < e; k++) cache.x[offset + k] = row[k];
+        }
+        let previous = cache.x;
         for (let layer = 0; layer < m.layerCount; layer++) {
           const suffix = layer === 0 ? null : (layer === 1 ? "" : String(layer));
           const W = m[layer === 0 ? "W1" : "Wmid" + suffix];
           const bias = m[layer === 0 ? "b1" : "bmid" + suffix];
-          const hidden = new Array(h);
+          const hidden = cache.hiddenLayers[layer];
           for (let i = 0; i < h; i++) {
             let z = bias[i];
             for (let j = 0; j < previous.length; j++) z += W[i][j] * previous[j];
             hidden[i] = Math.tanh(z);
           }
-          hiddenLayers.push(hidden);
           previous = hidden;
         }
-        const logits = new Array(m.vocabSize);
+        let maxLogit = -Infinity;
         for (let i = 0; i < m.vocabSize; i++) {
           let z = m.b2[i];
           for (let j = 0; j < h; j++) z += m.W2[i][j] * previous[j];
-          logits[i] = z;
+          cache.logits[i] = z;
+          if (z > maxLogit) maxLogit = z;
         }
-        return { x, hiddenLayers, hidden: hiddenLayers[0], hidden2: hiddenLayers[1] || null, outputHidden: previous, probs: softmax(logits) };
+        let sum = 0;
+        for (let i = 0; i < m.vocabSize; i++) {
+          const p = Math.exp(clamp(cache.logits[i] - maxLogit, -40, 40));
+          cache.probs[i] = p;
+          sum += p;
+        }
+        if (!Number.isFinite(sum) || sum <= 0) {
+          cache.probs.fill(1 / Math.max(1, m.vocabSize));
+        } else {
+          for (let i = 0; i < m.vocabSize; i++) cache.probs[i] /= sum;
+        }
+        cache.hidden = cache.hiddenLayers[0];
+        cache.hidden2 = cache.hiddenLayers[1] || null;
+        cache.outputHidden = previous;
+        return cache;
+      }
+      const x = [];
+      for (let p = 0; p < m.contextSize; p++) {
+        const id = input[p] >= 0 && input[p] < m.vocabSize ? input[p] : 1;
+        for (let k = 0; k < e; k++) x.push(m.embeddings[id][k]);
       }
       const hidden = new Array(h);
       for (let i = 0; i < h; i++) {
