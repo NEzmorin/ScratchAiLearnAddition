@@ -5067,21 +5067,28 @@ function useLab() {
         bump();
     }, []);
     /* ---------- чат ---------- */
-    const ask = (0, react_1.useCallback)((prompt) => {
+    const ask = (0, react_1.useCallback)((prompt, prefs = {}) => {
         const b = brainRef.current;
         if (!b)
             return '';
-        const out = (0, brain_1.generate)(b, prompt, b.settings?.systemPrompt || '', genOpts());
+        const modePrompt = userMemoryPrompt(prefs);
+        const systemPrompt = [b.settings?.systemPrompt || '', modePrompt].filter(Boolean).join(' ');
+        const options = genOpts();
+        if (prefs.verbosity === 'short') options.maxTokens = 32;
+        else if (prefs.verbosity === 'detailed') options.maxTokens = 100;
+        const out = (0, brain_1.generate)(b, prompt, systemPrompt, options);
         return out || '(модель сразу предсказала конец ответа)';
     }, []);
-    const think = (0, react_1.useCallback)((prompt) => {
+    const think = (0, react_1.useCallback)((prompt, prefs = {}) => {
         const b = brainRef.current;
         if (!b)
             return { text: '', concepts: [], selectedConcept: '', finalScores: [], selectedFinal: 0 };
-        return (0, brain_1.generateThinking)(b, prompt, b.settings?.systemPrompt || '', {
-            ...genOpts(),
-            thinkCandidates: cfgRef.current.thinkCandidates || 3,
-        });
+        const modePrompt = userMemoryPrompt(prefs);
+        const systemPrompt = [b.settings?.systemPrompt || '', modePrompt].filter(Boolean).join(' ');
+        const options = { ...genOpts(), thinkCandidates: cfgRef.current.thinkCandidates || 3 };
+        if (prefs.verbosity === 'short') { options.thinkMaxTokens = 32; options.conceptTokens = 8; }
+        else if (prefs.verbosity === 'detailed') { options.thinkMaxTokens = 100; options.conceptTokens = 18; }
+        return (0, brain_1.generateThinking)(b, prompt, systemPrompt, options);
     }, []);
     const fixAnswer = (0, react_1.useCallback)((prompt, expected) => {
         setCases([...casesRef.current, { id: (0, brain_1.uid)(), prompt, expected, keywords: '' }]);
@@ -5194,12 +5201,67 @@ const lucide_react_1 = require("lucide-react");
 const ui_1 = require("../components/ui");
 const cn_1 = require("../utils/cn");
 const brain_1 = require("../lib/brain");
+const USER_MEMORY_KEY = 'brainlab.user-memory.v1';
+function emptyUserMemory() {
+    return { version: 1, verbosity: { active: 'normal', pending: '', pendingCount: 0, confirmations: 0 }, emoji: { active: 'normal', pending: '', pendingCount: 0, confirmations: 0 }, updatedAt: 0 };
+}
+function loadUserMemory() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(USER_MEMORY_KEY) || 'null');
+        const base = emptyUserMemory();
+        if (!raw || raw.version !== 1) return base;
+        for (const key of ['verbosity', 'emoji']) {
+            const item = raw[key];
+            if (!item || typeof item !== 'object') continue;
+            base[key] = { active: typeof item.active === 'string' ? item.active : 'normal', pending: typeof item.pending === 'string' ? item.pending : '', pendingCount: Math.max(0, Math.min(2, Number(item.pendingCount) || 0)), confirmations: Math.max(0, Number(item.confirmations) || 0) };
+        }
+        base.updatedAt = Number(raw.updatedAt) || 0;
+        return base;
+    } catch { return emptyUserMemory(); }
+}
+function detectUserPreferenceSignals(prompt) {
+    const t = String(prompt || '').toLocaleLowerCase('ru').replace(/ё/g, 'е');
+    const signals = {};
+    if (/(отвечай|пиши|говори|делай).{0,35}(короче|кратко|сжато)|(слишком длинно|много текста|сократи ответ|покороче)/i.test(t)) signals.verbosity = 'short';
+    else if (/(отвечай|пиши|объясняй|расскажи).{0,35}(подробнее|развернуто|детальнее)|(добавь деталей|не хватает подробност)/i.test(t)) signals.verbosity = 'detailed';
+    if (/(без эмодзи|без смайлик|не используй эмодзи|не ставь эмодзи)/i.test(t)) signals.emoji = 'none';
+    else if (/(добавляй эмодзи|используй эмодзи|с эмодзи|со смайликами)/i.test(t)) signals.emoji = 'some';
+    return signals;
+}
+function advancePreference(item, desired) {
+    const next = { ...item };
+    if (next.active === desired) { next.confirmations = Math.min(99, next.confirmations + 1); next.pending = ''; next.pendingCount = 0; }
+    else if (next.pending === desired) { next.pendingCount = Math.min(2, next.pendingCount + 1); if (next.pendingCount >= 2) { next.active = desired; next.confirmations = 2; next.pending = ''; next.pendingCount = 0; } }
+    else { next.pending = desired; next.pendingCount = 1; }
+    return next;
+}
+function rememberUserPreferences(memory, prompt) {
+    const signals = detectUserPreferenceSignals(prompt);
+    if (!Object.keys(signals).length) return memory;
+    const next = { ...memory, updatedAt: Date.now() };
+    for (const key of Object.keys(signals)) next[key] = advancePreference(memory[key], signals[key]);
+    try { localStorage.setItem(USER_MEMORY_KEY, JSON.stringify(next)); } catch { /* storage may be disabled */ }
+    return next;
+}
+function activeUserPreferences(memory) { return { verbosity: memory?.verbosity?.active || 'normal', emoji: memory?.emoji?.active || 'normal' }; }
+function userMemoryPrompt(prefs) {
+    const lines = [];
+    if (prefs.verbosity === 'short') lines.push('Отвечай кратко, без лишних вступлений.');
+    if (prefs.verbosity === 'detailed') lines.push('Объясняй подробнее, добавляй полезные детали.');
+    if (prefs.emoji === 'none') lines.push('Не используй эмодзи.');
+    if (prefs.emoji === 'some') lines.push('Иногда добавляй уместные эмодзи.');
+    return lines.join(' ');
+}
+function removeEmoji(text) {
+    return String(text || '').replace(/\p{Extended_Pictographic}/gu, '').replace(/[\uFE0E\uFE0F\u200D]/g, '').replace(/ {2,}/g, ' ').trim();
+}
 function ChatTab({ lab }) {
     const [msgs, setMsgs] = (0, react_1.useState)([]);
     const [text, setText] = (0, react_1.useState)('');
     const [fixing, setFixing] = (0, react_1.useState)(null);
     const [fix, setFix] = (0, react_1.useState)('');
     const [chatMode, setChatMode] = (0, react_1.useState)('fast');
+    const [memory, setMemory] = (0, react_1.useState)(loadUserMemory);
     const end = (0, react_1.useRef)(null);
     const idc = (0, react_1.useRef)(1);
     const c = lab.config;
@@ -5209,16 +5271,22 @@ function ChatTab({ lab }) {
     const send = (prompt = text.trim()) => {
         if (!prompt || !lab.brain)
             return;
-        const thought = chatMode === 'think' ? lab.think(prompt) : null;
-        const reply = thought ? thought.text : lab.ask(prompt);
+        const nextMemory = rememberUserPreferences(memory, prompt);
+        if (nextMemory !== memory) setMemory(nextMemory);
+        const prefs = activeUserPreferences(nextMemory);
+        const thought = chatMode === 'think' ? lab.think(prompt, prefs) : null;
+        let reply = thought ? thought.text : lab.ask(prompt, prefs);
+        if (prefs.emoji === 'none') reply = removeEmoji(reply);
         setMsgs((m) => [...m, { id: idc.current++, role: 'user', text: prompt }, { id: idc.current++, role: 'bot', text: reply, prompt, thinking: chatMode === 'think', thoughts: thought }]);
         setText('');
     };
     const regen = (m) => {
         if (!m.prompt)
             return;
-        const thought = m.thinking ? lab.think(m.prompt) : null;
-        const reply = thought ? thought.text : lab.ask(m.prompt);
+        const prefs = activeUserPreferences(memory);
+        const thought = m.thinking ? lab.think(m.prompt, prefs) : null;
+        let reply = thought ? thought.text : lab.ask(m.prompt, prefs);
+        if (prefs.emoji === 'none') reply = removeEmoji(reply);
         setMsgs((all) => all.map((x) => (x.id === m.id ? { ...x, text: reply, thoughts: thought } : x)));
     };
     return ((0, jsx_runtime_1.jsxs)("div", { className: "grid gap-5 lg:grid-cols-3", children: [(0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "flex min-h-[520px] flex-col lg:col-span-2", title: "\u0422\u0435\u0441\u0442 \u043E\u0442\u0432\u0435\u0442\u0430", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.MessageCircle, { className: "h-4 w-4" }), subtitle: "Быстрый режим делает один проход. Размышление создаёт несколько коротких вариантов, оценивает их и генерирует финальный ответ.", children: [(0, jsx_runtime_1.jsxs)("div", { className: "mb-3 flex flex-wrap items-center gap-2", children: [
@@ -5241,7 +5309,20 @@ function ChatTab({ lab }) {
                                                             setFixing(null);
                                                         } } }), (0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "success", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { className: "h-4 w-4" }), disabled: !fix.trim(), onClick: () => { if (m.prompt)
                                                             lab.fixAnswer(m.prompt, fix.trim()); setFixing(null); }, children: "\u0412 \u0434\u0430\u0442\u0430\u0441\u0435\u0442" })] }))] })] }, m.id))), (0, jsx_runtime_1.jsx)("div", { ref: end })] }), (0, jsx_runtime_1.jsxs)("form", { className: "flex gap-2", onSubmit: (e) => { e.preventDefault(); send(); }, children: [(0, jsx_runtime_1.jsx)("input", { className: ui_1.inputCls, placeholder: "\u0421\u043E\u043E\u0431\u0449\u0435\u043D\u0438\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F\u2026", value: text, onChange: (e) => setText(e.target.value), disabled: !lab.brain }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "primary", type: "submit", disabled: !lab.brain || !text.trim(), icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Send, { className: "h-4 w-4" }), children: "\u041E\u0442\u043F\u0440\u0430\u0432\u0438\u0442\u044C" })] })] }), (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "\u041F\u0430\u0440\u0430\u043C\u0435\u0442\u0440\u044B \u0433\u0435\u043D\u0435\u0440\u0430\u0446\u0438\u0438", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.SlidersHorizontal, { className: "h-4 w-4" }), subtitle: "\u0412\u043B\u0438\u044F\u044E\u0442 \u043D\u0430 \u0442\u0435\u0441\u0442 \u0438 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443 \u044D\u0442\u0430\u043B\u043E\u043D\u043E\u0432 (\u0442\u0430\u043C \u2014 \u0436\u0430\u0434\u043D\u044B\u0439 \u0440\u0435\u0436\u0438\u043C)", children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-3", children: [chatMode === 'think' && (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Количество концептов", hint: "Число коротких вариантов до финальной генерации.", value: c.thinkCandidates || 3, min: 2, max: 5, step: 1, onChange: (v) => lab.setConfig({ thinkCandidates: Math.max(2, Math.min(5, Math.round(v))) }) }),
-        (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430", hint: "\u043D\u0438\u0436\u0435 \u2014 \u043F\u0440\u0435\u0434\u0441\u043A\u0430\u0437\u0443\u0435\u043C\u0435\u0435, \u0432\u044B\u0448\u0435 \u2014 \u043A\u0440\u0435\u0430\u0442\u0438\u0432\u043D\u0435\u0435", value: c.temperature, min: 0.05, max: 3, step: 0.05, onChange: (v) => lab.setConfig({ temperature: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Top-K", hint: "\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u043B\u0443\u0447\u0448\u0438\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u0440\u0430\u0441\u0441\u043C\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044C", value: c.topK, min: 1, max: 1000, onChange: (v) => lab.setConfig({ topK: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0428\u0442\u0440\u0430\u0444 \u043F\u043E\u0432\u0442\u043E\u0440\u043E\u0432", hint: "1 \u2014 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D", value: c.repPenalty, min: 1, max: 2.5, step: 0.05, onChange: (v) => lab.setConfig({ repPenalty: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", onClick: () => setMsgs([]), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C \u0447\u0430\u0442" })] }) }) , (0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "lg:col-span-3", title: "Анализ текста", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Brain, { className: "h-4 w-4" }), subtitle: "Предварительное распознавание признаков сообщения. Сейчас это словари и правила, не обученная нейросеть; анализ пока не меняет ответ модели.", children: [analysisSource ? (0, jsx_runtime_1.jsxs)("div", { className: "grid gap-3 md:grid-cols-2", children: [
+        (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0422\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430", hint: "\u043D\u0438\u0436\u0435 \u2014 \u043F\u0440\u0435\u0434\u0441\u043A\u0430\u0437\u0443\u0435\u043C\u0435\u0435, \u0432\u044B\u0448\u0435 \u2014 \u043A\u0440\u0435\u0430\u0442\u0438\u0432\u043D\u0435\u0435", value: c.temperature, min: 0.05, max: 3, step: 0.05, onChange: (v) => lab.setConfig({ temperature: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "Top-K", hint: "\u0441\u043A\u043E\u043B\u044C\u043A\u043E \u043B\u0443\u0447\u0448\u0438\u0445 \u0442\u043E\u043A\u0435\u043D\u043E\u0432 \u0440\u0430\u0441\u0441\u043C\u0430\u0442\u0440\u0438\u0432\u0430\u0442\u044C", value: c.topK, min: 1, max: 1000, onChange: (v) => lab.setConfig({ topK: v }) }), (0, jsx_runtime_1.jsx)(ui_1.NumField, { label: "\u0428\u0442\u0440\u0430\u0444 \u043F\u043E\u0432\u0442\u043E\u0440\u043E\u0432", hint: "1 \u2014 \u0432\u044B\u043A\u043B\u044E\u0447\u0435\u043D", value: c.repPenalty, min: 1, max: 2.5, step: 0.05, onChange: (v) => lab.setConfig({ repPenalty: v }) }), (0, jsx_runtime_1.jsx)(ui_1.Button, { variant: "ghost", size: "sm", onClick: () => setMsgs([]), children: "\u041E\u0447\u0438\u0441\u0442\u0438\u0442\u044C \u0447\u0430\u0442" })] }) }) , (0, jsx_runtime_1.jsx)(ui_1.Card, { title: "Память пользователя", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.BrainCircuit, { className: "h-4 w-4" }), subtitle: "Запоминает только повторяющиеся явные просьбы. Веса нейросети не меняются.", children: (0, jsx_runtime_1.jsxs)("div", { className: "space-y-3 text-xs", children: [
+    (0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.04] p-3", children: [
+        (0, jsx_runtime_1.jsxs)("div", { className: "text-slate-200", children: ["Длина ответа: ", memory.verbosity.active === 'short' ? 'короче' : memory.verbosity.active === 'detailed' ? 'подробнее' : 'обычная'] }),
+        (0, jsx_runtime_1.jsx)("div", { className: "mt-1 text-slate-500", children: memory.verbosity.pending ? "Ожидает ещё одного подтверждения: " + (memory.verbosity.pending === 'short' ? 'короче' : 'подробнее') : memory.verbosity.active !== 'normal' ? "Подтверждений: " + memory.verbosity.confirmations : "Пока нет устойчивого предпочтения" })
+    ] }),
+    (0, jsx_runtime_1.jsxs)("div", { className: "rounded-lg bg-white/[0.04] p-3", children: [
+        (0, jsx_runtime_1.jsxs)("div", { className: "text-slate-200", children: ["Эмодзи: ", memory.emoji.active === 'none' ? 'не использовать' : memory.emoji.active === 'some' ? 'иногда использовать' : 'без предпочтения'] }),
+        (0, jsx_runtime_1.jsx)("div", { className: "mt-1 text-slate-500", children: memory.emoji.pending ? "Ожидает ещё одного подтверждения: " + (memory.emoji.pending === 'none' ? 'не использовать' : 'использовать') : memory.emoji.active !== 'normal' ? "Подтверждений: " + memory.emoji.confirmations : "Пока нет устойчивого предпочтения" })
+    ] }),
+    (0, jsx_runtime_1.jsxs)("div", { className: "flex items-center justify-between gap-2", children: [
+        (0, jsx_runtime_1.jsx)("span", { className: "text-slate-500", children: "Хранится локально в этом браузере." }),
+        (0, jsx_runtime_1.jsx)(ui_1.Button, { size: "sm", variant: "ghost", onClick: () => { const blank = emptyUserMemory(); setMemory(blank); try { localStorage.removeItem(USER_MEMORY_KEY); } catch { } }, children: "Сбросить память" })
+    ] })
+] }) }) , (0, jsx_runtime_1.jsxs)(ui_1.Card, { className: "lg:col-span-3", title: "Анализ текста", icon: (0, jsx_runtime_1.jsx)(lucide_react_1.Brain, { className: "h-4 w-4" }), subtitle: "Предварительное распознавание признаков сообщения. Сейчас это словари и правила, не обученная нейросеть; анализ пока не меняет ответ модели.", children: [analysisSource ? (0, jsx_runtime_1.jsxs)("div", { className: "grid gap-3 md:grid-cols-2", children: [
     (0, jsx_runtime_1.jsxs)("div", { className: "space-y-2 rounded-xl bg-white/[0.03] p-3", children: [
         (0, jsx_runtime_1.jsxs)("div", { className: "text-sm font-medium text-slate-200", children: ["Эмоция: ", analysis.mood.label] }),
         (0, jsx_runtime_1.jsxs)("div", { className: "text-xs text-slate-400", children: ["Тональность: ", analysis.sentiment.label, " · уверенность ", Math.round(analysis.sentiment.confidence * 100), "%"] }),
