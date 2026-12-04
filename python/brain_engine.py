@@ -1138,7 +1138,6 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                 else:
                     ema_loss_tensor = ema_loss_tensor + (detached_loss - ema_loss_tensor) * min(1.0, n / max(1, examples_seen))
                 now = time.monotonic()
-                elapsed = max(1e-6, now - started)
                 if since_eval >= eval_every or now - last_checkpoint >= 60:
                     if pending_examples:
                         loss_sum += float(pending_loss_sum.item())
@@ -1187,8 +1186,9 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                     if improved:
                         copy_brain_file(checkpoint_path, best_path)
                     _release_exported_weights(brain, runtime_model)
+                    progress_elapsed = max(1e-6, time.monotonic() - started)
                     callback({"type": "progress", "examples": examples_seen, "updates": updates, "epoch": epoch,
-                              "speed": examples_seen / elapsed, "elapsed": elapsed, "train_loss": mean_loss,
+                              "speed": examples_seen / progress_elapsed, "elapsed": progress_elapsed, "train_loss": mean_loss,
                               "ema": ema_loss, "val_loss": val_loss, "lr": lr, "best_val": best_val,
                               "best_score": best_score, "no_improve": no_improve, "device": str(device)})
                     if config.get("adaptive_lr") and no_improve >= max(2, patience // 2):
