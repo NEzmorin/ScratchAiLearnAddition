@@ -658,7 +658,6 @@ class MainWindow(QMainWindow):
             f"parameters {params:,}  |  embedding {m['embeddingSize']}  |  hidden {m['hiddenSize']}  |  "
             f"context {m['contextSize']}  |  steps {self.brain.get('training', {}).get('steps', 0):,}")
         self.system_prompt.setPlainText(self.brain.get("settings", {}).get("systemPrompt", ""))
-        self._refresh_overview()
 
     def _refresh_overview(self):
         if not hasattr(self, "overview_brain"):
@@ -680,9 +679,6 @@ class MainWindow(QMainWindow):
             self.overview_data.setText(f"DATASET: {len(self.dataset_paths)} file(s) · {size / (1024**3):.2f} GiB · {len(self.records):,} memory rows")
         else:
             self.overview_data.setText("DATASET: не выбран")
-        if hasattr(self, "model_info"):
-            self._refresh_brain()
-
     def _refresh_data(self):
         if not hasattr(self, "dataset_summary"):
             return
