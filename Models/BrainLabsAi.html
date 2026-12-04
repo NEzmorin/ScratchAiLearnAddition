@@ -3975,9 +3975,14 @@ function createCpuSequentialFallback(brain) {
         async runBatch(examples, lr) {
             if (closed) throw new Error('CPU fallback уже закрыт');
             if (brain.model.architecture === 'mlp-deep-v1') {
-                const result = trainDeepMlpBatch(brain, examples, lr, scratch);
-                await new Promise((resolve) => setTimeout(resolve, 0));
-                return result;
+                clearDeepMlpGradients(scratch);
+                let lossSum = 0;
+                for (let i = 0; i < examples.length; i++) {
+                    lossSum += trainDeepMlpStep(brain, examples[i], lr, scratch, true);
+                    if ((i & 3) === 3) await new Promise((resolve) => setTimeout(resolve, 0));
+                }
+                applyDeepMlpGradients(brain, lr, scratch, examples.length);
+                return { loss: lossSum / examples.length, count: examples.length, updates: 1 };
             }
             let lossSum = 0;
             for (let i = 0; i < examples.length; i++) {
