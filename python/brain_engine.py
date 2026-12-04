@@ -341,7 +341,7 @@ class TorchBrainModel(nn.Module):
         super().__init__()
         self.architecture = model_data.get("architecture", "mlp-v1" if int(model_data.get("version", 1)) == 1 else "mlp-v2")
         self.heads = int(model_data.get("heads", 1))
-        self.layers = int(model_data.get("layerCount", 1))
+        self.layers = int(model_data.get("layerCount", 2 if self.architecture == "mlp-v2" else 1))
         self.context = int(model_data["contextSize"])
         self.embedding = int(model_data["embeddingSize"])
         self.hidden = int(model_data["hiddenSize"])
@@ -425,6 +425,10 @@ def validate_brain(brain: dict[str, Any]) -> None:
         if token not in vocab:
             raise ValueError(f"В словаре отсутствует {token}")
     arch = m.get("architecture")
+    if version in {1, 2} and not arch:
+        arch = "mlp-v1" if version == 1 else "mlp-v2"
+        m["architecture"] = arch
+    m.setdefault("layerCount", 1 if version == 1 else 2 if version == 2 else 1)
     expected = {
         3: "transformer-causal-1h-v1",
         4: "mlp-deep-v1",
@@ -575,7 +579,7 @@ def extend_vocab(brain: dict[str, Any], counts: Counter) -> int:
         m["embeddings"].append([rng.uniform(-0.08, 0.08) for _ in range(e)])
         m["m"]["embeddings"].append([0.0] * e)
         m["vAdam"]["embeddings"].append([0.0] * e)
-        if m["architecture"].startswith("transformer-"):
+        if str(m.get("architecture", "")).startswith("transformer-"):
             for row_i in range(e):
                 scale = math.sqrt(2 / e)
                 m["Wout"][row_i].append(rng.uniform(-scale, scale))
@@ -965,9 +969,10 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     loss_sum = loss_weight = ema_loss = 0.0
     best_val = float("inf")
     best_score = -1.0
+    best_fallback_loss = float("inf")
     no_improve = 0
     last_eval_rows = []
-    stop_reason = "budget"
+    stop_reason = ""
     runtime_model.train()
     callback({"type": "log", "text": f"Устройство: {device}" + (f" · {torch.cuda.get_device_name(0)}" if device.type == "cuda" else "")})
     callback({"type": "log", "text": f"Архитектура: {data['architecture']} · параметры {parameter_count({**data, **{k: v.detach().cpu().tolist() for k, v in runtime_model.params.items()}}):,} · batch {loader_args['batch_size']} · лимит {config.get('minutes',20)} мин."})
@@ -1039,11 +1044,18 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                         last_eval_rows = case_result["results"]
                     mean_loss = loss_sum / max(1, loss_weight)
                     metric = case_result["avg"] if case_result else (1.0 / (1.0 + val_loss) if val_loss is not None else -mean_loss)
-                    improved = (case_result and metric > best_score + min_delta) or (not case_result and val_loss is not None and val_loss < best_val - min_delta)
+                    improved = (
+                        (bool(case_result) and metric > best_score + min_delta)
+                        or (not case_result and val_loss is not None and val_loss < best_val - min_delta)
+                        or (not case_result and val_loss is None and mean_loss < best_fallback_loss - min_delta)
+                    )
                     if improved:
-                        best_score = metric if case_result else best_score
-                        if val_loss is not None:
-                            best_val = min(best_val, val_loss)
+                        if case_result:
+                            best_score = metric
+                        elif val_loss is not None:
+                            best_val = val_loss
+                        else:
+                            best_fallback_loss = mean_loss
                         no_improve = 0
                     else:
                         no_improve += 1
@@ -1070,13 +1082,20 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                         break
                     since_eval = 0
                     last_checkpoint = now
-            if stop_reason in {"user", "budget", "max_examples", "patience", "target_score"}:
+            if stop_reason:
                 break
             if epoch_count == 0:
                 raise RuntimeError("Датасет не выдал train-примеров. Проверь формат файлов и разбиение.")
     except KeyboardInterrupt:
         stop_reason = "interrupt"
 
+    if not stop_reason:
+        if stop_event.is_set():
+            stop_reason = "user"
+        elif max_examples and examples_seen >= max_examples:
+            stop_reason = "max_examples"
+        else:
+            stop_reason = "budget"
     mean_loss = loss_sum / max(1, loss_weight)
     val_loss = evaluate_model(runtime_model, val_sample, device)
     _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, mean_loss, val_loss, lr)
