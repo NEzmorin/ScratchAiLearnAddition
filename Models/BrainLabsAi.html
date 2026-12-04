@@ -3693,8 +3693,7 @@ function cpuWorkerSource() {
     return `
 "use strict";
 self.onmessage = function (event) {
-  const data = event.data || {};
-  const id = data.id;
+  const data = event.data || {}, id = data.id;
   try {
     const meta = data.meta;
     const w = new Float32Array(data.weightsBuffer);
@@ -3702,41 +3701,32 @@ self.onmessage = function (event) {
     const targets = new Int32Array(data.targetsBuffer);
     const g = new Float32Array(meta.total);
     const v = meta.vocabSize, e = meta.embeddingSize, h = meta.hiddenSize, c = meta.contextSize;
-    const inputSize = c * e, mid = !!meta.hasMid, off = meta.offsets;
-    const x = new Float64Array(inputSize), h1 = new Float64Array(h);
-    const h2 = mid ? new Float64Array(h) : null;
-    const probs = new Float64Array(v), dLogits = new Float64Array(v);
-    const dLast = new Float64Array(h), dFirst = new Float64Array(h);
-    const dPre2 = mid ? new Float64Array(h) : null;
-    const dPre1 = new Float64Array(h), dX = new Float64Array(inputSize);
+    const inputSize = c * e, off = meta.offsets, layers = meta.layers, layerCount = meta.layerCount;
+    const x = new Float64Array(inputSize);
+    const hidden = Array.from({ length: layerCount }, () => new Float64Array(h));
+    const back = new Float64Array(h), priorBack = new Float64Array(h), delta = new Float64Array(h);
+    const probs = new Float64Array(v), dLogits = new Float64Array(v), dX = new Float64Array(inputSize);
     let lossSum = 0;
     for (let n = 0; n < targets.length; n++) {
       const inputBase = n * c;
       for (let p = 0; p < c; p++) {
-        const token = inputs[inputBase + p];
-        const tokenId = token >= 0 && token < v ? token : 1;
+        const raw = inputs[inputBase + p], tokenId = raw >= 0 && raw < v ? raw : 1;
         const embBase = off.embeddings + tokenId * e;
         for (let k = 0; k < e; k++) x[p * e + k] = w[embBase + k];
       }
-      for (let i = 0; i < h; i++) {
-        let z = w[off.b1 + i];
-        const row = off.W1 + i * inputSize;
-        for (let j = 0; j < inputSize; j++) z += w[row + j] * x[j];
-        h1[i] = Math.tanh(z);
-      }
-      if (mid) {
+      for (let layer = 0; layer < layerCount; layer++) {
+        const metaLayer = layers[layer], inputWidth = layer === 0 ? inputSize : h;
+        const previous = layer === 0 ? x : hidden[layer - 1];
         for (let i = 0; i < h; i++) {
-          let z = w[off.bmid + i];
-          const row = off.Wmid + i * h;
-          for (let j = 0; j < h; j++) z += w[row + j] * h1[j];
-          h2[i] = Math.tanh(z);
+          let z = w[metaLayer.b + i], row = metaLayer.w + i * inputWidth;
+          for (let j = 0; j < inputWidth; j++) z += w[row + j] * previous[j];
+          hidden[layer][i] = Math.tanh(z);
         }
       }
-      const lastHidden = mid ? h2 : h1;
+      const lastHidden = hidden[layerCount - 1];
       let maxLogit = -Infinity;
       for (let i = 0; i < v; i++) {
-        let z = w[off.b2 + i];
-        const row = off.W2 + i * h;
+        let z = w[off.b2 + i], row = off.W2 + i * h;
         for (let j = 0; j < h; j++) z += w[row + j] * lastHidden[j];
         probs[i] = z;
         if (z > maxLogit) maxLogit = z;
@@ -3744,81 +3734,79 @@ self.onmessage = function (event) {
       let denom = 0;
       for (let i = 0; i < v; i++) {
         const p = Math.exp(Math.max(-40, Math.min(40, probs[i] - maxLogit)));
-        probs[i] = p;
-        denom += p;
+        probs[i] = p; denom += p;
       }
       for (let i = 0; i < v; i++) probs[i] /= denom;
       const target = targets[n];
       lossSum += -Math.log(Math.max(1e-12, probs[target]));
       for (let i = 0; i < v; i++) dLogits[i] = probs[i] - (i === target ? 1 : 0);
-
-      dLast.fill(0);
+      back.fill(0);
       for (let i = 0; i < v; i++) {
         const d = dLogits[i], row = off.W2 + i * h;
         g[off.b2 + i] += d;
         for (let j = 0; j < h; j++) {
           g[row + j] += d * lastHidden[j];
-          dLast[j] += w[row + j] * d;
+          back[j] += w[row + j] * d;
         }
       }
-
-      if (mid) {
-        dFirst.fill(0);
+      dX.fill(0);
+      for (let layer = layerCount - 1; layer >= 0; layer--) {
+        const metaLayer = layers[layer], inputWidth = layer === 0 ? inputSize : h;
+        const previous = layer === 0 ? x : hidden[layer - 1];
+        priorBack.fill(0);
         for (let i = 0; i < h; i++) {
-          const d = dLast[i] * (1 - h2[i] * h2[i]);
-          dPre2[i] = d;
-          g[off.bmid + i] += d;
-          const row = off.Wmid + i * h;
-          for (let j = 0; j < h; j++) {
-            g[row + j] += d * h1[j];
-            dFirst[j] += w[row + j] * d;
+          const activation = hidden[layer][i], d = back[i] * (1 - activation * activation);
+          delta[i] = d;
+          g[metaLayer.b + i] += d;
+          const row = metaLayer.w + i * inputWidth;
+          for (let j = 0; j < inputWidth; j++) {
+            g[row + j] += d * previous[j];
+            if (layer > 0) priorBack[j] += w[row + j] * d;
+            else dX[j] += w[row + j] * d;
           }
         }
-      } else {
-        dFirst.set(dLast);
-      }
-
-      dX.fill(0);
-      for (let i = 0; i < h; i++) {
-        const d = dFirst[i] * (1 - h1[i] * h1[i]);
-        dPre1[i] = d;
-        g[off.b1 + i] += d;
-        const row = off.W1 + i * inputSize;
-        for (let j = 0; j < inputSize; j++) {
-          g[row + j] += d * x[j];
-          dX[j] += w[row + j] * d;
-        }
+        if (layer > 0) back.set(priorBack);
       }
       for (let p = 0; p < c; p++) {
-        const raw = inputs[inputBase + p];
-        const tokenId = raw >= 0 && raw < v ? raw : 1;
-        const row = off.embeddings + tokenId * e;
-        const xBase = p * e;
-        for (let k = 0; k < e; k++) g[row + k] += dX[xBase + k];
+        const raw = inputs[inputBase + p], tokenId = raw >= 0 && raw < v ? raw : 1;
+        const row = off.embeddings + tokenId * e, base = p * e;
+        for (let k = 0; k < e; k++) g[row + k] += dX[base + k];
       }
     }
-    self.postMessage({ id: id, gradientBuffer: g.buffer, lossSum: lossSum, count: targets.length }, [g.buffer]);
+    self.postMessage({ id, gradientBuffer: g.buffer, lossSum, count: targets.length }, [g.buffer]);
   } catch (error) {
-    self.postMessage({ id: id, error: String(error && error.message || error) });
+    self.postMessage({ id, error: String(error && error.message || error) });
   }
 };
 `;
 }
 function cpuParameterLayout(model) {
     const v = model.vocabSize, e = model.embeddingSize, h = model.hiddenSize, c = model.contextSize;
-    const sizes = {
-        embeddings: v * e, W1: h * c * e, b1: h,
-        ...(model.Wmid ? { Wmid: h * h, bmid: h } : {}),
-        W2: v * h, b2: v,
-    };
+    const deep = model.architecture === 'mlp-deep-v1';
+    const layerCount = deep ? model.layerCount : (model.Wmid ? 2 : 1);
+    const sizes = { embeddings: v * e, W1: h * c * e, b1: h };
+    const layers = [{ w: 0, b: 0 }];
+    for (let layer = 2; layer <= layerCount; layer++) {
+        const suffix = layer === 2 ? '' : String(layer - 1);
+        const wk = 'Wmid' + suffix, bk = 'bmid' + suffix;
+        sizes[wk] = h * h;
+        sizes[bk] = h;
+    }
+    sizes.W2 = v * h;
+    sizes.b2 = v;
     const offsets = {};
     let total = 0;
     for (const key of Object.keys(sizes)) {
         offsets[key] = total;
         total += sizes[key];
     }
+    layers[0] = { w: offsets.W1, b: offsets.b1 };
+    for (let layer = 2; layer <= layerCount; layer++) {
+        const suffix = layer === 2 ? '' : String(layer - 1);
+        layers.push({ w: offsets['Wmid' + suffix], b: offsets['bmid' + suffix] });
+    }
     return {
-        meta: { vocabSize: v, embeddingSize: e, hiddenSize: h, contextSize: c, hasMid: !!model.Wmid, offsets, total },
+        meta: { vocabSize: v, embeddingSize: e, hiddenSize: h, contextSize: c, layerCount, layers, offsets, total },
         sizes,
     };
 }
