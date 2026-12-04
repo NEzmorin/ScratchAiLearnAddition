@@ -28,6 +28,9 @@ class BrainEngineSmokeTests(unittest.TestCase):
                 logits = model(inputs)
                 self.assertEqual(tuple(logits.shape), (2, len(brain["vocab"])))
                 self.assertTrue(torch.isfinite(logits).all().item())
+                # Preserve the legacy behavior for a fully padded input row.
+                empty_logits = model(torch.zeros((1, 4), dtype=torch.long))
+                self.assertTrue(torch.isfinite(empty_logits).all().item())
                 self.assertLessEqual(parameter_count(brain["model"]), 3_000_000)
 
     def test_legacy_mlp_formats(self):
