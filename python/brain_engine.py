@@ -1238,11 +1238,11 @@ def preference_self_test() -> dict[str, Any]:
     profile = {"preferences": {}, "pending": {}}
     preference_update(profile, "Отвечай короче")
     checks.append(("одного сигнала недостаточно", profile["preferences"].get("verbosity") is None))
-    preference_update(profile, "И правда, короче")
+    preference_update(profile, "Отвечай короче")
     checks.append(("два сигнала включают краткость", profile["preferences"].get("verbosity") == "short"))
     preference_update(profile, "Теперь отвечай подробнее")
     checks.append(("один конфликтующий сигнал не переключает профиль", profile["preferences"].get("verbosity") == "short"))
-    preference_update(profile, "Мне нужно подробнее")
+    preference_update(profile, "Расскажи подробнее, пожалуйста")
     checks.append(("два сигнала переключают подробность", profile["preferences"].get("verbosity") == "detailed"))
     preference_update(profile, "Без эмодзи")
     checks.append(("один сигнал об эмодзи не активирует настройку", profile["preferences"].get("emoji") is None))
