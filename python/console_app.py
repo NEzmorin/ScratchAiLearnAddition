@@ -937,23 +937,29 @@ class MainWindow(QMainWindow):
         if not self.records and not self.dataset_paths:
             QMessageBox.information(self, "Нет данных", "Выбери папку, файлы или добавь записи вручную.")
             return
-        brain_copy = copy.deepcopy(self.brain)
-        paths, records = list(self.dataset_paths), copy.deepcopy(self.records)
+        brain_ref = self.brain
+        brain_view = {"vocab": brain_ref["vocab"], "model": {"contextSize": brain_ref["model"]["contextSize"]}}
+        paths, records = list(self.dataset_paths), list(self.records)
         extend_enabled = self.extend_vocab_check.isChecked()
+        model_meta = brain_ref["model"]
+        current_params = parameter_count(model_meta)
+        per_token = (2 * int(model_meta["embeddingSize"]) + 1) if str(model_meta.get("architecture", "")).startswith("transformer") else (int(model_meta["embeddingSize"]) + int(model_meta["hiddenSize"]) + 1)
+        room_by_params = max(0, (MAX_PARAMS - current_params) // max(1, per_token))
+        vocab_room = max(0, min(MAX_VOCAB - len(brain_ref["vocab"]), room_by_params))
         def prepare(emit):
             from brain_engine import scan_dataset
             emit("Сканирование записей, train/validation и OOV...")
-            stats, sample = scan_dataset(paths, records, brain_copy)
+            stats, sample = scan_dataset(paths, records, brain_view)
             before = stats["unknown"] / max(1, stats["tokens"])
-            m = brain_copy["model"]
-            per_token = (2 * int(m["embeddingSize"]) + 1) if m["architecture"].startswith("transformer") else (int(m["embeddingSize"]) + int(m["hiddenSize"]) + 1)
-            room = max(0, (MAX_PARAMS - parameter_count(m)) // per_token)
-            allowed = Counter(dict(stats["token_counts"].most_common(min(MAX_VOCAB - len(brain_copy["vocab"]), room))))
-            added = extend_vocab(brain_copy, allowed) if extend_enabled else 0
-            return {"brain": brain_copy, "stats": stats, "sample": len(sample), "oov": before, "added": added}
+            allowed = Counter(dict(stats["token_counts"].most_common(vocab_room))) if extend_enabled else Counter()
+            return {"stats": stats, "sample": len(sample), "oov": before, "allowed": allowed}
         def done(result):
-            self.brain = result["brain"]
+            if self.brain is not brain_ref:
+                self.log("Подготовка отменена: активная модель изменилась.")
+                return
+            added = extend_vocab(brain_ref, result["allowed"]) if extend_enabled else 0
             self._rebuild_runtime()
+            result["added"] = added
             self.prepared = result
             stats = result["stats"]
             self.prep_summary.setText(
@@ -974,7 +980,8 @@ class MainWindow(QMainWindow):
         job.message.connect(self.log)
         job.failed.connect(lambda error: (self.log("ОШИБКА: " + error), QMessageBox.critical(self, "Ошибка", error)))
         job.succeeded.connect(on_success)
-        job.finished.connect(lambda: setattr(self, "job", None))
+        job.finished.connect(lambda: (setattr(self, "job", None), self.tabs.setEnabled(True)))
+        self.tabs.setEnabled(False)
         job.start()
 
     def _training_output_path(self) -> Path:
@@ -1123,6 +1130,8 @@ class MainWindow(QMainWindow):
             return
         if self.chat_job and self.chat_job.isRunning():
             return
+        if self.job and self.job.isRunning():
+            return
         self.chat_input.clear()
         if not regenerate:
             self.chat_history.append(("user", prompt))
@@ -1202,16 +1211,21 @@ class MainWindow(QMainWindow):
         if not self.adaptive_check.isChecked() or not self.brain:
             self.fix_answer.clear()
             return
-        brain_copy = copy.deepcopy(self.brain)
+        brain_ref = self.brain
+        learning_rate = max(1e-5, float(brain_ref.get("training", {}).get("learningRate", 0.001)) * 0.25)
+        self.runtime = None
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
         def finetune(emit):
             emit("Адаптивное обучение: 8 малых обновлений на исправлении.")
-            ok, message = train_correction(brain_copy, prompt, answer, 8, max(1e-5, float(self.brain.get("training", {}).get("learningRate", 0.001)) * 0.25), "auto")
-            return ok, message, brain_copy
+            ok, message = train_correction(brain_ref, prompt, answer, 8, learning_rate, "auto")
+            return ok, message, brain_ref
         def done(result):
             ok, message, new_brain = result
+            self.brain = new_brain
+            self._rebuild_runtime()
             if ok:
-                self.brain = new_brain
-                self._rebuild_runtime()
                 save_brain(AUTOSAVE_FILE, new_brain)
             self.log(message)
             self.fix_answer.clear()
@@ -1303,11 +1317,11 @@ class MainWindow(QMainWindow):
         if not self.cases:
             QMessageBox.information(self, "Нет тестов", "Добавь хотя бы один тест.")
             return
-        brain_copy = copy.deepcopy(self.brain)
+        brain_ref = self.brain
         cases = copy.deepcopy(self.cases)
         def evaluate(emit):
             emit(f"Eval: {len(cases)} тестов, greedy decoding.")
-            runtime = BrainRuntime(brain_copy, "auto")
+            runtime = BrainRuntime(brain_ref, "auto")
             return run_cases(runtime, cases, self.pass_threshold_spin.value())
         def done(result):
             for row, test in enumerate(result["results"]):
