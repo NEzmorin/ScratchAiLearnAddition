@@ -60,7 +60,7 @@ JSON format identifier: `ScratchAiLearnAddition.Brain`.
 - Version 2: two-hidden-layer MLP (`W1/b1`, `Wmid/bmid`) with output head (`W2/b2`).
 - Version 3: experimental causal Transformer used by the browser trainer; not supported by the TurboWarp extension.
 - Version 4: configurable deep MLP v3 with 2–6 hidden layers.
-- Version 5: experimental multi-head, multi-block Transformer v4; browser trainer only, not currently accepted by the TurboWarp extension.
+- Version 5: experimental multi-head, multi-block Transformer v4; supported by the browser trainer and optional PyTorch engine, not by the TurboWarp extension.
 Brain JSON includes vocabulary, model weights, Adam optimizer state and basic training metrics.
 
 ## Important limits
@@ -72,7 +72,7 @@ Brain JSON includes vocabulary, model weights, Adam optimizer state and basic tr
 - New MLP v3 limits: embedding up to 256, hidden width up to 512, context up to 64, and 2–6 hidden layers. Large configurations can require substantial memory and may run slowly in TurboWarp.
 
 ## Compatibility
-The extension is independent of any chat interface or specific AI brand. It loads Brain v1, v2 and v4 MLP files and exports new models as format v4. Transformer Brain v3 (format v3) and Transformer v4 (format v5) are browser-only and are not automatically compatible with this extension; adapters/importers will be added separately.
+The extension is independent of any chat interface or specific AI brand. It loads Brain v1, v2 and v4 MLP files and exports new models as format v4. Transformer Brain v3 (format v3) and Transformer v4 (format v5) are not supported by the TurboWarp extension; Transformer v4 can be trained by the browser trainer or optional Python engine.
 
 ## Browser trainer
 
