@@ -2548,6 +2548,7 @@ exports.createBrain = createBrain;
 exports.createMlpBrain = createMlpBrain;
 exports.extendVocab = extendVocab;
 exports.normalizeItem = normalizeItem;
+exports.normalizeStreamItem = normalizeStreamItem;
 exports.parseJsonRecords = parseJsonRecords;
 exports.parseCsvRecords = parseCsvRecords;
 exports.parseAnyRecords = parseAnyRecords;
@@ -4306,18 +4307,18 @@ function streamCsvRecord(row, headers, stats) {
     const ci = find(['category', 'tag', 'label']);
     const wi = find(['weight', 'priority', 'importance', 'sample_weight']);
     const ri = find(['relevance', 'is_relevant', 'relevant']);
-    if (ti >= 0 && row[ti] != null) return normalizeStreamItem({
+    if (ti >= 0 && row[ti] != null) return brain_1.normalizeStreamItem({
         type: yi >= 0 ? row[yi] : 'text', text: row[ti],
         category: ci >= 0 ? row[ci] : 'text', weight: wi >= 0 ? row[wi] : 1,
         relevance: ri >= 0 ? row[ri] : undefined,
     }, stats);
-    if (qi >= 0 && ai >= 0) return normalizeStreamItem({
+    if (qi >= 0 && ai >= 0) return brain_1.normalizeStreamItem({
         type: yi >= 0 ? row[yi] : 'qa', user: row[qi], assistant: row[ai],
         category: ci >= 0 ? row[ci] : 'qa', weight: wi >= 0 ? row[wi] : 1,
         relevance: ri >= 0 ? row[ri] : undefined,
     }, stats);
     const fallback = (row || []).map((value) => String(value ?? '').trim()).filter(Boolean).sort((a, b) => b.length - a.length)[0];
-    return fallback ? normalizeStreamItem({ type: 'text', text: fallback }, stats) : null;
+    return fallback ? brain_1.normalizeStreamItem({ type: 'text', text: fallback }, stats) : null;
 }
 async function* readJsonArrayStream(file, stats, onBytes) {
     if (!file || typeof file.stream !== 'function') throw new Error('Для потокового JSON нужен браузер с поддержкой File.stream().');
@@ -4325,7 +4326,7 @@ async function* readJsonArrayStream(file, stats, onBytes) {
     const decoder = new TextDecoder('utf-8');
     let rootStarted = false, rootDone = false, itemStarted = false;
     let itemKind = '', current = '', depth = 0, inString = false, escaped = false;
-    const toRecord = (value) => normalizeStreamItem(value, stats);
+    const toRecord = (value) => brain_1.normalizeStreamItem(value, stats);
     try {
         while (true) {
             const part = await reader.read();
@@ -4427,7 +4428,7 @@ async function* readDatasetFile(file, stats = null, onBytes = null) {
             : Array.isArray(parsed?.data) ? parsed.data
             : typeof parsed === 'string' ? [parsed] : [];
         for (const item of items) {
-            const record = normalizeStreamItem(item, stats);
+            const record = brain_1.normalizeStreamItem(item, stats);
             if (record) yield record;
         }
         return;
@@ -4438,7 +4439,7 @@ async function* readDatasetFile(file, stats = null, onBytes = null) {
             if (firstLine) { line = line.replace(/^\uFEFF/, ''); firstLine = false; }
             if (!line.trim()) continue;
             try {
-                const record = normalizeStreamItem(JSON.parse(line), stats);
+                const record = brain_1.normalizeStreamItem(JSON.parse(line), stats);
                 if (record) yield record;
             }
             catch (_) {
@@ -4449,7 +4450,7 @@ async function* readDatasetFile(file, stats = null, onBytes = null) {
     }
     if (ext === 'txt') {
         for await (const line of readDatasetLines(file, onBytes)) {
-            const record = normalizeStreamItem({ type: 'text', text: line }, stats);
+            const record = brain_1.normalizeStreamItem({ type: 'text', text: line }, stats);
             if (record) yield record;
         }
         return;
