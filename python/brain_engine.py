@@ -943,6 +943,13 @@ def _save_checkpoint(brain: dict[str, Any], model: TorchBrainModel, optimizer: t
     save_brain(path, brain)
 
 
+def _release_exported_weights(brain: dict[str, Any], model: TorchBrainModel):
+    data = brain["model"]
+    for key in model.keys:
+        data[key] = None
+    data["m"], data["vAdam"] = {}, {}
+
+
 def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[dict[str, Any]],
                 config: dict[str, Any], stop_event, callback: Callable[[dict[str, Any]], None],
                 cases: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
@@ -1115,6 +1122,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                     save_brain(autosave_path, brain)
                     if improved:
                         save_brain(best_path, brain)
+                    _release_exported_weights(brain, runtime_model)
                     callback({"type": "progress", "examples": examples_seen, "updates": updates, "epoch": epoch,
                               "speed": examples_seen / elapsed, "elapsed": elapsed, "train_loss": mean_loss,
                               "ema": ema_loss, "val_loss": val_loss, "lr": lr, "best_val": best_val,
