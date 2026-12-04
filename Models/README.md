@@ -45,6 +45,12 @@ The Chat tab has two response modes. **Быстрый** uses one autoregressive 
 
 This is candidate generation and reranking, not a trained semantic critic or a guarantee of factual checking. Brain v1/v2 MLP models have a maximum 12-token context and no attention. Brain v3 adds one causal attention head and supports up to 32 tokens, but remains a small experiment with limited capacity and no trained semantic/factual evaluator. A high sequence score means locally probable text—not verified correctness.
 
+## User preference memory (Update 4)
+
+The Chat tab keeps a small user-style profile separately from the neural brain. It currently supports repeated explicit preferences for shorter or more detailed answers and for avoiding or occasionally using emoji. A preference is activated after two matching explicit signals; a conflicting preference also needs two confirmations before replacing the active one.
+
+Only the preference state and confirmation counters are stored in browser local storage under `brainlab.user-memory.v1`. Chat messages are not written to this profile. The profile is local to the current browser and does not travel with the exported brain JSON. It does not modify model weights, vocabulary, gradients or Adam state. It influences decoding instructions and response token limits; the no-emoji preference also removes emoji from the final generated text. Use **Сбросить память** in the Chat tab to clear it.
+
 ## Compatibility and limitations
 
 - Continuing from a loaded brain keeps its architecture, vocabulary, embeddings, dense-layer weights, and Adam state. New-brain creation defaults to MLP v2 and offers Transformer v3 as a separate experimental choice. MLP creation is capped at 330,000 parameters; its supported dimensions remain within the TurboWarp extension's limits. Legacy Brain v1/v2 files remain loadable and trainable with their original MLP architectures.
