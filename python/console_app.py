@@ -562,6 +562,7 @@ class MainWindow(QMainWindow):
         self.chat_input.returnPressed.connect(self.send_chat)
         send_row.addWidget(self.chat_input, 1)
         send_row.addWidget(button("ОТПРАВИТЬ", self.send_chat, True))
+        send_row.addWidget(button("ДРУГОЙ ОТВЕТ", self.regenerate_last))
         send_row.addWidget(button("ОЧИСТИТЬ", self.clear_chat))
         layout.addLayout(send_row)
         fix_group = QGroupBox("REVIEW / CORRECTION  ·  ИСПРАВЛЕНИЕ ОТВЕТА")
@@ -1083,7 +1084,7 @@ class MainWindow(QMainWindow):
             lines.append(("Пользователь: " if role == "user" else "Ассистент: ") + text)
         return "\n".join(lines)
 
-    def send_chat(self):
+    def send_chat(self, regenerate: bool = False):
         prompt = self.chat_input.text().strip()
         if not prompt or not self.brain or not self.runtime:
             if not self.brain:
@@ -1092,10 +1093,11 @@ class MainWindow(QMainWindow):
         if self.chat_job and self.chat_job.isRunning():
             return
         self.chat_input.clear()
-        self.chat_history.append(("user", prompt))
-        self._append_chat("USER", prompt)
-        preference_update(self.profile, prompt)
-        self._save_settings()
+        if not regenerate:
+            self.chat_history.append(("user", prompt))
+            self._append_chat("USER", prompt)
+            preference_update(self.profile, prompt)
+            self._save_settings()
         context = self._chat_prompt(prompt)
         system = self.brain.get("settings", {}).get("systemPrompt", "")
         mode = self.chat_mode.currentData()
@@ -1134,6 +1136,21 @@ class MainWindow(QMainWindow):
         self.fix_prompt.setText(prompt)
         self.fix_answer.clear()
         self.log("Ответ сгенерирован.")
+
+    def regenerate_last(self):
+        if self.chat_job and self.chat_job.isRunning():
+            return
+        while self.chat_history and self.chat_history[-1][0] == "assistant":
+            self.chat_history.pop()
+        if not self.chat_history or self.chat_history[-1][0] != "user":
+            QMessageBox.information(self, "Нет запроса", "Сначала отправь сообщение модели.")
+            return
+        prompt = self.chat_history[-1][1]
+        self.chat_view.clear()
+        for role, text in self.chat_history:
+            self._append_chat("USER" if role == "user" else "BRAIN", text)
+        self.chat_input.setText(prompt)
+        self.send_chat(regenerate=True)
 
     def clear_chat(self):
         self.chat_history.clear()
