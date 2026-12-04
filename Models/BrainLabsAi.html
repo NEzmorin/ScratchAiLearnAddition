@@ -4498,7 +4498,7 @@ function isFolderValidationRecord(record) {
         hash ^= source.charCodeAt(i);
         hash = Math.imul(hash, 16777619);
     }
-    return ((hash >>> 0) % 10) === 0;
+    return ((hash >>> 0) % 100) < 10;
 }
 async function scanDatasetFiles(files, memoryRecords, onProgress) {
     const tokenCounts = new Map();
