@@ -980,6 +980,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
         if amp_dtype == torch.float16:
             scaler = torch.amp.GradScaler("cuda")
 
+    mode = config.get("mode", "auto")
     dataset = ExampleStream(paths, memory_records, brain["vocab"], int(data["contextSize"]), int(config.get("shuffle_buffer", 1024)))
     workers = max(0, min(int(config.get("loader_workers", 0)), max(0, (os.cpu_count() or 2) - 1)))
     if mode == "smart" and config.get("drill", False) and workers:
@@ -992,7 +993,6 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
         loader_args.update({"persistent_workers": True, "prefetch_factor": 2})
     loader = DataLoader(**loader_args)
 
-    mode = config.get("mode", "auto")
     time_budget = max(0.1, float(config.get("minutes", 20)) * 60)
     max_examples = max(0, int(config.get("max_examples", 1000000)))
     eval_every = max(50, int(config.get("eval_every", 1000)))
@@ -1075,13 +1075,8 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                     val_loss = evaluate_model(runtime_model, val_sample, device)
                     case_result = None
                     if mode == "smart" and cases:
-                        checkpoint_temp = {**brain, "model": brain["model"]}
-                        temp_model = runtime_model
                         old_vocab = brain["vocab"]
-                        temporary_brain = copy.copy(brain)
-                        temporary_brain["model"] = {"architecture": data.get("architecture"), **data}
-                        temporary_brain["vocab"] = old_vocab
-                        runtime = RuntimeFromModel(temp_model, old_vocab, device)
+                        runtime = RuntimeFromModel(runtime_model, old_vocab, device)
                         runtime.system_prompt = brain.get("settings", {}).get("systemPrompt", "")
                         case_result = run_cases(runtime, cases, threshold)
                         last_eval_rows = case_result["results"]
@@ -1209,7 +1204,7 @@ def analyze_text(text: str) -> dict[str, Any]:
     tokens = tokenize(text)
     words = [token for token in tokens if re.fullmatch(r"[a-zа-яё0-9]+", token, re.IGNORECASE)]
     low = text.lower()
-    negations = [word for word in ("не", "ни", "нет", "никогда", "ничего", "никак", "нельзя") if re.search(r"(?<!\\w)" + re.escape(word) + r"(?!\\w)", low)]
+    negations = [word for word in ("не", "ни", "нет", "никогда", "ничего", "никак", "нельзя") if re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", low)]
     intents = []
     if "?" in text or any(x in low for x in ("что такое", "кто такой", "почему", "зачем", "как ", "сколько", "где ", "когда")):
         intents.append("question")
