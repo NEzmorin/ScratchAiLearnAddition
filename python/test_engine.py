@@ -98,7 +98,7 @@ class BrainEngineSmokeTests(unittest.TestCase):
             for index in range(200)
         ]
         vocab = ["<pad>", "<unk>", "<eos>", "<user>", "<assistant>",
-                 "вопрос", "номер", "ответ"]
+                 "вопрос", "номер", "ответ", *[str(index) for index in range(200)]]
         stream = ExampleStream([], records, vocab, context=4, shuffle_buffer=4096)
         first = list(stream)
         second = list(stream)
