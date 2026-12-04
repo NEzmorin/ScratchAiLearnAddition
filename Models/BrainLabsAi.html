@@ -3731,6 +3731,129 @@ function applyDeepMlpGradients(b, lr, s, divisor = 1) {
         }
     }
 }
+function trainTransformerMultiStep(b, ex, lr, s) {
+    const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+    const heads = m.heads, headDim = e / heads, invScale = 1 / Math.sqrt(headDim), lastOff = (c - 1) * e;
+    const g = s.grad;
+    forwardTransformerMulti(m, ex.input, s);
+    const loss = -Math.log(Math.max(1e-12, s.probs[ex.target]));
+    for (let i = 0; i < v; i++) s.dLogits[i] = s.probs[i] - (i === ex.target ? 1 : 0);
+    for (const value of Object.values(g)) {
+        if (!Array.isArray(value)) continue;
+        if (Array.isArray(value[0])) for (const row of value) row.fill(0);
+        else value.fill(0);
+    }
+    s.dX.fill(0); s.dLast.fill(0);
+    const final = s.layers[m.layerCount - 1].final;
+    for (let token = 0; token < v; token++) {
+        const d = s.dLogits[token];
+        g.bout[token] += d;
+        for (let j = 0; j < e; j++) {
+            g.Wout[j][token] += final[j] * d;
+            s.dLast[j] += m.Wout[j][token] * d;
+        }
+    }
+    for (let layer = m.layerCount - 1; layer >= 0; layer--) {
+        const cache = s.layers[layer], suffix = String(layer);
+        const Wq = m['Wq' + suffix], Wk = m['Wk' + suffix], Wv = m['Wv' + suffix], Wo = m['Wo' + suffix];
+        const Wff1 = m['Wff1_' + suffix], Wff2 = m['Wff2_' + suffix];
+        cache.dHidden.fill(0); cache.dFF1.fill(0); cache.dContext.fill(0);
+        cache.dAttOut.fill(0); cache.dQ.fill(0); cache.dK.fill(0); cache.dV.fill(0);
+        cache.dQueryInput.fill(0);
+        for (let j = 0; j < e; j++) {
+            const d = s.dLast[j] * (1 - cache.final[j] * cache.final[j]);
+            cache.dHidden[j] = d;
+            g['bff2_' + suffix][j] += d;
+            for (let k = 0; k < h; k++) {
+                g['Wff2_' + suffix][k][j] += cache.ff1[k] * d;
+                cache.dFF1[k] += Wff2[k][j] * d;
+            }
+        }
+        for (let k = 0; k < h; k++) {
+            const d = cache.dFF1[k] * (1 - cache.ff1[k] * cache.ff1[k]);
+            g['bff1_' + suffix][k] += d;
+            for (let j = 0; j < e; j++) {
+                g['Wff1_' + suffix][j][k] += cache.hidden[j] * d;
+                cache.dHidden[j] += Wff1[j][k] * d;
+            }
+        }
+        for (let j = 0; j < e; j++) {
+            const d = cache.dHidden[j] * (1 - cache.hidden[j] * cache.hidden[j]);
+            cache.dQueryInput[j] = d;
+            cache.dAttOut[j] = d;
+        }
+        for (let j = 0; j < e; j++) for (let out = 0; out < e; out++) {
+            g['Wo' + suffix][j][out] += cache.context[j] * cache.dAttOut[out];
+            cache.dContext[j] += Wo[j][out] * cache.dAttOut[out];
+        }
+        for (let head = 0; head < heads; head++) {
+            const headOff = head * headDim;
+            let weightedAttGrad = 0;
+            for (const p of s.activePositions) {
+                const off = p * e + headOff;
+                let dA = 0;
+                for (let j = 0; j < headDim; j++) dA += cache.dContext[headOff + j] * cache.values[off + j];
+                weightedAttGrad += cache.att[head * c + p] * dA;
+            }
+            for (const p of s.activePositions) {
+                const off = p * e + headOff;
+                let dA = 0;
+                for (let j = 0; j < headDim; j++) dA += cache.dContext[headOff + j] * cache.values[off + j];
+                const dScore = cache.att[head * c + p] * (dA - weightedAttGrad);
+                for (let j = 0; j < headDim; j++) {
+                    cache.dQ[headOff + j] += dScore * cache.k[off + j] * invScale;
+                    cache.dK[off + j] = dScore * cache.q[headOff + j] * invScale;
+                    cache.dV[off + j] = cache.att[head * c + p] * cache.dContext[headOff + j];
+                }
+            }
+        }
+        for (const p of s.activePositions) {
+            const off = p * e;
+            for (let j = 0; j < e; j++) for (let out = 0; out < e; out++) {
+                g['Wk' + suffix][j][out] += s.x[off + j] * cache.dK[off + out];
+                g['Wv' + suffix][j][out] += s.x[off + j] * cache.dV[off + out];
+                s.dX[off + j] += Wk[j][out] * cache.dK[off + out] + Wv[j][out] * cache.dV[off + out];
+            }
+        }
+        for (let j = 0; j < e; j++) for (let out = 0; out < e; out++) {
+            g['Wq' + suffix][j][out] += cache.queryInput[j] * cache.dQ[out];
+            cache.dQueryInput[j] += Wq[j][out] * cache.dQ[out];
+        }
+        s.dLast.set(cache.dQueryInput);
+        if (layer === 0) for (let j = 0; j < e; j++) s.dX[lastOff + j] += cache.dQueryInput[j];
+    }
+    for (let p = 0; p < c; p++) {
+        const raw = ex.input[p], id = raw >= 0 && raw < v ? raw : 1, off = p * e;
+        for (let j = 0; j < e; j++) {
+            g.positionEmbeddings[p][j] += s.dX[off + j];
+            if (id !== 0) g.embeddings[id][j] += s.dX[off + j];
+        }
+    }
+    m.t = (Number(m.t) || 0) + 1;
+    const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
+    for (const key of Object.keys(g)) {
+        const params = m[key], moments = m.m[key], variances = m.vAdam[key], grads = g[key];
+        if (Array.isArray(params[0])) {
+            for (let i = 0; i < params.length; i++) for (let j = 0; j < params[i].length; j++) {
+                const grad = (0, exports.clamp)(grads[i][j], -5, 5);
+                const mom = B1 * moments[i][j] + (1 - B1) * grad;
+                const vel = B2 * variances[i][j] + (1 - B2) * grad * grad;
+                moments[i][j] = mom; variances[i][j] = vel;
+                params[i][j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
+            }
+        } else {
+            for (let j = 0; j < params.length; j++) {
+                const grad = (0, exports.clamp)(grads[j], -5, 5);
+                const mom = B1 * moments[j] + (1 - B1) * grad;
+                const vel = B2 * variances[j] + (1 - B2) * grad * grad;
+                moments[j] = mom; variances[j] = vel;
+                params[j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
+            }
+        }
+    }
+    return loss;
+}
+
 function trainDeepMlpStep(b, ex, lr, s, accumulate = false) {
     const m = b.model, v = m.vocabSize, h = m.hiddenSize, c = m.contextSize;
     const g = s.grad;
@@ -3797,6 +3920,7 @@ function trainDeepMlpBatch(b, examples, lr, s) {
 
 function trainStep(b, ex, lr, s) {
     if (b.model.architecture === 'transformer-causal-1h-v1') return trainTransformerStep(b, ex, lr, s);
+    if (b.model.architecture === 'transformer-mh-v1') return trainTransformerMultiStep(b, ex, lr, s);
     if (b.model.architecture === 'mlp-deep-v1') return trainDeepMlpStep(b, ex, lr, s);
     const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     const x = s.x, hidden1 = s.hidden;
