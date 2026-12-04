@@ -9,7 +9,7 @@ import torch
 from torch.nn import functional as F
 
 from brain_engine import (
-    BrainRuntime, TorchBrainModel, analyze_text, create_brain, extend_vocab,
+    BrainRuntime, ExampleStream, TorchBrainModel, analyze_text, create_brain, extend_vocab,
     parameter_count, preference_self_test, train_model, validate_brain,
 )
 
@@ -91,6 +91,26 @@ class BrainEngineSmokeTests(unittest.TestCase):
                 for parameter in model.parameters():
                     self.assertIsNotNone(parameter.grad)
                     self.assertTrue(torch.isfinite(parameter.grad).all().item())
+
+    def test_stream_shuffle_changes_each_epoch_without_losing_examples(self):
+        records = [
+            {"type": "qa", "user": f"вопрос номер {index}", "assistant": f"ответ номер {index}"}
+            for index in range(200)
+        ]
+        vocab = ["<pad>", "<unk>", "<eos>", "<user>", "<assistant>",
+                 "вопрос", "номер", "ответ"]
+        stream = ExampleStream([], records, vocab, context=4, shuffle_buffer=4096)
+        first = list(stream)
+        second = list(stream)
+        self.assertEqual(len(first), len(second))
+        self.assertEqual(
+            Counter((tuple(row), target, weight) for row, target, weight in first),
+            Counter((tuple(row), target, weight) for row, target, weight in second),
+        )
+        self.assertNotEqual(
+            [(tuple(row), target) for row, target, _ in first],
+            [(tuple(row), target) for row, target, _ in second],
+        )
 
     def test_legacy_mlp_formats(self):
         for version in (1, 2):
