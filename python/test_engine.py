@@ -75,8 +75,8 @@ class BrainEngineSmokeTests(unittest.TestCase):
                     "mode": "manual",
                     "minutes": 1,
                     "batch_size": 8,
-                    "max_examples": 16,
-                    "eval_every": 1000,
+                    "max_examples": 128,
+                    "eval_every": 50,
                     "learning_rate": 0.001,
                     "device": "cpu",
                     "loader_workers": 0,
@@ -93,6 +93,8 @@ class BrainEngineSmokeTests(unittest.TestCase):
             self.assertGreater(result["model"]["t"], 0)
             self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["formatVersion"], 5)
             self.assertTrue(any(event.get("type") == "finished" for event in events))
+            self.assertGreaterEqual(sum(event.get("type") == "progress" for event in events), 2)
+            self.assertTrue(all(isinstance(result["model"][key], list) for key in ("embeddings", "Wout", "bout")))
 
     def test_analyzer_and_preferences(self):
         result = analyze_text("Бля, почему это вообще не работает? Ну да, прекрасно!")
