@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import copy
 import hashlib
 import json
 import math
@@ -1170,9 +1169,8 @@ def train_correction(brain: dict[str, Any], prompt: str, answer: str, updates: i
     record = normalize_record({"type": "qa", "user": prompt, "assistant": answer})
     if not record:
         return False, "Пустая коррекция"
-    old = copy.deepcopy(brain)
-    counts = Counter(token for token in record_tokens(record))
-    extend_vocab(brain, counts)
+    # Correction runs against the current vocabulary. Unknown words map to <unk>;
+    # the Brain JSON is not mutated until the candidate update has passed its loss guard.
     device = choose_device(device_name)
     model = TorchBrainModel(brain["model"], device)
     opt = _optimizer_for(brain, model, device, learning_rate)
@@ -1193,8 +1191,6 @@ def train_correction(brain: dict[str, Any], prompt: str, answer: str, updates: i
     with torch.no_grad():
         after = float(F.cross_entropy(model(x), y).item())
     if not math.isfinite(after) or after > before * 1.15:
-        brain.clear()
-        brain.update(old)
         return False, f"Коррекция отменена: loss вырос с {before:.4f} до {after:.4f}"
     export_runtime(brain, model, opt, max(4, min(32, int(updates))), after, None, learning_rate)
     return True, f"Коррекция применена: loss {before:.4f} → {after:.4f}"
