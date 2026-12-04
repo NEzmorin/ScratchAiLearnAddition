@@ -1139,6 +1139,12 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                 raise RuntimeError("Датасет не выдал train-примеров. Проверь формат файлов и разбиение.")
     except KeyboardInterrupt:
         stop_reason = "interrupt"
+    except Exception:
+        # Restore Python-list weights and optimizer moments before the GUI receives the error.
+        current_loss = loss_sum / max(1, loss_weight)
+        _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, current_loss, None, lr)
+        save_brain(autosave_path, brain)
+        raise
 
     if not stop_reason:
         if stop_event.is_set():
@@ -1286,9 +1292,13 @@ def preference_update(profile: dict[str, Any], message: str) -> bool:
 def apply_preferences(prompt: str, profile: dict[str, Any]) -> str:
     prefs = profile.get("preferences", {})
     if prefs.get("verbosity") == "short":
-        prompt += "\nОтвечай кратко и без лишних пояснений."
+        prompt += "\nОтвечай кратко, без лишних вступлений."
     elif prefs.get("verbosity") == "detailed":
-        prompt += "\nДай подробный и структурированный ответ."
+        prompt += "\nОбъясняй подробнее, добавляй полезные детали."
+    if prefs.get("emoji") == "none":
+        prompt += "\nНе используй эмодзи."
+    elif prefs.get("emoji") == "some":
+        prompt += "\nИногда добавляй уместные эмодзи."
     return prompt
 
 
