@@ -120,16 +120,20 @@ def validation_record(record: dict[str, Any]) -> bool:
     return value % 100 < 10
 
 
-def make_examples(record: dict[str, Any], token_to_id: dict[str, int], context: int):
+def make_token_examples(record: dict[str, Any], context: int):
     tokens = record_tokens(record)
-    ids = [token_to_id.get(token, 1) for token in tokens]
-    assistant_id = token_to_id["<assistant>"]
-    start = len(ids) - 1 - ids[::-1].index(assistant_id) + 1
+    assistant_token = "<assistant>"
+    start = len(tokens) - 1 - tokens[::-1].index(assistant_token) + 1
     weight = float(record.get("weight", 1.0))
-    for target_pos in range(start, len(ids)):
-        row = ids[max(0, target_pos - context):target_pos]
-        row = [0] * (context - len(row)) + row
-        yield row, ids[target_pos], weight
+    for target_pos in range(start, len(tokens)):
+        row = tokens[max(0, target_pos - context):target_pos]
+        row = ["<pad>"] * (context - len(row)) + row
+        yield row, tokens[target_pos], weight
+
+
+def make_examples(record: dict[str, Any], token_to_id: dict[str, int], context: int):
+    for row, target, weight in make_token_examples(record, context):
+        yield [token_to_id.get(token, 1) for token in row], token_to_id.get(target, 1), weight
 
 
 def _json_items(path: Path) -> Iterator[Any]:
@@ -246,7 +250,6 @@ def collect_dataset_paths(value: Path) -> list[Path]:
 
 
 def scan_dataset(paths: list[Path], memory_records: list[dict[str, Any]], brain: dict[str, Any], max_validation_examples: int = 4096):
-    token_to_id = {token: i for i, token in enumerate(brain["vocab"])}
     context = int(brain["model"]["contextSize"])
     stats = {"records": 0, "train_records": 0, "validation_records": 0, "train_examples": 0, "validation_examples": 0,
              "tokens": 0, "unknown": 0, "malformed_lines": 0, "relevance_filtered": 0,
@@ -261,7 +264,7 @@ def scan_dataset(paths: list[Path], memory_records: list[dict[str, Any]], brain:
         validation = validation_record(record)
         if validation:
             stats["validation_records"] += 1
-            for example in make_examples(record, token_to_id, context):
+            for example in make_token_examples(record, context):
                 stats["validation_examples"] += 1
                 if len(validation_sample) < max_validation_examples:
                     validation_sample.append(example)
@@ -1016,6 +1019,14 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     added = extend_vocab(brain, stats["token_counts"]) if config.get("extend_vocab", True) else 0
     if added:
         callback({"type": "log", "text": f"Словарь расширен: +{added} токенов. Итого {len(brain['vocab']):,}."})
+    # Validation samples were retained as token strings during scanning.
+    # Map them only after vocabulary extension, so newly added words are not
+    # incorrectly scored as <unk> in validation loss.
+    token_to_id = {token: i for i, token in enumerate(brain["vocab"])}
+    val_sample = [
+        ([token_to_id.get(token, 1) for token in row], token_to_id.get(target, 1), weight)
+        for row, target, weight in val_sample
+    ]
     callback({"type": "prepared", "stats": {k: (dict(v) if isinstance(v, Counter) else v) for k, v in stats.items() if k != "token_counts"},
               "oov_before": oov_before, "vocab_added": added, "validation_sample": len(val_sample)})
     device = choose_device(config.get("device", "auto"))
