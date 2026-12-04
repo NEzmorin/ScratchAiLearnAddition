@@ -3524,19 +3524,48 @@ function trainTransformerStep(b, ex, lr, s) {
     }
     return loss;
 }
-function trainDeepMlpStep(b, ex, lr, s) {
-    const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
-    const g = s.grad;
-    forwardDeepMlp(m, ex.input, s);
-    const loss = -Math.log(Math.max(1e-12, s.probs[ex.target]));
-    for (let i = 0; i < v; i++) s.dLogits[i] = s.probs[i] - (i === ex.target ? 1 : 0);
-    for (const key of Object.keys(g)) {
-        const value = g[key];
+function clearDeepMlpGradients(s) {
+    for (const value of Object.values(s.grad)) {
+        if (!Array.isArray(value)) continue;
         if (Array.isArray(value[0])) for (const row of value) row.fill(0);
         else value.fill(0);
     }
+}
+function applyDeepMlpGradients(b, lr, s, divisor = 1) {
+    const m = b.model, g = s.grad;
+    divisor = Math.max(1, Number(divisor) || 1);
+    m.t = (Number(m.t) || 0) + 1;
+    const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
+    for (const key of Object.keys(g)) {
+        const params = m[key], moments = m.m[key], variances = m.vAdam[key], grads = g[key];
+        if (Array.isArray(params[0])) {
+            for (let i = 0; i < params.length; i++) for (let j = 0; j < params[i].length; j++) {
+                const grad = (0, exports.clamp)(grads[i][j] / divisor, -5, 5);
+                const mom = B1 * moments[i][j] + (1 - B1) * grad;
+                const vel = B2 * variances[i][j] + (1 - B2) * grad * grad;
+                moments[i][j] = mom; variances[i][j] = vel;
+                params[i][j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
+            }
+        } else {
+            for (let j = 0; j < params.length; j++) {
+                const grad = (0, exports.clamp)(grads[j] / divisor, -5, 5);
+                const mom = B1 * moments[j] + (1 - B1) * grad;
+                const vel = B2 * variances[j] + (1 - B2) * grad * grad;
+                moments[j] = mom; variances[j] = vel;
+                params[j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
+            }
+        }
+    }
+}
+function trainDeepMlpStep(b, ex, lr, s, accumulate = false) {
+    const m = b.model, v = m.vocabSize, h = m.hiddenSize, c = m.contextSize;
+    const g = s.grad;
+    if (!accumulate) clearDeepMlpGradients(s);
+    forwardDeepMlp(m, ex.input, s);
+    const loss = -Math.log(Math.max(1e-12, s.probs[ex.target]));
+    for (let i = 0; i < v; i++) s.dLogits[i] = s.probs[i] - (i === ex.target ? 1 : 0);
     for (const back of s.layerBackprops) back.fill(0);
-    s.dX.fill(0); s.embGrad.fill(0); s.seen.fill(0); s.touched.length = 0;
+    s.dX.fill(0);
     const last = m.layerCount - 1;
     for (let token = 0; token < v; token++) {
         const d = s.dLogits[token];
@@ -3573,43 +3602,23 @@ function trainDeepMlpStep(b, ex, lr, s) {
             }
         }
     }
-    m.t = (Number(m.t) || 0) + 1;
-    const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
-    for (const key of Object.keys(g)) {
-        const params = m[key], moments = m.m[key], variances = m.vAdam[key], grads = g[key];
-        if (Array.isArray(params[0])) {
-            for (let i = 0; i < params.length; i++) for (let j = 0; j < params[i].length; j++) {
-                const grad = (0, exports.clamp)(grads[i][j], -5, 5);
-                const mom = B1 * moments[i][j] + (1 - B1) * grad;
-                const vel = B2 * variances[i][j] + (1 - B2) * grad * grad;
-                moments[i][j] = mom; variances[i][j] = vel;
-                params[i][j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
-            }
-        } else for (let j = 0; j < params.length; j++) {
-            const grad = (0, exports.clamp)(grads[j], -5, 5);
-            const mom = B1 * moments[j] + (1 - B1) * grad;
-            const vel = B2 * variances[j] + (1 - B2) * grad * grad;
-            moments[j] = mom; variances[j] = vel;
-            params[j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
-        }
-    }
     for (let p = 0; p < c; p++) {
         const raw = ex.input[p], id = raw >= 0 && raw < v ? raw : 1;
-        if (!s.seen[id]) { s.seen[id] = 1; s.touched.push(id); }
-        const off = p * e;
-        for (let k = 0; k < e; k++) s.embGrad[id * e + k] += s.dX[off + k];
+        const off = p * m.embeddingSize;
+        for (let k = 0; k < m.embeddingSize; k++) g.embeddings[id][k] += s.dX[off + k];
     }
-    for (const id of s.touched) {
-        const row = m.embeddings[id], moments = m.m.embeddings[id], variances = m.vAdam.embeddings[id], off = id * e;
-        for (let k = 0; k < e; k++) {
-            const grad = (0, exports.clamp)(s.embGrad[off + k], -5, 5);
-            const mom = B1 * moments[k] + (1 - B1) * grad;
-            const vel = B2 * variances[k] + (1 - B2) * grad * grad;
-            moments[k] = mom; variances[k] = vel;
-            row[k] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
-        }
-    }
+    if (!accumulate) applyDeepMlpGradients(b, lr, s, 1);
     return loss;
+}
+function trainDeepMlpBatch(b, examples, lr, s) {
+    if (!examples.length) return { loss: 0, count: 0, updates: 0 };
+    clearDeepMlpGradients(s);
+    let lossSum = 0;
+    for (let i = 0; i < examples.length; i++) {
+        lossSum += trainDeepMlpStep(b, examples[i], lr, s, true);
+    }
+    applyDeepMlpGradients(b, lr, s, examples.length);
+    return { loss: lossSum / examples.length, count: examples.length, updates: 1 };
 }
 
 function trainStep(b, ex, lr, s) {
@@ -3964,6 +3973,11 @@ function createCpuSequentialFallback(brain) {
         reservedCores: Math.max(0, logicalCores - 1),
         async runBatch(examples, lr) {
             if (closed) throw new Error('CPU fallback уже закрыт');
+            if (brain.model.architecture === 'mlp-deep-v1') {
+                const result = trainDeepMlpBatch(brain, examples, lr, scratch);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+                return result;
+            }
             let lossSum = 0;
             for (let i = 0; i < examples.length; i++) {
                 lossSum += (0, exports.trainStep)(brain, examples[i], lr, scratch);
