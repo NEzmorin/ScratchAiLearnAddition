@@ -1037,6 +1037,11 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     last_checkpoint = started
     epoch = updates = examples_seen = since_eval = 0
     loss_sum = loss_weight = ema_loss = 0.0
+    # Keep per-step loss statistics on the GPU; calling .item() every batch
+    # forces a CUDA synchronization and leaves the GPU idle between steps.
+    pending_loss_sum = torch.zeros((), device=device, dtype=torch.float32)
+    pending_examples = 0
+    ema_loss_tensor = None
     best_val = float("inf")
     best_score = -1.0
     best_fallback_loss = float("inf")
@@ -1094,13 +1099,22 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                 epoch_count += n
                 since_eval += n
                 updates += 1
-                value = float(loss.detach().item())
-                loss_sum += value * n
-                loss_weight += n
-                ema_loss = value if updates == 1 else ema_loss + (value - ema_loss) * min(1.0, n / max(1, examples_seen))
+                detached_loss = loss.detach()
+                pending_loss_sum.add_(detached_loss * n)
+                pending_examples += n
+                if ema_loss_tensor is None:
+                    ema_loss_tensor = detached_loss
+                else:
+                    ema_loss_tensor = ema_loss_tensor + (detached_loss - ema_loss_tensor) * min(1.0, n / max(1, examples_seen))
                 now = time.monotonic()
                 elapsed = max(1e-6, now - started)
                 if since_eval >= eval_every or now - last_checkpoint >= 60:
+                    if pending_examples:
+                        loss_sum += float(pending_loss_sum.item())
+                        loss_weight += pending_examples
+                        pending_loss_sum.zero_()
+                        pending_examples = 0
+                    ema_loss = float(ema_loss_tensor.item()) if ema_loss_tensor is not None else 0.0
                     val_loss = evaluate_model(runtime_model, val_sample, device)
                     case_result = None
                     if mode == "smart" and cases:
@@ -1168,6 +1182,11 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
         stop_reason = "interrupt"
     except Exception:
         # Restore Python-list weights and optimizer moments before the GUI receives the error.
+        if pending_examples:
+            loss_sum += float(pending_loss_sum.item())
+            loss_weight += pending_examples
+            pending_loss_sum.zero_()
+            pending_examples = 0
         current_loss = loss_sum / max(1, loss_weight)
         _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, current_loss, None, lr)
         save_brain(autosave_path, brain)
@@ -1180,6 +1199,11 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
             stop_reason = "max_examples"
         else:
             stop_reason = "budget"
+    if pending_examples:
+        loss_sum += float(pending_loss_sum.item())
+        loss_weight += pending_examples
+        pending_loss_sum.zero_()
+        pending_examples = 0
     mean_loss = loss_sum / max(1, loss_weight)
     val_loss = evaluate_model(runtime_model, val_sample, device)
     _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, mean_loss, val_loss, lr)
