@@ -4054,7 +4054,7 @@ async function createWebGpuMlpPool(brain) {
     const varianceBuffer = makeBuffer(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
     const metaLength = 17 + 2 * (layers - 1);
     const metaBuffer = makeBuffer(metaLength * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-    const gradWGSL = \`
+    const gradWGSL = `
 struct F { data: array<f32> };
 struct U { data: array<u32> };
 @group(0) @binding(0) var<storage, read> params: F;
@@ -4140,8 +4140,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 }
-\`;
-    const adamWGSL = \`
+`;
+    const adamWGSL = `
 struct F { data: array<f32> };
 @group(0) @binding(0) var<storage, read_write> params: F;
 @group(0) @binding(1) var<storage, read_write> moments: F;
@@ -4162,7 +4162,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   moments.data[index] = m; variances.data[index] = v;
   params.data[index] -= meta.data[8u] * (m / c1) / (sqrt(v / c2) + eps);
 }
-\`;
+`;
     const gradPipeline = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: gradWGSL }), entryPoint: 'main' } });
     const adamPipeline = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: adamWGSL }), entryPoint: 'main' } });
     let parameterArray = packDeepArrays(model, layout), momentArray = packDeepArrays(model.m, layout), varianceArray = packDeepArrays(model.vAdam, layout);
