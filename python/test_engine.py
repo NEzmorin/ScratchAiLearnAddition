@@ -10,7 +10,7 @@ from torch.nn import functional as F
 
 from brain_engine import (
     BrainRuntime, ExampleStream, TorchBrainModel, analyze_text, create_brain, extend_vocab,
-    parameter_count, preference_self_test, train_model, validate_brain,
+    parameter_count, preference_self_test, scan_dataset, train_model, validate_brain,
 )
 
 
@@ -111,6 +111,29 @@ class BrainEngineSmokeTests(unittest.TestCase):
             [(tuple(row), target) for row, target, _ in first],
             [(tuple(row), target) for row, target, _ in second],
         )
+
+    def test_validation_samples_map_after_vocab_extension(self):
+        records = [
+            {
+                "type": "qa",
+                "user": f"вопрос номер {index} про кварцит",
+                "assistant": f"ответ о кварците номер {index}",
+            }
+            for index in range(300)
+        ]
+        brain = create_brain("transformer-v4", [], embedding=8, hidden=16, context=4, heads=2, blocks=1)
+        stats, validation_sample = scan_dataset([], records, brain)
+        self.assertGreater(stats["validation_examples"], 0)
+        self.assertTrue(any("кварцит" in row or target == "кварцит" for row, target, _ in validation_sample))
+        added = extend_vocab(brain, stats["token_counts"])
+        self.assertGreater(added, 0)
+        token_to_id = {token: index for index, token in enumerate(brain["vocab"])}
+        self.assertGreater(token_to_id.get("кварцит", 1), 1)
+        mapped = [
+            ([token_to_id.get(token, 1) for token in row], token_to_id.get(target, 1), weight)
+            for row, target, weight in validation_sample
+        ]
+        self.assertTrue(any(target == token_to_id["кварцит"] for _, target, _ in mapped))
 
     def test_legacy_mlp_formats(self):
         for version in (1, 2):
