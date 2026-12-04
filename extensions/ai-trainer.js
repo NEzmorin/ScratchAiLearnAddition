@@ -741,7 +741,7 @@
         for (let i = 0; i < p.length; i++) { r -= p[i]; if (r <= 0) { id = i; break; } }
         if (id === 2) break; // EOS
         const token = this.vocab[id] || "";
-        if (token && token !== "<pad>" && token !== "<unk>") pieces.push(token);
+        if (token && token !== "<pad>" && token !== "<unk>" && token !== "<user>" && token !== "<assistant>") pieces.push(token);
         input = input.slice(1).concat([id]);
       }
       const continuation = pieces.join(" ").replace(/\s+([.,!?;:])/g, "$1");
