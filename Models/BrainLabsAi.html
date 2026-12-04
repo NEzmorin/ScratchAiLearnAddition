@@ -5067,11 +5067,19 @@ function useLab() {
         bump();
     }, []);
     /* ---------- чат ---------- */
+    const memoryInstruction = (prefs = {}) => {
+        const lines = [];
+        if (prefs.verbosity === 'short') lines.push('Отвечай кратко, без лишних вступлений.');
+        if (prefs.verbosity === 'detailed') lines.push('Объясняй подробнее, добавляй полезные детали.');
+        if (prefs.emoji === 'none') lines.push('Не используй эмодзи.');
+        if (prefs.emoji === 'some') lines.push('Иногда добавляй уместные эмодзи.');
+        return lines.join(' ');
+    };
     const ask = (0, react_1.useCallback)((prompt, prefs = {}) => {
         const b = brainRef.current;
         if (!b)
             return '';
-        const modePrompt = userMemoryPrompt(prefs);
+        const modePrompt = memoryInstruction(prefs);
         const systemPrompt = [b.settings?.systemPrompt || '', modePrompt].filter(Boolean).join(' ');
         const options = genOpts();
         if (prefs.verbosity === 'short') options.maxTokens = 32;
@@ -5083,7 +5091,7 @@ function useLab() {
         const b = brainRef.current;
         if (!b)
             return { text: '', concepts: [], selectedConcept: '', finalScores: [], selectedFinal: 0 };
-        const modePrompt = userMemoryPrompt(prefs);
+        const modePrompt = memoryInstruction(prefs);
         const systemPrompt = [b.settings?.systemPrompt || '', modePrompt].filter(Boolean).join(' ');
         const options = { ...genOpts(), thinkCandidates: cfgRef.current.thinkCandidates || 3 };
         if (prefs.verbosity === 'short') { options.thinkMaxTokens = 32; options.conceptTokens = 8; }
