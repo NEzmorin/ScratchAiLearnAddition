@@ -1,4 +1,4 @@
-// ScratchAiLearnAddition — AI Trainer v1.2.0
+// ScratchAiLearnAddition — AI Trainer v1.2.1
 // Standalone TurboWarp extension. Tiny trainable next-token language model.
 // Copyright (c) 2026. MIT license.
 
