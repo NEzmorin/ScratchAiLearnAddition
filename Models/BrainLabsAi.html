@@ -2559,6 +2559,7 @@ exports.forward = forward;
 exports.trainStep = trainStep;
 exports.createCpuWorkerPool = createCpuWorkerPool;
 exports.createCpuSequentialFallback = createCpuSequentialFallback;
+exports.createWebGpuMlpPool = createWebGpuMlpPool;
 exports.cpuWorkerSource = cpuWorkerSource;
 exports.evaluate = evaluate;
 exports.generate = generate;
@@ -3989,6 +3990,268 @@ function createCpuSequentialFallback(brain) {
         close() { closed = true; },
     };
 }
+
+function deepGpuLayout(model) {
+    const keys = ['embeddings', 'W1', 'b1'];
+    for (let layer = 2; layer <= model.layerCount; layer++) {
+        const suffix = layer === 2 ? '' : String(layer - 1);
+        keys.push('Wmid' + suffix, 'bmid' + suffix);
+    }
+    keys.push('W2', 'b2');
+    const offsets = {}, sizes = {};
+    let total = 0;
+    for (const key of keys) {
+        offsets[key] = total;
+        sizes[key] = model[key].reduce((n, row) => n + (Array.isArray(row) ? row.length : 1), 0);
+        total += sizes[key];
+    }
+    return { keys, offsets, sizes, total };
+}
+function packDeepArrays(source, layout) {
+    const out = new Float32Array(layout.total);
+    let cursor = 0;
+    for (const key of layout.keys) {
+        const value = source[key];
+        if (Array.isArray(value[0])) {
+            for (const row of value) for (let j = 0; j < row.length; j++) out[cursor++] = row[j];
+        } else {
+            for (let j = 0; j < value.length; j++) out[cursor++] = value[j];
+        }
+    }
+    return out;
+}
+function unpackDeepArrays(source, target, layout) {
+    let cursor = 0;
+    for (const key of layout.keys) {
+        const value = target[key];
+        if (Array.isArray(value[0])) {
+            for (let i = 0; i < value.length; i++) for (let j = 0; j < value[i].length; j++) value[i][j] = source[cursor++];
+        } else {
+            for (let j = 0; j < value.length; j++) value[j] = source[cursor++];
+        }
+    }
+}
+async function createWebGpuMlpPool(brain) {
+    if (brain.model.architecture !== 'mlp-deep-v1') throw new Error('WebGPU пока поддерживается для MLP v3');
+    if (typeof navigator === 'undefined' || !navigator.gpu) throw new Error('WebGPU недоступен в этом браузере');
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) throw new Error('WebGPU-адаптер не найден');
+    const device = await adapter.requestDevice();
+    const model = brain.model, layout = deepGpuLayout(model);
+    const bytes = layout.total * 4;
+    const limit = Math.min(Number(device.limits.maxStorageBufferBindingSize) || 128 * 1024 * 1024, Number(device.limits.maxBufferSize) || 128 * 1024 * 1024);
+    const maxBatch = Math.max(1, Math.min(4, Math.floor(limit / bytes)));
+    const vocab = model.vocabSize, e = model.embeddingSize, h = model.hiddenSize, c = model.contextSize, layers = model.layerCount;
+    const makeBuffer = (size, usage) => device.createBuffer({ size: Math.max(4, Math.ceil(size / 4) * 4), usage });
+    const inputBuffer = makeBuffer(maxBatch * c * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    const targetBuffer = makeBuffer(maxBatch * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    const xBuffer = makeBuffer(maxBatch * c * e * 4, GPUBufferUsage.STORAGE);
+    const activationBuffer = makeBuffer(maxBatch * layers * h * 4, GPUBufferUsage.STORAGE);
+    const gradientBuffer = makeBuffer(maxBatch * layout.total * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    const lossBuffer = makeBuffer(maxBatch * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    const parameterBuffer = makeBuffer(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+    const momentBuffer = makeBuffer(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+    const varianceBuffer = makeBuffer(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
+    const metaLength = 17 + 2 * (layers - 1);
+    const metaBuffer = makeBuffer(metaLength * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    const gradWGSL = \`
+struct F { data: array<f32> };
+struct U { data: array<u32> };
+@group(0) @binding(0) var<storage, read> params: F;
+@group(0) @binding(1) var<storage, read> ids: U;
+@group(0) @binding(2) var<storage, read> targets: U;
+@group(0) @binding(3) var<storage, read_write> xbuf: F;
+@group(0) @binding(4) var<storage, read_write> acts: F;
+@group(0) @binding(5) var<storage, read_write> grads: F;
+@group(0) @binding(6) var<storage, read_write> losses: F;
+@group(0) @binding(7) var<storage, read> meta: F;
+fn u(i: u32) -> u32 { return u32(meta.data[i]); }
+fn woff(layer: u32) -> u32 { if (layer == 0u) { return u(13u); } return u(15u + (layer - 1u) * 2u); }
+fn boff(layer: u32) -> u32 { if (layer == 0u) { return u(14u); } return u(16u + (layer - 1u) * 2u); }
+fn prev(n: u32, layer: u32, j: u32) -> f32 { if (layer == 0u) { return xbuf.data[n * u(4u) * u(2u) + j]; } return acts.data[(n * u(5u) + (layer - 1u)) * u(3u) + j]; }
+fn act(n: u32, layer: u32, j: u32) -> f32 { return acts.data[(n * u(5u) + layer) * u(3u) + j]; }
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let n = gid.x;
+  if (n >= u(0u)) { return; }
+  let v = u(1u); let e = u(2u); let h = u(3u); let c = u(4u);
+  let L = u(5u); let total = u(6u); let gradBase = n * total; let embOff = u(12u);
+  for (var pos = 0u; pos < c; pos++) {
+    let raw = ids.data[n * c + pos]; let id = select(raw, 1u, raw >= v);
+    for (var k = 0u; k < e; k++) { xbuf.data[n * c * e + pos * e + k] = params.data[embOff + id * e + k]; }
+  }
+  for (var layer = 0u; layer < L; layer++) {
+    let dim = select(h, c * e, layer == 0u); let w = woff(layer); let b = boff(layer);
+    for (var i = 0u; i < h; i++) {
+      var z = params.data[b + i];
+      for (var j = 0u; j < dim; j++) { z += params.data[w + i * dim + j] * prev(n, layer, j); }
+      acts.data[(n * L + layer) * h + i] = tanh(z);
+    }
+  }
+  let last = L - 1u; let outW = u(15u + 2u * (L - 1u)); let outB = u(16u + 2u * (L - 1u));
+  var maxLogit = -3.4e38;
+  for (var token = 0u; token < v; token++) {
+    var z = params.data[outB + token];
+    for (var j = 0u; j < h; j++) { z += params.data[outW + token * h + j] * act(n, last, j); }
+    maxLogit = max(maxLogit, z);
+  }
+  var denom = 0.0;
+  for (var token = 0u; token < v; token++) {
+    var z = params.data[outB + token];
+    for (var j = 0u; j < h; j++) { z += params.data[outW + token * h + j] * act(n, last, j); }
+    denom += exp(clamp(z - maxLogit, -40.0, 40.0));
+  }
+  let target = targets.data[n]; var targetLogit = params.data[outB + target];
+  for (var j = 0u; j < h; j++) { targetLogit += params.data[outW + target * h + j] * act(n, last, j); }
+  losses.data[n] = -log(max(1.0e-12, exp(targetLogit - maxLogit) / denom));
+  var back: array<f32, 512>; var delta: array<f32, 512>; var prior: array<f32, 512>;
+  for (var j = 0u; j < h; j++) { back[j] = 0.0; prior[j] = 0.0; }
+  for (var token = 0u; token < v; token++) {
+    var z = params.data[outB + token];
+    for (var j = 0u; j < h; j++) { z += params.data[outW + token * h + j] * act(n, last, j); }
+    let prob = exp(clamp(z - maxLogit, -40.0, 40.0)) / denom;
+    let d = prob - select(0.0, 1.0, token == target);
+    grads.data[gradBase + outB + token] = d;
+    for (var j = 0u; j < h; j++) { grads.data[gradBase + outW + token * h + j] = d * act(n, last, j); back[j] += params.data[outW + token * h + j] * d; }
+  }
+  var layer = L;
+  loop {
+    if (layer == 0u) { break; }
+    layer -= 1u;
+    let w = woff(layer); let b = boff(layer); let dim = select(h, c * e, layer == 0u);
+    for (var i = 0u; i < h; i++) {
+      let a = act(n, layer, i); delta[i] = back[i] * (1.0 - a * a);
+      grads.data[gradBase + b + i] = delta[i];
+      for (var j = 0u; j < dim; j++) { grads.data[gradBase + w + i * dim + j] = delta[i] * prev(n, layer, j); }
+    }
+    if (layer > 0u) {
+      for (var j = 0u; j < h; j++) { prior[j] = 0.0; }
+      for (var i = 0u; i < h; i++) { for (var j = 0u; j < h; j++) { prior[j] += params.data[w + i * h + j] * delta[i]; } }
+      for (var j = 0u; j < h; j++) { back[j] = prior[j]; }
+    } else {
+      for (var pos = 0u; pos < c; pos++) {
+        let raw = ids.data[n * c + pos]; let id = select(raw, 1u, raw >= v);
+        for (var k = 0u; k < e; k++) {
+          let col = pos * e + k; var dx = 0.0;
+          for (var i = 0u; i < h; i++) { dx += params.data[w + i * dim + col] * delta[i]; }
+          grads.data[gradBase + embOff + id * e + k] += dx;
+        }
+      }
+    }
+  }
+}
+\`;
+    const adamWGSL = \`
+struct F { data: array<f32> };
+@group(0) @binding(0) var<storage, read_write> params: F;
+@group(0) @binding(1) var<storage, read_write> moments: F;
+@group(0) @binding(2) var<storage, read_write> variances: F;
+@group(0) @binding(3) var<storage, read> grads: F;
+@group(0) @binding(4) var<storage, read> meta: F;
+fn u(i: u32) -> u32 { return u32(meta.data[i]); }
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let index = gid.x; let total = u(6u); if (index >= total) { return; }
+  let batch = u(0u); var grad = 0.0;
+  for (var n = 0u; n < batch; n++) { grad += grads.data[n * total + index]; }
+  grad = clamp(grad / f32(batch), -5.0, 5.0);
+  let beta1 = meta.data[9u]; let beta2 = meta.data[10u]; let eps = meta.data[11u]; let step = f32(u(7u));
+  let c1 = 1.0 - pow(beta1, step); let c2 = 1.0 - pow(beta2, step);
+  let m = beta1 * moments.data[index] + (1.0 - beta1) * grad;
+  let v = beta2 * variances.data[index] + (1.0 - beta2) * grad * grad;
+  moments.data[index] = m; variances.data[index] = v;
+  params.data[index] -= meta.data[8u] * (m / c1) / (sqrt(v / c2) + eps);
+}
+\`;
+    const gradPipeline = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: gradWGSL }), entryPoint: 'main' } });
+    const adamPipeline = device.createComputePipeline({ layout: 'auto', compute: { module: device.createShaderModule({ code: adamWGSL }), entryPoint: 'main' } });
+    let parameterArray = packDeepArrays(model, layout), momentArray = packDeepArrays(model.m, layout), varianceArray = packDeepArrays(model.vAdam, layout);
+    let closed = false;
+    device.queue.writeBuffer(parameterBuffer, 0, parameterArray);
+    device.queue.writeBuffer(momentBuffer, 0, momentArray);
+    device.queue.writeBuffer(varianceBuffer, 0, varianceArray);
+    const bindings = (pipeline, entries) => device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries });
+    const readback = (encoder, source, size) => {
+        const staging = makeBuffer(size, GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ);
+        encoder.copyBufferToBuffer(source, 0, staging, 0, size);
+        return staging;
+    };
+    const buffers = [inputBuffer, targetBuffer, xBuffer, activationBuffer, gradientBuffer, lossBuffer, parameterBuffer, momentBuffer, varianceBuffer, metaBuffer];
+    return {
+        mode: 'webgpu', workers: 1, logicalCores: Math.max(1, Number(navigator.hardwareConcurrency) || 2), reservedCores: 0, maxBatch,
+        async runBatch(examples, lr) {
+            if (closed) throw new Error('WebGPU pool уже закрыт');
+            let lossSum = 0, count = 0, updates = 0;
+            for (let start = 0; start < examples.length; start += maxBatch) {
+                const chunk = examples.slice(start, start + maxBatch), batch = chunk.length;
+                const idsData = new Uint32Array(batch * c), targetsData = new Uint32Array(batch);
+                for (let n = 0; n < batch; n++) {
+                    targetsData[n] = chunk[n].target;
+                    for (let pos = 0; pos < c; pos++) idsData[n * c + pos] = chunk[n].input[pos] || 0;
+                }
+                const meta = new Float32Array(metaLength);
+                meta[0] = batch; meta[1] = vocab; meta[2] = e; meta[3] = h; meta[4] = c; meta[5] = layers; meta[6] = layout.total;
+                meta[7] = (Number(model.t) || 0) + 1; meta[8] = lr; meta[9] = B1; meta[10] = B2; meta[11] = EPS;
+                meta[12] = layout.offsets.embeddings; meta[13] = layout.offsets.W1; meta[14] = layout.offsets.b1;
+                for (let layer = 2; layer <= layers; layer++) {
+                    const suffix = layer === 2 ? '' : String(layer - 1), pos = 15 + (layer - 2) * 2;
+                    meta[pos] = layout.offsets['Wmid' + suffix]; meta[pos + 1] = layout.offsets['bmid' + suffix];
+                }
+                const outMeta = 15 + 2 * (layers - 1);
+                meta[outMeta] = layout.offsets.W2; meta[outMeta + 1] = layout.offsets.b2;
+                device.queue.writeBuffer(inputBuffer, 0, idsData);
+                device.queue.writeBuffer(targetBuffer, 0, targetsData);
+                device.queue.writeBuffer(metaBuffer, 0, meta);
+                const gradGroup = bindings(gradPipeline, [
+                    { binding: 0, resource: { buffer: parameterBuffer } }, { binding: 1, resource: { buffer: inputBuffer } },
+                    { binding: 2, resource: { buffer: targetBuffer } }, { binding: 3, resource: { buffer: xBuffer } },
+                    { binding: 4, resource: { buffer: activationBuffer } }, { binding: 5, resource: { buffer: gradientBuffer } },
+                    { binding: 6, resource: { buffer: lossBuffer } }, { binding: 7, resource: { buffer: metaBuffer } },
+                ]);
+                const adamGroup = bindings(adamPipeline, [
+                    { binding: 0, resource: { buffer: parameterBuffer } }, { binding: 1, resource: { buffer: momentBuffer } },
+                    { binding: 2, resource: { buffer: varianceBuffer } }, { binding: 3, resource: { buffer: gradientBuffer } },
+                    { binding: 4, resource: { buffer: metaBuffer } },
+                ]);
+                const encoder = device.createCommandEncoder();
+                encoder.clearBuffer(gradientBuffer, 0, batch * layout.total * 4);
+                const pass = encoder.beginComputePass();
+                pass.setPipeline(gradPipeline); pass.setBindGroup(0, gradGroup); pass.dispatchWorkgroups(batch);
+                pass.setPipeline(adamPipeline); pass.setBindGroup(0, adamGroup); pass.dispatchWorkgroups(Math.ceil(layout.total / 64));
+                pass.end();
+                const reads = [
+                    readback(encoder, parameterBuffer, bytes), readback(encoder, momentBuffer, bytes),
+                    readback(encoder, varianceBuffer, bytes), readback(encoder, lossBuffer, batch * 4),
+                ];
+                device.queue.submit([encoder.finish()]);
+                try {
+                    await Promise.all(reads.map(buffer => buffer.mapAsync(GPUMapMode.READ)));
+                    parameterArray = new Float32Array(reads[0].getMappedRange().slice(0));
+                    momentArray = new Float32Array(reads[1].getMappedRange().slice(0));
+                    varianceArray = new Float32Array(reads[2].getMappedRange().slice(0));
+                    const lossValues = new Float32Array(reads[3].getMappedRange().slice(0));
+                    for (let n = 0; n < batch; n++) lossSum += lossValues[n];
+                } finally {
+                    for (const buffer of reads) { try { buffer.unmap(); buffer.destroy(); } catch (_) { } }
+                }
+                model.t = (Number(model.t) || 0) + 1;
+                unpackDeepArrays(parameterArray, model, layout);
+                unpackDeepArrays(momentArray, model.m, layout);
+                unpackDeepArrays(varianceArray, model.vAdam, layout);
+                count += batch; updates++;
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
+            return { loss: count ? lossSum / count : 0, count, updates };
+        },
+        close() {
+            if (closed) return;
+            closed = true;
+            for (const buffer of buffers) { try { buffer.destroy(); } catch (_) { } }
+            device.destroy();
+        },
+    };
+}
+
 function evaluate(b, examples, maxN = 500) {
     if (!examples.length)
         return 0;
@@ -4450,7 +4713,7 @@ const demo_1 = require("./demo");
 const storage_1 = require("./storage");
 exports.DEFAULT_CONFIG = {
     architecture: 'mlp-v3', embed: 32, hidden: 192, context: 24, layers: 3,
-    cpuWorkers: 0, cpuBatchPerWorker: 32, cpuPauseMs: 2,
+    trainingDevice: 'cpu', cpuWorkers: 0, cpuBatchPerWorker: 32, cpuPauseMs: 2,
     maxSteps: 2000000, minutes: 20, lr: 0.003, evalEvery: 500, patience: 8, patienceEnabled: true, minDelta: 0.001,
     targetScore: 0.85, passThreshold: 0.6, drill: true, drillProb: 0.2, adaptiveLR: true,
     temperature: 0.7, topK: 20, repPenalty: 1.15, thinkCandidates: 3, dialogLimit: 10000, adaptiveLearning: false,
