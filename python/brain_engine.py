@@ -1076,7 +1076,8 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     stop_reason = ""
     runtime_model.train()
     callback({"type": "log", "text": f"Устройство: {device}" + (f" · {torch.cuda.get_device_name(0)}" if device.type == "cuda" else "")})
-    callback({"type": "log", "text": f"Архитектура: {data['architecture']} · параметры {parameter_count({**data, **{k: v.detach().cpu().tolist() for k, v in runtime_model.params.items()}}):,} · batch {loader_args['batch_size']} · лимит {config.get('minutes',20)} мин."})
+    trainable_parameters = sum(parameter.numel() for parameter in runtime_model.params.values())
+    callback({"type": "log", "text": f"Архитектура: {data['architecture']} · параметры {trainable_parameters:,} · batch {loader_args['batch_size']} · лимит {config.get('minutes',20)} мин."})
     callback({"type": "log", "text": f"Датасет: {stats['records']:,} записей · train {stats['train_records']:,} · val {stats['validation_records']:,} · examples ≈ {stats['train_examples']:,} · OOV до расширения {oov_before:.1%} · битых строк {stats['malformed_lines']:,}"})
     try:
         while not stop_event.is_set() and time.monotonic() - started < time_budget and (not max_examples or examples_seen < max_examples):
