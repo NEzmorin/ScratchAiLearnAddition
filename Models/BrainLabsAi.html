@@ -6244,7 +6244,8 @@ function BrainTab({ lab }) {
     const hidden = (0, brain_1.clamp)(Math.floor(c.hidden) || (isTransformer ? 128 : 192), 8, brain_1.MAX_HIDDEN);
     const context = (0, brain_1.clamp)(Math.floor(c.context) || 24, isTransformer ? 4 : 1, brain_1.MAX_CTX);
     const layers = (0, brain_1.clamp)(Math.floor(c.layers) || 3, 2, 6);
-    const heads = (0, brain_1.clamp)(Math.floor(c.heads) || 4, 1, brain_1.MAX_HEADS);
+    let heads = (0, brain_1.clamp)(Math.floor(c.heads) || 4, 1, brain_1.MAX_HEADS);
+    while (heads > 1 && embed % heads !== 0) heads--;
     const transformerLayers = (0, brain_1.clamp)(Math.floor(c.transformerLayers) || 2, 1, brain_1.MAX_TRANSFORMER_LAYERS);
     const est = (0, brain_1.paramCount)(
         isTransformerV3
