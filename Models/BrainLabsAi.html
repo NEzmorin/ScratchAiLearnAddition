@@ -3861,19 +3861,19 @@ const QUALITY_STOP_WORDS = new Set([
 ]);
 function evaluateCandidateQuality(prompt, continuation) {
     const terms = (value) => new Set((0, exports.tokenize)(value)
-        .filter((t) => /[\\p{L}\\p{N}]/u.test(t) && t.length >= 3 && !QUALITY_STOP_WORDS.has(t)));
+        .filter((t) => /[\p{L}\p{N}]/u.test(t) && t.length >= 3 && !QUALITY_STOP_WORDS.has(t)));
     const promptTerms = terms(prompt);
     const answerTerms = terms(continuation);
     let overlap = 0;
     for (const t of promptTerms) if (answerTerms.has(t)) overlap++;
     const relevance = promptTerms.size ? overlap / promptTerms.size : 0.5;
-    const isQuestion = /[?？]|^\\s*(что|кто|где|когда|почему|зачем|как|какой|какая|какие|сколько|можно ли)\\b/i.test(String(prompt || ''));
-    const directStart = /^(да|нет|верно|неверно|это|потому|сначала|во-первых|коротко)\\b/i.test(String(continuation || '').trim());
+    const isQuestion = /[?？]|^\s*(что|кто|где|когда|почему|зачем|как|какой|какая|какие|сколько|можно ли)\b/i.test(String(prompt || ''));
+    const directStart = /^(да|нет|верно|неверно|это|потому|сначала|во-первых|коротко)\b/i.test(String(continuation || '').trim());
     const directness = isQuestion ? (directStart ? 1 : relevance >= 0.25 ? 0.72 : 0.3) : (relevance >= 0.3 ? 0.85 : 0.55);
-    const answerWordCount = (0, exports.tokenize)(continuation).filter((t) => /[\\p{L}\\p{N}]/u.test(t)).length;
+    const answerWordCount = (0, exports.tokenize)(continuation).filter((t) => /[\p{L}\p{N}]/u.test(t)).length;
     const completeness = answerWordCount < 3 ? 0.25 : answerWordCount < 6 ? 0.65 : answerWordCount <= 55 ? 1 : Math.max(0.25, 1 - (answerWordCount - 55) * 0.015);
     const assertions = new Map();
-    const assertionPattern = /\\b([\\p{L}\\p{N}_-]{3,})\\s+(?:(?:—|–|-)\\s*)?(не\\s+)?(является|это|есть|был|была|были|будет|работает|существует|может|должен|должна|должны)\\s+([\\p{L}\\p{N}_-]{3,})\\b/giu;
+    const assertionPattern = /\b([\p{L}\p{N}_-]{3,})\s+(?:(?:—|–|-)\s*)?(не\s+)?(является|это|есть|был|была|были|будет|работает|существует|может|должен|должна|должны)\s+([\p{L}\p{N}_-]{3,})\b/giu;
     for (const match of String(continuation || '').matchAll(assertionPattern)) {
         const key = [match[1], match[3], match[4]].map((x) => x.toLocaleLowerCase('ru')).join(':');
         const polarity = !!match[2];
@@ -3909,7 +3909,7 @@ function scoreContinuation(b, prompt, systemPrompt, continuation, plan = '') {
         logSum += Math.log(Math.max(1e-12, scratch.probs[target]));
         dynamic = dynamic.concat([target]).slice(-dynCap);
     }
-    const words = ids.filter((id) => /[\\p{L}\\p{N}]/u.test(vocab[id] || ''));
+    const words = ids.filter((id) => /[\p{L}\p{N}]/u.test(vocab[id] || ''));
     const unique = new Set(words);
     const repeatRatio = words.length ? 1 - unique.size / words.length : 1;
     const bigrams = new Map();
