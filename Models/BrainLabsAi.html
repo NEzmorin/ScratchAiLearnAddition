@@ -5640,9 +5640,14 @@ function useLab() {
                         throw workerError;
                     const failedMode = cpuPool.mode;
                     cpuPool.close();
-                    cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
+                    if (failedMode === 'webgpu') {
+                        try { cpuPool = (0, brain_1.createCpuWorkerPool)(brain, cfg.cpuWorkers); }
+                        catch (_) { cpuPool = (0, brain_1.createCpuSequentialFallback)(brain); }
+                    } else {
+                        cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
+                    }
                     log((failedMode === 'webgpu' ? 'Ошибка WebGPU: ' : 'Рабочий поток завершился с ошибкой: ') +
-                        (workerError?.message || String(workerError)) + '. Переключаюсь на резервное CPU-обучение.', 'warn');
+                        (workerError?.message || String(workerError)) + '. Переключаюсь на CPU-обучение.', 'warn');
                     batchResult = await cpuPool.runBatch(batch, lr);
                 }
                 const cpuPause = (0, brain_1.clamp)(Math.floor(cfg.cpuPauseMs) || 0, 0, 100);
