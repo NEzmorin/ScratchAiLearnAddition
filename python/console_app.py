@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QSpinBox, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser,
+    QSpinBox, QSlider, QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QTextBrowser,
     QTextEdit, QVBoxLayout, QWidget, QAbstractItemView,
 )
 
@@ -61,6 +61,10 @@ QLabel#amber { color: #e5bb60; }
 QLabel#red { color: #f07b75; }
 QProgressBar { border: 1px solid #315642; background: #060a07; color: #c6f2d2; text-align: center; min-height: 18px; }
 QProgressBar::chunk { background: #23613c; }
+QSlider::groove:horizontal { height: 5px; background: #20382a; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: #3d9a61; border-radius: 2px; }
+QSlider::add-page:horizontal { background: #132219; border-radius: 2px; }
+QSlider::handle:horizontal { background: #8be0a5; border: 1px solid #4b9b66; width: 14px; margin: -5px 0; border-radius: 7px; }
 QTableWidget { background: #080e0a; alternate-background-color: #0b130d; gridline-color: #1a2e21; selection-background-color: #1b4930; }
 QHeaderView::section { background: #101c14; color: #8db79a; padding: 6px; border: 1px solid #1d3227; }
 QCheckBox { spacing: 7px; }
@@ -103,6 +107,49 @@ def double_spin(value: float, minimum: float, maximum: float, decimals: int = 5,
     w.setSingleStep(step)
     w.setValue(value)
     return w
+
+
+def slider_spin_control(control: QSpinBox, minimum: int, maximum: int, step: int = 1) -> QWidget:
+    """Native Qt slider linked to its numeric spin box, with visible min/max bounds."""
+    container = QWidget()
+    outer = QVBoxLayout(container)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(2)
+
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(9)
+
+    slider = QSlider(Qt.Orientation.Horizontal)
+    slider.setRange(0, max(1, (maximum - minimum) // step))
+    slider.setSingleStep(1)
+    slider.setPageStep(max(1, slider.maximum() // 10))
+    slider.setValue(round((control.value() - minimum) / step))
+    slider.setMinimumWidth(120)
+    slider.setToolTip(f"Диапазон: {minimum} – {maximum}")
+
+    control.setMinimumWidth(78)
+    control.setToolTip(f"Можно ввести значение вручную. Допустимый диапазон: {minimum} – {maximum}.")
+    control.valueChanged.connect(lambda value: slider.setValue(round((value - minimum) / step)))
+    slider.valueChanged.connect(lambda tick: control.setValue(minimum + tick * step))
+
+    row.addWidget(control)
+    row.addWidget(slider, 1)
+    outer.addLayout(row)
+
+    bounds = QHBoxLayout()
+    bounds.setContentsMargins(2, 0, 2, 0)
+    low_label = QLabel(f"МИН. {minimum}")
+    high_label = QLabel(f"МАКС. {maximum}")
+    low_label.setObjectName("muted")
+    high_label.setObjectName("muted")
+    low_label.setStyleSheet("font-size:8pt;")
+    high_label.setStyleSheet("font-size:8pt;")
+    bounds.addWidget(low_label)
+    bounds.addStretch(1)
+    bounds.addWidget(high_label)
+    outer.addLayout(bounds)
+    return container
 
 
 class FunctionThread(QThread):
@@ -443,12 +490,18 @@ class MainWindow(QMainWindow):
         self.blocks_spin = spin(2, 1, 4, 1)
         self.layers_spin = spin(3, 2, 6, 1)
         form.addWidget(label("АРХИТЕКТУРА"), 0, 0); form.addWidget(self.arch_combo, 0, 1)
-        form.addWidget(label("EMBEDDING"), 0, 2); form.addWidget(self.emb_spin, 0, 3)
-        form.addWidget(label("HIDDEN / FFN"), 1, 0); form.addWidget(self.hidden_spin, 1, 1)
-        form.addWidget(label("CONTEXT"), 1, 2); form.addWidget(self.context_spin, 1, 3)
-        form.addWidget(label("ATTENTION HEADS"), 2, 0); form.addWidget(self.heads_spin, 2, 1)
-        form.addWidget(label("TRANSFORMER BLOCKS"), 2, 2); form.addWidget(self.blocks_spin, 2, 3)
-        form.addWidget(label("MLP LAYERS"), 3, 0); form.addWidget(self.layers_spin, 3, 1)
+        form.addWidget(label("EMBEDDING"), 0, 2)
+        form.addWidget(slider_spin_control(self.emb_spin, 4, 256, 4), 0, 3)
+        form.addWidget(label("HIDDEN / FFN"), 1, 0)
+        form.addWidget(slider_spin_control(self.hidden_spin, 8, 512, 8), 1, 1)
+        form.addWidget(label("CONTEXT"), 1, 2)
+        form.addWidget(slider_spin_control(self.context_spin, 1, 64, 1), 1, 3)
+        form.addWidget(label("ATTENTION HEADS"), 2, 0)
+        form.addWidget(slider_spin_control(self.heads_spin, 1, 8, 1), 2, 1)
+        form.addWidget(label("TRANSFORMER BLOCKS"), 2, 2)
+        form.addWidget(slider_spin_control(self.blocks_spin, 1, 4, 1), 2, 3)
+        form.addWidget(label("MLP LAYERS"), 3, 0)
+        form.addWidget(slider_spin_control(self.layers_spin, 2, 6, 1), 3, 1)
         form.addWidget(button("СОЗДАТЬ МОЗГ ИЗ ВЫБРАННЫХ ДАННЫХ", self.create_new_brain, True), 4, 0, 1, 4)
         self.create_hint = label("Словарь будет собран потоковым сканированием файлов. Веса и токенизатор создаются заново.", "muted")
         form.addWidget(self.create_hint, 5, 0, 1, 4)
