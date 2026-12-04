@@ -1119,7 +1119,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                     scaler.unscale_(optimizer)
                 else:
                     loss.backward()
-                torch.nn.utils.clip_grad_norm_(runtime_model.parameters(), 5.0, foreach=True)
+                torch.nn.utils.clip_grad_norm_(runtime_model.parameters(), 5.0, foreach=device.type in {"cpu", "cuda"})
                 if scaler:
                     scaler.step(optimizer)
                     scaler.update()
@@ -1277,7 +1277,7 @@ def train_correction(brain: dict[str, Any], prompt: str, answer: str, updates: i
         opt.zero_grad(set_to_none=True)
         loss = F.cross_entropy(model(x), y)
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0, foreach=True)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0, foreach=device.type in {"cpu", "cuda"})
         opt.step()
     model.eval()
     with torch.no_grad():
