@@ -7,7 +7,6 @@ then import the generated JSON back into the HTML app.
 from __future__ import annotations
 
 import argparse
-import copy
 import csv
 import json
 import math
@@ -619,6 +618,10 @@ def main():
     learning_rate = float(args.learning_rate or brain.get("training", {}).get("learningRate", 0.001) or 0.001)
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate, betas=(0.9, 0.999), eps=1e-8, foreach=True)
     load_optimizer_state(model_data, model, optimizer, device)
+    # Tensors now own the weights and Adam state; release the large JSON-side copies.
+    for key in model.parameter_keys:
+        model_data[key] = None
+    model_data["m"], model_data["vAdam"] = {}, {}
 
     amp_dtype, scaler = None, None
     if device.type == "cuda" and not args.no_amp:
@@ -648,7 +651,8 @@ def main():
     last_report = last_checkpoint = start
     updates = examples_seen = loss_count = epoch = 0
     loss_sum = ema_loss = 0.0
-    best_val, best_brain = math.inf, None
+    best_val = math.inf
+    best_path = output_path.with_name(output_path.stem + "-best" + output_path.suffix)
     model.train()
 
     print(f"Старт обучения: пакет {loader_kwargs['batch_size']} · лимит {args.minutes:g} мин · сохраняю в {output_path}", flush=True)
@@ -710,11 +714,11 @@ def main():
                 if now - last_checkpoint >= 60.0:
                     mean_loss = loss_sum / max(1, loss_count)
                     val_loss = evaluate(model, validation_sample, device)
-                    snapshot = copy.deepcopy(brain)
-                    export_model_to_brain(snapshot, model, optimizer, updates, mean_loss, val_loss, learning_rate)
-                    save_brain(output_path, snapshot)
+                    export_model_to_brain(brain, model, optimizer, updates, mean_loss, val_loss, learning_rate)
+                    save_brain(output_path, brain)
                     if val_loss is not None and val_loss < best_val:
-                        best_val, best_brain = val_loss, snapshot
+                        best_val = val_loss
+                        save_brain(best_path, brain)
                     print(f"[checkpoint] сохранено · train {mean_loss:.4f}" + (f" · val {val_loss:.4f}" if val_loss is not None else ""), flush=True)
                     last_checkpoint = time.monotonic()
 
@@ -728,14 +732,12 @@ def main():
 
     mean_loss = loss_sum / max(1, loss_count)
     val_loss = evaluate(model, validation_sample, device)
-    final_brain = copy.deepcopy(brain)
-    export_model_to_brain(final_brain, model, optimizer, updates, mean_loss, val_loss, learning_rate)
-    save_brain(output_path, final_brain)
-    if val_loss is not None and (best_brain is None or val_loss < best_val):
-        best_brain, best_val = final_brain, val_loss
-    if best_brain is not None:
-        best_path = output_path.with_name(output_path.stem + "-best" + output_path.suffix)
-        save_brain(best_path, best_brain)
+    export_model_to_brain(brain, model, optimizer, updates, mean_loss, val_loss, learning_rate)
+    save_brain(output_path, brain)
+    if val_loss is not None and val_loss < best_val:
+        best_val = val_loss
+        save_brain(best_path, brain)
+    if best_val < math.inf:
         print(f"Лучший checkpoint: {best_path} · val {best_val:.4f}", flush=True)
 
     elapsed = max(1e-6, time.monotonic() - start)
