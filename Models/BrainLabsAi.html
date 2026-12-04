@@ -2946,9 +2946,29 @@ function extendVocab(brain, texts) {
 const recordText = (r) => (r.type === 'text' ? r.text || '' : (r.user || '') + ' ' + (r.assistant || ''));
 exports.recordText = recordText;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+function isRejectedRelevance(item) {
+    if (!item || typeof item !== 'object' || item.relevance === undefined || item.relevance === null)
+        return false;
+    const raw = item.relevance;
+    if (typeof raw === 'string' && !raw.trim()) return false;
+    const value = typeof raw === 'boolean' ? Number(raw) : Number(raw);
+    return Number.isFinite(value) && value <= 0;
+}
+function normalizeStreamItem(item, stats) {
+    if (isRejectedRelevance(item)) {
+        if (stats) stats.relevanceFiltered = (stats.relevanceFiltered || 0) + 1;
+        return null;
+    }
+    const record = typeof item === 'string'
+        ? normalizeItem({ type: 'text', text: item })
+        : normalizeItem(item);
+    if (!record && stats) stats.invalidRecords = (stats.invalidRecords || 0) + 1;
+    return record;
+}
 function normalizeItem(item) {
     if (!item || typeof item !== 'object')
         return null;
+    if (isRejectedRelevance(item)) return null;
     const rawType = String(item.type ?? item.kind ?? '').trim().toLowerCase();
     const weight = (0, exports.dialogueWeight)(item.weight ?? item.priority ?? item.importance);
     const category = String(item.category ?? rawType ?? '').trim().toLowerCase();
@@ -3050,6 +3070,7 @@ function parseCsvRecords(source, limit) {
     const yi = find(['type', 'kind', 'record_type']);
     const ci = find(['category', 'tag', 'label']);
     const wi = find(['weight', 'priority', 'importance', 'sample_weight']);
+    const ri = find(['relevance', 'is_relevant', 'relevant']);
     if ((qi < 0 || ai < 0) && ti < 0)
         throw new Error('Нужны колонки q/a, user/assistant или text');
     const out = [];
@@ -3057,7 +3078,7 @@ function parseCsvRecords(source, limit) {
         const r = rows[i];
         const it = normalizeItem({
             type: yi >= 0 ? r[yi] : '', text: ti >= 0 ? r[ti] : '', user: qi >= 0 ? r[qi] : '', assistant: ai >= 0 ? r[ai] : '',
-            category: ci >= 0 ? r[ci] : '', weight: wi >= 0 ? r[wi] : 1,
+            category: ci >= 0 ? r[ci] : '', weight: wi >= 0 ? r[wi] : 1, relevance: ri >= 0 ? r[ri] : undefined,
         });
         if (it)
             out.push(it);
@@ -4199,14 +4220,15 @@ exports.DEFAULT_CONFIG = {
 const IDLE = { running: false, mode: null, done: 0, elapsed: 0, budget: 0, epoch: 1, speed: 0, ema: 0, lr: 0, phase: '', maxSteps: 0 };
 
 const STREAM_MAX_FILES = 100;
-const STREAM_MAX_FILE_BYTES = 512 * 1024 * 1024;
-const STREAM_MAX_TOTAL_BYTES = 1536 * 1024 * 1024;
+// Большие JSONL обрабатываются через Blob/File.stream(), а не File.text().
+const STREAM_MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
+const STREAM_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 const STREAM_MAX_UNIQUE_TOKENS = 50000;
-const STREAM_SAMPLE_PER_TYPE = 60;
+const STREAM_SAMPLE_PER_TYPE = 240;
 const STREAM_MAX_JSON_BYTES = 16 * 1024 * 1024;
 const yieldToBrowser = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-async function* readDatasetLines(file) {
+async function* readDatasetLines(file, onBytes) {
     if (!file || typeof file.stream !== 'function') throw new Error('Для потокового чтения нужен актуальный Chrome или Edge.');
     const reader = file.stream().getReader();
     const decoder = new TextDecoder('utf-8');
@@ -4215,6 +4237,8 @@ async function* readDatasetLines(file) {
         while (true) {
             const part = await reader.read();
             if (part.done) break;
+            if (onBytes) onBytes(part.value.byteLength || 0);
+            // stream:true сохраняет неполные UTF-8 последовательности между чанками.
             rest += decoder.decode(part.value, { stream: true });
             if (rest.length > 1024 * 1024 && rest.indexOf('\n') < 0) throw new Error(file.name + ': строка больше 1 МБ.');
             let at;
@@ -4273,7 +4297,7 @@ function detectStreamCsvDelimiter(header, fileName) {
     counts.sort((a, b) => b.count - a.count);
     return counts[0].d;
 }
-function streamCsvRecord(row, headers) {
+function streamCsvRecord(row, headers, stats) {
     const find = (names) => headers.findIndex((x) => names.includes(x));
     const qi = find(['q', 'question', 'user', 'prompt', 'input', 'instruction', 'вопрос']);
     const ai = find(['a', 'answer', 'assistant', 'response', 'output', 'completion', 'ответ']);
@@ -4281,25 +4305,32 @@ function streamCsvRecord(row, headers) {
     const yi = find(['type', 'kind', 'record_type']);
     const ci = find(['category', 'tag', 'label']);
     const wi = find(['weight', 'priority', 'importance', 'sample_weight']);
-    if (ti >= 0 && row[ti] != null) return brain_1.normalizeItem({ type: yi >= 0 ? row[yi] : 'text', text: row[ti], category: ci >= 0 ? row[ci] : 'text', weight: wi >= 0 ? row[wi] : 1 });
-    if (qi >= 0 && ai >= 0) return brain_1.normalizeItem({ type: yi >= 0 ? row[yi] : 'qa', user: row[qi], assistant: row[ai], category: ci >= 0 ? row[ci] : 'qa', weight: wi >= 0 ? row[wi] : 1 });
-    // Unknown CSV schema: use the longest non-empty cell as a text record.
+    const ri = find(['relevance', 'is_relevant', 'relevant']);
+    if (ti >= 0 && row[ti] != null) return normalizeStreamItem({
+        type: yi >= 0 ? row[yi] : 'text', text: row[ti],
+        category: ci >= 0 ? row[ci] : 'text', weight: wi >= 0 ? row[wi] : 1,
+        relevance: ri >= 0 ? row[ri] : undefined,
+    }, stats);
+    if (qi >= 0 && ai >= 0) return normalizeStreamItem({
+        type: yi >= 0 ? row[yi] : 'qa', user: row[qi], assistant: row[ai],
+        category: ci >= 0 ? row[ci] : 'qa', weight: wi >= 0 ? row[wi] : 1,
+        relevance: ri >= 0 ? row[ri] : undefined,
+    }, stats);
     const fallback = (row || []).map((value) => String(value ?? '').trim()).filter(Boolean).sort((a, b) => b.length - a.length)[0];
-    return fallback ? brain_1.normalizeItem({ type: 'text', text: fallback }) : null;
+    return fallback ? normalizeStreamItem({ type: 'text', text: fallback }, stats) : null;
 }
-async function* readJsonArrayStream(file) {
+async function* readJsonArrayStream(file, stats, onBytes) {
     if (!file || typeof file.stream !== 'function') throw new Error('Для потокового JSON нужен браузер с поддержкой File.stream().');
     const reader = file.stream().getReader();
     const decoder = new TextDecoder('utf-8');
     let rootStarted = false, rootDone = false, itemStarted = false;
     let itemKind = '', current = '', depth = 0, inString = false, escaped = false;
-    const toRecord = (value) => typeof value === 'string'
-        ? brain_1.normalizeItem({ type: 'text', text: value })
-        : brain_1.normalizeItem(value);
+    const toRecord = (value) => normalizeStreamItem(value, stats);
     try {
         while (true) {
             const part = await reader.read();
             if (part.done) break;
+            if (onBytes) onBytes(part.value.byteLength || 0);
             const chunk = decoder.decode(part.value, { stream: true });
             for (let i = 0; i < chunk.length; i++) {
                 const ch = chunk[i];
@@ -4366,7 +4397,7 @@ async function* readJsonArrayStream(file) {
     }
     finally { try { reader.releaseLock(); } catch (_) { } }
 }
-async function* readDatasetFile(file) {
+async function* readDatasetFile(file, stats = null, onBytes = null) {
     const name = String(file.name || '').toLowerCase();
     let ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : '';
     const known = ['csv', 'tsv', 'txt', 'jsonl', 'ndjson', 'json'];
@@ -4386,7 +4417,7 @@ async function* readDatasetFile(file) {
     }
     if (ext === 'json') {
         if (file.size > STREAM_MAX_JSON_BYTES) {
-            yield* readJsonArrayStream(file);
+            yield* readJsonArrayStream(file, stats, onBytes);
             return;
         }
         const parsed = JSON.parse(await file.text());
@@ -4396,35 +4427,36 @@ async function* readDatasetFile(file) {
             : Array.isArray(parsed?.data) ? parsed.data
             : typeof parsed === 'string' ? [parsed] : [];
         for (const item of items) {
-            const record = typeof item === 'string'
-                ? brain_1.normalizeItem({ type: 'text', text: item })
-                : brain_1.normalizeItem(item);
+            const record = normalizeStreamItem(item, stats);
             if (record) yield record;
         }
         return;
     }
     if (ext === 'jsonl' || ext === 'ndjson') {
-        for await (const line of readDatasetLines(file)) {
+        let firstLine = true;
+        for await (let line of readDatasetLines(file, onBytes)) {
+            if (firstLine) { line = line.replace(/^\uFEFF/, ''); firstLine = false; }
             if (!line.trim()) continue;
             try {
-                const item = JSON.parse(line);
-                const record = typeof item === 'string' ? brain_1.normalizeItem({ type: 'text', text: item }) : brain_1.normalizeItem(item);
+                const record = normalizeStreamItem(JSON.parse(line), stats);
                 if (record) yield record;
             }
-            catch (_) { /* Ignore malformed JSONL rows. */ }
+            catch (_) {
+                if (stats) stats.malformedLines = (stats.malformedLines || 0) + 1;
+            }
         }
         return;
     }
     if (ext === 'txt') {
-        for await (const line of readDatasetLines(file)) {
-            const record = brain_1.normalizeItem({ type: 'text', text: line });
+        for await (const line of readDatasetLines(file, onBytes)) {
+            const record = normalizeStreamItem({ type: 'text', text: line }, stats);
             if (record) yield record;
         }
         return;
     }
     if (ext === 'csv' || ext === 'tsv') {
         let header = null, delimiter = ext === 'tsv' ? '\t' : ',', pending = '';
-        for await (const line of readDatasetLines(file)) {
+        for await (const line of readDatasetLines(file, onBytes)) {
             pending = pending ? pending + '\n' + line : line;
             if (pending.length > 1024 * 1024) throw new Error(file.name + ': CSV-запись больше 1 МБ.');
             if (csvHasOpenQuote(pending)) continue;
@@ -4433,7 +4465,7 @@ async function* readDatasetFile(file) {
                 header = parseStreamCsvRow(pending, delimiter).map((x) => x.trim().toLowerCase().replace(/^\uFEFF/, '').replace(/^["']|["']$/g, ''));
             }
             else {
-                const record = streamCsvRecord(parseStreamCsvRow(pending, delimiter), header);
+                const record = streamCsvRecord(parseStreamCsvRow(pending, delimiter), header, stats);
                 if (record) yield record;
             }
             pending = '';
@@ -4444,7 +4476,7 @@ async function* readDatasetFile(file) {
                 header = parseStreamCsvRow(pending, delimiter).map((x) => x.trim().toLowerCase().replace(/^\uFEFF/, '').replace(/^["']|["']$/g, ''));
             }
             else {
-                const record = streamCsvRecord(parseStreamCsvRow(pending, delimiter), header);
+                const record = streamCsvRecord(parseStreamCsvRow(pending, delimiter), header, stats);
                 if (record) yield record;
             }
         }
@@ -4452,48 +4484,113 @@ async function* readDatasetFile(file) {
     }
     throw new Error('Не удалось определить формат файла ' + file.name + '. Поддерживаются CSV, TSV, TXT, JSON, JSONL и NDJSON.');
 }
-
+function isFolderValidationRecord(record) {
+    const body = record.type === 'text'
+        ? String(record.text || '')
+        : String(record.user || '') + '\u241f' + String(record.assistant || '');
+    const source = (String(record.type || 'qa') + '\u0000' + body)
+        .normalize('NFKC')
+        .trim()
+        .toLocaleLowerCase('ru');
+    let hash = 2166136261;
+    for (let i = 0; i < source.length; i++) {
+        hash ^= source.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return ((hash >>> 0) % 10) === 0;
+}
 async function scanDatasetFiles(files, memoryRecords, onProgress) {
-    const tokenCounts = new Map(), samples = { text: [], qa: [], edge: [] };
-    const seen = { text: 0, qa: 0, edge: 0 }, counts = { text: 0, qa: 0, edge: 0 };
-    let records = 0, processedBytes = 0, lastYield = 0;
-    if (onProgress) onProgress({ records: 0, counts: { ...counts }, processedBytes: 0 });
+    const tokenCounts = new Map();
+    const samples = {
+        train: { text: [], qa: [], edge: [] },
+        val: { text: [], qa: [], edge: [] },
+    };
+    const seen = {
+        train: { text: 0, qa: 0, edge: 0 },
+        val: { text: 0, qa: 0, edge: 0 },
+    };
+    const counts = { text: 0, qa: 0, edge: 0 };
+    const trainCounts = { text: 0, qa: 0, edge: 0 };
+    const valCounts = { text: 0, qa: 0, edge: 0 };
+    const parserStats = { relevanceFiltered: 0, malformedLines: 0, invalidRecords: 0 };
+    let records = 0, processedBytes = 0, completedBytes = 0, lastYield = 0;
+    const progress = (done = false) => onProgress && onProgress({
+        records, counts: { ...counts }, trainCounts: { ...trainCounts }, valCounts: { ...valCounts },
+        processedBytes, relevanceFiltered: parserStats.relevanceFiltered,
+        malformedLines: parserStats.malformedLines, invalidRecords: parserStats.invalidRecords, done,
+    });
+    progress(false);
     const consume = async (record) => {
         if (!record) return;
         const type = ['text', 'qa', 'edge'].includes(record.type) ? record.type : 'text';
-        counts[type]++; records++; seen[type]++;
-        const sample = samples[type];
+        const validation = isFolderValidationRecord(record);
+        const split = validation ? 'val' : 'train';
+        counts[type]++;
+        records++;
+        seen[split][type]++;
+        (validation ? valCounts : trainCounts)[type]++;
+        const sample = samples[split][type];
+        const seenCount = seen[split][type];
         if (sample.length < STREAM_SAMPLE_PER_TYPE) sample.push(record);
-        else { const pick = Math.floor(Math.random() * seen[type]); if (pick < STREAM_SAMPLE_PER_TYPE) sample[pick] = record; }
-        for (const token of brain_1.tokenize(brain_1.recordText(record))) {
-            if (tokenCounts.has(token)) tokenCounts.set(token, tokenCounts.get(token) + 1);
-            else if (tokenCounts.size < STREAM_MAX_UNIQUE_TOKENS) tokenCounts.set(token, 1);
+        else {
+            const pick = Math.floor(Math.random() * seenCount);
+            if (pick < STREAM_SAMPLE_PER_TYPE) sample[pick] = record;
+        }
+        if (!validation) {
+            for (const token of brain_1.tokenize(brain_1.recordText(record))) {
+                if (tokenCounts.has(token)) tokenCounts.set(token, tokenCounts.get(token) + 1);
+                else if (tokenCounts.size < STREAM_MAX_UNIQUE_TOKENS) tokenCounts.set(token, 1);
+            }
         }
         if (records - lastYield >= 500) {
             lastYield = records;
-            if (onProgress) onProgress({ records, counts: { ...counts }, processedBytes });
+            progress(false);
             await yieldToBrowser();
         }
     };
     for (const record of memoryRecords || []) await consume(record);
     for (const file of files) {
-        for await (const record of readDatasetFile(file)) await consume(record);
-        processedBytes += Number(file.size) || 0;
-        if (onProgress) onProgress({ records, counts: { ...counts }, processedBytes });
+        let fileBytes = 0, lastByteReport = 0;
+        const onBytes = (amount) => {
+            fileBytes += amount;
+            if (fileBytes - lastByteReport >= 8 * 1024 * 1024) {
+                lastByteReport = fileBytes;
+                processedBytes = completedBytes + fileBytes;
+                progress(false);
+            }
+        };
+        for await (const record of readDatasetFile(file, parserStats, onBytes)) await consume(record);
+        completedBytes += Number(file.size) || fileBytes;
+        processedBytes = completedBytes;
+        progress(false);
         await yieldToBrowser();
     }
-    if (onProgress) onProgress({ records, counts: { ...counts }, processedBytes, done: true });
-    if (!records) throw new Error('В выбранной папке не нашлось подходящих записей.');
+    progress(true);
+    if (!records) throw new Error('Не нашлось подходящих записей после фильтра relevance и проверки формата.');
     const trainRecords = [], valRecords = [];
     let seed = 0x51a7c0de;
     const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
     for (const type of ['text', 'qa', 'edge']) {
-        const pool = samples[type].slice();
-        for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-        const validationCount = pool.length >= 5 ? Math.max(1, Math.floor(pool.length * 0.2)) : 0;
-        pool.forEach((record, index) => (index < validationCount ? valRecords : trainRecords).push(record));
+        for (const split of ['train', 'val']) {
+            const pool = samples[split][type];
+            for (let i = pool.length - 1; i > 0; i--) {
+                const j = Math.floor(rnd() * (i + 1));
+                [pool[i], pool[j]] = [pool[j], pool[i]];
+            }
+        }
+        trainRecords.push(...samples.train[type]);
+        valRecords.push(...samples.val[type]);
     }
-    return { tokenCounts, trainRecords, valRecords, counts, records, processedBytes };
+    const trainRecordCount = Object.values(trainCounts).reduce((sum, value) => sum + value, 0);
+    const validationRecordCount = Object.values(valCounts).reduce((sum, value) => sum + value, 0);
+    if (!trainRecordCount || !trainRecords.length) throw new Error('После разделения не осталось обучающих записей.');
+    return {
+        tokenCounts, trainRecords, valRecords, counts, trainCounts, valCounts,
+        trainRecordCount, validationRecordCount, records, processedBytes,
+        relevanceFiltered: parserStats.relevanceFiltered,
+        malformedLines: parserStats.malformedLines,
+        invalidRecords: parserStats.invalidRecords,
+    };
 }
 function createFolderTrainingCursor(brain, files, memoryRecords) {
     const factories = files.map((file) => () => readDatasetFile(file)[Symbol.asyncIterator]());
@@ -4508,6 +4605,7 @@ function createFolderTrainingCursor(brain, files, memoryRecords) {
             if (!iterator) continue;
             const part = await iterator.next();
             if (part.done) { iterators[index] = null; active--; continue; }
+            if (isFolderValidationRecord(part.value)) continue;
             hadAny = true; return part.value;
         }
         if (hadAny) { completed++; reset(); return nextRecord(); }
@@ -4665,15 +4763,19 @@ function useLab() {
         if (!files.length) return notify('Нужны файлы CSV, TSV, TXT, JSONL или небольшой JSON', 'error');
         if (files.length > STREAM_MAX_FILES) return notify('Максимум 100 файлов за один раз', 'error');
         const tooLarge = files.find((file) => file.size > STREAM_MAX_FILE_BYTES);
-        if (tooLarge) return notify(tooLarge.name + ' больше 512 МБ. Разбей его на части.', 'error');
+        if (tooLarge) return notify(tooLarge.name + ' больше 2 ГиБ. Выбери файл до 2 ГиБ или раздели его.', 'error');
         const totalBytes = files.reduce((sum, file) => sum + (Number(file.size) || 0), 0);
-        if (totalBytes > STREAM_MAX_TOTAL_BYTES) return notify('Общий размер больше 1,5 ГБ за один запуск сканирования', 'error');
+        if (totalBytes > STREAM_MAX_TOTAL_BYTES) return notify('Общий размер больше 2 ГиБ за один запуск сканирования', 'error');
         setFolderScanning(true); setFolderInfo(null); prepRef.current = null; setPrepInfo(null);
         log('Потоковое сканирование: ' + files.length + ' файлов · ' + (totalBytes / 1048576).toFixed(1) + ' МБ.', 'info');
         try {
             const memoryRecords = recordsRef.current;
             const scan = await scanDatasetFiles(files, memoryRecords, (info) => {
-                setFolderInfo({ scanning: true, files: files.length, records: info.records, bytes: totalBytes, processedBytes: info.processedBytes, counts: info.counts });
+                setFolderInfo({
+                    scanning: true, files: files.length, records: info.records, bytes: totalBytes,
+                    processedBytes: info.processedBytes, counts: info.counts,
+                    relevanceFiltered: info.relevanceFiltered, malformedLines: info.malformedLines,
+                });
             });
             const vocab = brain_1.extendVocab(brain, scan.tokenCounts);
             const tr = brain_1.makeExamples(brain, scan.trainRecords);
@@ -4692,16 +4794,31 @@ function useLab() {
             dirtyRef.current = false;
             setPrepInfo({
                 train: trainExamples.length, val: valExamples.length,
-                trainRecords: scan.records - scan.valRecords.length, valRecords: scan.valRecords.length,
+                trainRecords: scan.trainRecordCount, valRecords: scan.validationRecordCount,
                 oov: totalTokens ? unknown / totalTokens : 0, counts: scan.counts, vocabAdded: vocab.added,
             });
             setFolderInfo({
                 scanning: false, files: files.length, records: scan.records, bytes: totalBytes,
                 counts: scan.counts, vocabAdded: vocab.added,
+                trainRecordCount: scan.trainRecordCount, validationRecordCount: scan.validationRecordCount,
+                relevanceFiltered: scan.relevanceFiltered, malformedLines: scan.malformedLines,
                 formats: Array.from(new Set(files.map((file) => (file.name.split('.').pop() || '').toUpperCase()))).join(', '),
             });
-            log('Готов потоковый источник: ' + scan.records.toLocaleString('ru-RU') + ' записей; в памяти остаются словарь и контрольная выборка. Словарь +' + vocab.added + '.', 'ok');
-            notify('Папка подготовлена. При обучении файлы будут читаться постепенно.', 'ok');
+            log(
+                'Готов потоковый источник: ' + scan.records.toLocaleString('ru-RU') +
+                ' подходящих записей · train ' + scan.trainRecordCount.toLocaleString('ru-RU') +
+                ' · validation ' + scan.validationRecordCount.toLocaleString('ru-RU') +
+                ' · relevance=0 пропущено ' + scan.relevanceFiltered.toLocaleString('ru-RU') +
+                ' · битых JSONL-строк ' + scan.malformedLines.toLocaleString('ru-RU') +
+                '. В памяти остаются словарь и контрольная выборка. Словарь +' + vocab.added + '.',
+                scan.malformedLines ? 'warn' : 'ok'
+            );
+            notify(
+                'Папка подготовлена: ' + scan.records.toLocaleString('ru-RU') +
+                ' записей, relevance=0 пропущено ' + scan.relevanceFiltered.toLocaleString('ru-RU') +
+                '. При обучении файл будет читаться с диска.',
+                'ok'
+            );
             bump();
         }
         catch (error) {
