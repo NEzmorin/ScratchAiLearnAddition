@@ -378,10 +378,12 @@ class TorchBrainModel(nn.Module):
             q = query @ p["Wq"]
             k = x @ p["Wk"]
             v = x @ p["Wv"]
-            scores = torch.einsum("be,bce->bc", q, k) / math.sqrt(self.embedding)
-            scores = scores.masked_fill(~active, torch.finfo(scores.dtype).min)
-            att = torch.softmax(scores, dim=-1)
-            context = torch.einsum("bc,bce->be", att, v)
+            # Fused scaled dot-product attention; same query/key/value math.
+            mask = active[:, None, None, :]
+            context = F.scaled_dot_product_attention(
+                q[:, None, None, :], k[:, None, :, :], v[:, None, :, :],
+                attn_mask=mask, dropout_p=0.0,
+            )[:, 0, 0, :]
             att_out = context @ p["Wo"]
             hidden = torch.tanh(query + att_out)
             ff1 = torch.tanh(hidden @ p["Wff1"] + p["bff1"])
@@ -396,10 +398,10 @@ class TorchBrainModel(nn.Module):
             q = (query @ p["Wq" + s]).view(b, self.heads, head_dim)
             k = (x @ p["Wk" + s]).view(b, c, self.heads, head_dim).permute(0, 2, 1, 3)
             v = (x @ p["Wv" + s]).view(b, c, self.heads, head_dim).permute(0, 2, 1, 3)
-            scores = torch.einsum("bhd,bhcd->bhc", q, k) * scale
-            scores = scores.masked_fill(~active.unsqueeze(1), torch.finfo(scores.dtype).min)
-            attention = torch.softmax(scores, dim=-1)
-            context = torch.einsum("bhc,bhcd->bhd", attention, v).reshape(b, self.embedding)
+            mask = active[:, None, None, :]
+            context = F.scaled_dot_product_attention(
+                q.unsqueeze(2), k, v, attn_mask=mask, dropout_p=0.0,
+            ).squeeze(2).reshape(b, self.embedding)
             attention_out = context @ p["Wo" + s]
             hidden = torch.tanh(query + attention_out)
             ff1 = torch.tanh(hidden @ p["Wff1_" + s] + p["bff1_" + s])
