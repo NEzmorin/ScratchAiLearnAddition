@@ -40,7 +40,7 @@ This is a small educational neural language model, not a modern large language m
 
 ## Experimental thinking mode
 
-The standalone browser trainer includes a Chat mode called **Размышление**. It samples several short candidate continuations, ranks them using the model's token likelihood and repetition/length heuristics, then generates and ranks two final drafts conditioned on the selected candidate. This is an experimental multi-pass decoding feature, not a trained reasoning model or a semantic fact-checker. The current Brain v2 context window remains at most 12 tokens.
+The standalone browser trainer includes a Chat mode called **Размышление**. It samples several short candidate continuations, chooses a concept, generates two conditioned final drafts, and ranks them using model likelihood plus separate heuristic checks for topical keyword coverage, directness, answer length, repetition and a narrow set of explicit internal contradictions. The evaluator exposes its scores but is not a trained reasoning model, semantic critic or fact-checker; it cannot establish factual correctness.
 
 ## User preference memory
 
