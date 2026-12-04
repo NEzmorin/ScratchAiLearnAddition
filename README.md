@@ -60,6 +60,7 @@ JSON format identifier: `ScratchAiLearnAddition.Brain`.
 - Version 2: two-hidden-layer MLP (`W1/b1`, `Wmid/bmid`) with output head (`W2/b2`).
 - Version 3: experimental causal Transformer used by the browser trainer; not supported by the TurboWarp extension.
 - Version 4: configurable deep MLP v3 with 2–6 hidden layers.
+- Version 5: experimental multi-head, multi-block Transformer v4; browser trainer only, not currently accepted by the TurboWarp extension.
 Brain JSON includes vocabulary, model weights, Adam optimizer state and basic training metrics.
 
 ## Important limits
@@ -71,11 +72,11 @@ Brain JSON includes vocabulary, model weights, Adam optimizer state and basic tr
 - New MLP v3 limits: embedding up to 256, hidden width up to 512, context up to 64, and 2–6 hidden layers. Large configurations can require substantial memory and may run slowly in TurboWarp.
 
 ## Compatibility
-The extension is independent of any chat interface or specific AI brand. It loads Brain v1, v2 and v4 MLP files and exports new models as format v4. Transformer Brain v3 and external model formats are not automatically compatible; adapters/importers will be added separately when their formats are defined.
+The extension is independent of any chat interface or specific AI brand. It loads Brain v1, v2 and v4 MLP files and exports new models as format v4. Transformer Brain v3 (format v3) and Transformer v4 (format v5) are browser-only and are not automatically compatible with this extension; adapters/importers will be added separately.
 
 ## Browser trainer
 
-`Models/BrainLabsAi.html` is the standalone Brain Lab trainer. CPU is the default device. Legacy MLP v1/v2 use the CPU Web Worker kernel; new MLP v3 uses mini-batch gradient accumulation with one Adam update per batch. An optional **Устройство: GPU (WebGPU)** switch selects an experimental WebGPU backend for MLP v3. The GPU backend performs forward, backpropagation and Adam updates in compute shaders, using GPU micro-batches of up to four examples per update. If WebGPU is missing or fails, training falls back to CPU. Actual GPU speed depends on browser and adapter and has not been validated on all hardware. New browser-created models default to MLP v3 with 2–6 hidden layers and a 3,000,000-parameter cap; the model UI supports vocabulary up to 12,000, embedding 256, hidden width 512 and context 64, subject to that parameter cap. Transformer v3 remains a one-head, one-block experiment and trains sequentially on CPU.
+`Models/BrainLabsAi.html` is the standalone Brain Lab trainer. CPU is the default device. Legacy MLP v1/v2 use the CPU Web Worker kernel; new MLP v3 uses mini-batch gradient accumulation with one Adam update per batch. An optional **Устройство: GPU (WebGPU)** switch selects an experimental WebGPU backend for MLP v3. The GPU backend performs forward, backpropagation and Adam updates in compute shaders, using GPU micro-batches of up to four examples per update. If WebGPU is missing or fails, training falls back to CPU. Actual GPU speed depends on browser and adapter and has not been validated on all hardware. New browser-created models default to MLP v3 with 2–6 hidden layers and a 3,000,000-parameter cap; the model UI supports vocabulary up to 12,000, embedding 256, hidden width 512 and context 64, subject to that parameter cap. Transformer v3 remains a one-head, one-block experiment. Transformer v4 adds adjustable 1–8 attention heads, 1–4 blocks, FFN width and context up to 64; both Transformer versions train sequentially on CPU.
 
 ### Large JSONL corpus import
 
@@ -90,6 +91,6 @@ MIT
 The browser Brain Lab includes an inspectable rule-based analyzer for negation, intent, sentiment cues, possible sarcasm, colloquial language and salient words. It is an experimental preprocessing/diagnostic layer, not a trained classifier, and it does not modify generated responses yet. See [Models/README.md](Models/README.md) for its current limits.
 
 
-## Experimental Transformer Brain v3
+## Experimental Transformer Brain v3 and v4
 
-The browser trainer defaults to deep MLP v3 (Brain format v4), and also offers the experimental one-head causal Transformer Brain v3 with learned positional embeddings, residual connections and a feed-forward block. Existing Brain v1/v2 MLP models remain loadable and retain their old architecture. The TurboWarp extension supports MLP v3/format v4; Transformer Brain v3 remains browser-only. The planned multi-head, multi-layer Transformer architecture is not implemented yet.
+The browser trainer offers Transformer Brain v3 (one causal attention head and one block) and Transformer v4 (multi-head attention with 1–4 blocks and adjustable FFN width). Transformer v4 is a compact query-state experiment: each block updates the final-position query while key/value memory is projected from the embedded context positions. It is not a full standard decoder that recomputes every token position at every block. Transformer v4 is saved as Brain format v5 and is not currently supported by the TurboWarp extension. MLP v3 remains the architecture that can be exported to and trained in the extension.
