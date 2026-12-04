@@ -1,9 +1,9 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-py -3.11 -m pip install --upgrade pip
+py -3 -m pip install --upgrade pip
 if errorlevel 1 goto :error
-py -3.11 -m pip install -r requirements.txt
+py -3 -m pip install -r requirements.txt
 if errorlevel 1 goto :error
 echo.
 echo Python packages installed.
