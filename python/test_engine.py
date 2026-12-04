@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 import torch
+from torch.nn import functional as F
 
 from brain_engine import (
     BrainRuntime, TorchBrainModel, analyze_text, create_brain, extend_vocab,
@@ -32,6 +33,64 @@ class BrainEngineSmokeTests(unittest.TestCase):
                 empty_logits = model(torch.zeros((1, 4), dtype=torch.long))
                 self.assertTrue(torch.isfinite(empty_logits).all().item())
                 self.assertLessEqual(parameter_count(brain["model"]), 3_000_000)
+
+    def test_transformer_sdpa_matches_manual_attention(self):
+        for architecture in ("transformer-v3", "transformer-v4"):
+            with self.subTest(architecture=architecture):
+                brain = create_brain(
+                    architecture, [], embedding=8, hidden=16, context=4,
+                    heads=2, blocks=2,
+                )
+                extend_vocab(brain, Counter({"привет": 5, "ответ": 4, "модель": 3}))
+                model = TorchBrainModel(brain["model"], torch.device("cpu"))
+                inputs = torch.tensor(
+                    [[0, 0, 3, 5], [0, 3, 5, 6], [0, 0, 0, 0]],
+                    dtype=torch.long,
+                )
+                actual = model(inputs)
+                p = model.params
+                batch, context = inputs.shape
+                x = F.embedding(inputs, p["embeddings"])
+                x = x + p["positionEmbeddings"].unsqueeze(0)
+                active = inputs.ne(0)
+                active[:, -1] |= ~active.any(dim=1)
+                query = x[:, -1, :]
+
+                if architecture == "transformer-v3":
+                    q = query @ p["Wq"]
+                    k = x @ p["Wk"]
+                    v = x @ p["Wv"]
+                    scores = torch.einsum("be,bce->bc", q, k) / (model.embedding ** 0.5)
+                    scores = scores.masked_fill(~active, torch.finfo(scores.dtype).min)
+                    attention = torch.softmax(scores, dim=-1)
+                    context_vector = torch.einsum("bc,bce->be", attention, v)
+                    hidden = torch.tanh(query + context_vector @ p["Wo"])
+                    ff1 = torch.tanh(hidden @ p["Wff1"] + p["bff1"])
+                    ff2 = ff1 @ p["Wff2"] + p["bff2"]
+                    expected = torch.tanh(hidden + ff2) @ p["Wout"] + p["bout"]
+                else:
+                    head_dim = model.head_dim
+                    for layer in range(model.layers):
+                        suffix = str(layer)
+                        q = (query @ p["Wq" + suffix]).view(batch, model.heads, head_dim)
+                        k = (x @ p["Wk" + suffix]).view(batch, context, model.heads, head_dim).permute(0, 2, 1, 3)
+                        v = (x @ p["Wv" + suffix]).view(batch, context, model.heads, head_dim).permute(0, 2, 1, 3)
+                        scores = torch.einsum("bhd,bhcd->bhc", q, k) / (head_dim ** 0.5)
+                        scores = scores.masked_fill(~active.unsqueeze(1), torch.finfo(scores.dtype).min)
+                        attention = torch.softmax(scores, dim=-1)
+                        context_vector = torch.einsum("bhc,bhcd->bhd", attention, v).reshape(batch, model.embedding)
+                        hidden = torch.tanh(query + context_vector @ p["Wo" + suffix])
+                        ff1 = torch.tanh(hidden @ p["Wff1_" + suffix] + p["bff1_" + suffix])
+                        ff2 = ff1 @ p["Wff2_" + suffix] + p["bff2_" + suffix]
+                        query = torch.tanh(hidden + ff2)
+                    expected = query @ p["Wout"] + p["bout"]
+
+                torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-6)
+                model.zero_grad(set_to_none=True)
+                actual.square().mean().backward()
+                for parameter in model.parameters():
+                    self.assertIsNotNone(parameter.grad)
+                    self.assertTrue(torch.isfinite(parameter.grad).all().item())
 
     def test_legacy_mlp_formats(self):
         for version in (1, 2):
@@ -93,6 +152,7 @@ class BrainEngineSmokeTests(unittest.TestCase):
             validate_brain(result)
             self.assertTrue(output.is_file())
             self.assertTrue(autosave.is_file())
+            self.assertEqual(output.read_bytes(), autosave.read_bytes())
             self.assertGreater(result["model"]["t"], 0)
             self.assertEqual(json.loads(output.read_text(encoding="utf-8"))["formatVersion"], 5)
             self.assertTrue(any(event.get("type") == "finished" for event in events))
