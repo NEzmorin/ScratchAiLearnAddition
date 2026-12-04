@@ -949,8 +949,13 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     validate_brain(brain)
     paths = list(paths)
     cases = cases or []
+    mode = config.get("mode", "auto")
+    if mode == "smart" and not cases:
+        raise ValueError("Для SMART-режима нужен хотя бы один Eval-эталон.")
     callback({"type": "log", "text": "Сканирую данные и считаю частоты токенов..."})
     stats, val_sample = scan_dataset(paths, memory_records, brain)
+    if mode == "auto" and not val_sample:
+        raise ValueError("Для AUTO-режима не получено validation-примеров. Добавь минимум пять записей одного типа (лучше 10+), чтобы выделить контрольную выборку.")
     oov_before = stats["unknown"] / max(1, stats["tokens"])
     added = extend_vocab(brain, stats["token_counts"]) if config.get("extend_vocab", True) else 0
     if added:
@@ -979,7 +984,6 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
         if amp_dtype == torch.float16:
             scaler = torch.amp.GradScaler("cuda")
 
-    mode = config.get("mode", "auto")
     dataset = ExampleStream(paths, memory_records, brain["vocab"], int(data["contextSize"]), int(config.get("shuffle_buffer", 1024)))
     workers = max(0, min(int(config.get("loader_workers", 0)), max(0, (os.cpu_count() or 2) - 1)))
     if mode == "smart" and config.get("drill", False) and workers:
