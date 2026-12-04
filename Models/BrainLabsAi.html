@@ -5578,10 +5578,10 @@ function useLab() {
                     log('GPU недоступен для этой модели или браузера: ' + (gpuError?.message || String(gpuError)) + '. Переключаюсь на CPU.', 'warn');
                 }
             }
-            if (!cpuPool && (brain.model.architecture === 'transformer-causal-1h-v1' || brain.model.architecture === 'mlp-deep-v1')) {
+            if (!cpuPool && brain.model.architecture === 'transformer-causal-1h-v1') {
                 cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
-                log((brain.model.architecture === 'mlp-deep-v1' ? 'MLP v3' : 'Transformer v3') + ': CPU-режим, примеры подаются пакетами; обновление весов выполняется последовательно.', 'warn');
-            } else if (!(Number(cfg.cpuWorkers) > 0) && detectedCores === 1) {
+                log('Transformer v3: CPU-режим · последовательное обучение.', 'warn');
+            } else if (!cpuPool && !(Number(cfg.cpuWorkers) > 0) && detectedCores === 1) {
                 cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
                 log('Обнаружено одно логическое ядро: включено щадящее последовательное CPU-обучение с передачей управления интерфейсу.', 'warn');
             } else {
