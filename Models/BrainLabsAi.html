@@ -5002,7 +5002,7 @@ const brain_1 = require("./brain");
 const demo_1 = require("./demo");
 const storage_1 = require("./storage");
 exports.DEFAULT_CONFIG = {
-    architecture: 'mlp-v3', embed: 32, hidden: 192, context: 24, layers: 3,
+    architecture: 'mlp-v3', embed: 32, hidden: 192, context: 24, layers: 3, heads: 4, transformerLayers: 2,
     trainingDevice: 'cpu', cpuWorkers: 0, cpuBatchPerWorker: 32, cpuPauseMs: 2,
     maxSteps: 2000000, minutes: 20, lr: 0.003, evalEvery: 500, patience: 8, patienceEnabled: true, minDelta: 0.001,
     targetScore: 0.85, passThreshold: 0.6, drill: true, drillProb: 0.2, adaptiveLR: true,
@@ -5530,20 +5530,33 @@ function useLab() {
         const c = cfgRef.current;
         const texts = [...recordsRef.current.map(brain_1.recordText), ...casesRef.current.flatMap((x) => [x.prompt, x.expected])];
         const architecture = c.architecture || 'mlp-v3';
-        const transformer = architecture === 'transformer-v3';
+        const transformerV3 = architecture === 'transformer-v3';
+        const transformerV4 = architecture === 'transformer-v4';
         const embed = (0, brain_1.clamp)(Math.floor(c.embed) || 32, 4, brain_1.MAX_EMBED);
-        const hidden = (0, brain_1.clamp)(Math.floor(c.hidden) || 192, 8, brain_1.MAX_HIDDEN);
-        const context = (0, brain_1.clamp)(Math.floor(c.context) || 24, transformer ? 4 : 1, brain_1.MAX_CTX);
+        const hidden = (0, brain_1.clamp)(Math.floor(c.hidden) || (transformerV4 ? 128 : 192), 8, brain_1.MAX_HIDDEN);
+        const context = (0, brain_1.clamp)(Math.floor(c.context) || 24, transformerV3 || transformerV4 ? 4 : 1, brain_1.MAX_CTX);
         const layers = (0, brain_1.clamp)(Math.floor(c.layers) || 3, 2, 6);
-        const estimate = (0, brain_1.paramCount)({ ...(transformer ? { architecture: 'transformer-causal-1h-v1' } : { architecture: 'mlp-deep-v1', layerCount: layers }), embeddingSize: embed, hiddenSize: hidden, contextSize: context }, brain_1.MAX_VOCAB);
+        const heads = (0, brain_1.clamp)(Math.floor(c.heads) || 4, 1, brain_1.MAX_HEADS);
+        const transformerLayers = (0, brain_1.clamp)(Math.floor(c.transformerLayers) || 2, 1, brain_1.MAX_TRANSFORMER_LAYERS);
+        const estimate = (0, brain_1.paramCount)(
+            transformerV3
+                ? { architecture: 'transformer-causal-1h-v1', embeddingSize: embed, hiddenSize: hidden, contextSize: context }
+                : transformerV4
+                    ? { architecture: 'transformer-mh-v1', heads, layerCount: transformerLayers, embeddingSize: embed, hiddenSize: hidden, contextSize: context }
+                    : { architecture: 'mlp-deep-v1', layerCount: layers, embeddingSize: embed, hiddenSize: hidden, contextSize: context },
+            brain_1.MAX_VOCAB
+        );
         if (estimate > brain_1.MAX_PARAMS) {
             notify('Создание отменено: конфигурация превышает предел 3 000 000 параметров.', 'error');
             return;
         }
-        const b = transformer
+        const b = transformerV3
             ? (0, brain_1.createBrain)(texts, embed, hidden, context)
-            : (0, brain_1.createMlpBrain)(texts, embed, hidden, context, layers);
-        adoptBrain(b, 'Создан новый мозг ' + (transformer ? 'Transformer v3' : 'MLP v3') + ': ' + b.vocab.length + ' токенов, emb ' + b.model.embeddingSize + ', hidden ' + b.model.hiddenSize + ', слоёв ' + (b.model.layerCount || 1) + ', контекст ' + b.model.contextSize + ', ' + (0, brain_1.paramCount)(b.model, b.vocab.length).toLocaleString('ru-RU') + ' параметров');
+            : transformerV4
+                ? (0, brain_1.createTransformerBrain)(texts, embed, hidden, context, heads, transformerLayers)
+                : (0, brain_1.createMlpBrain)(texts, embed, hidden, context, layers);
+        const name = transformerV3 ? 'Transformer v3' : transformerV4 ? 'Transformer v4' : 'MLP v3';
+        adoptBrain(b, 'Создан новый мозг ' + name + ': ' + b.vocab.length + ' токенов, emb ' + b.model.embeddingSize + ', hidden ' + b.model.hiddenSize + ', слоёв ' + (b.model.layerCount || 1) + ', голов ' + (b.model.heads || 1) + ', контекст ' + b.model.contextSize + ', ' + (0, brain_1.paramCount)(b.model, b.vocab.length).toLocaleString('ru-RU') + ' параметров');
     }, [adoptBrain, notify]);
 
     const prepareFolderFiles = (0, react_1.useCallback)(async (fileList) => {
