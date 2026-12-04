@@ -392,7 +392,6 @@ class TorchBrainModel(nn.Module):
             return final @ p["Wout"] + p["bout"]
 
         head_dim = self.head_dim
-        scale = 1.0 / math.sqrt(head_dim)
         for layer in range(self.layers):
             s = str(layer)
             q = (query @ p["Wq" + s]).view(b, self.heads, head_dim)
