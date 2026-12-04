@@ -57,7 +57,7 @@
       this.beta1 = 0.9;
       this.beta2 = 0.999;
       this.epsilon = 1e-8;
-      this.maxVocab = 1200;
+      this.maxVocab = 12000;
       this.maxExamples = 50000;
     }
 
@@ -78,7 +78,7 @@
           { opcode: "seedDialogs", blockType: Scratch.BlockType.COMMAND, text: "создать встроенную базу диалогов [COUNT]", arguments: { COUNT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 5000 } } },
           { opcode: "prepareDialogs", blockType: Scratch.BlockType.COMMAND, text: "подготовить диалоги контекст [CONTEXT]", arguments: { CONTEXT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 12 } } },
           { opcode: "prepare", blockType: Scratch.BlockType.COMMAND, text: "подготовить данные контекст [CONTEXT]", arguments: { CONTEXT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 4 } } },
-          { opcode: "createModel", blockType: Scratch.BlockType.COMMAND, text: "создать модель embedding [EMBED] hidden [HIDDEN] в двух слоях", arguments: { EMBED: { type: Scratch.ArgumentType.NUMBER, defaultValue: 12 }, HIDDEN: { type: Scratch.ArgumentType.NUMBER, defaultValue: 32 } } },
+          { opcode: "createModel", blockType: Scratch.BlockType.COMMAND, text: "создать модель embedding [EMBED] hidden [HIDDEN] слоёв [LAYERS]", arguments: { EMBED: { type: Scratch.ArgumentType.NUMBER, defaultValue: 32 }, HIDDEN: { type: Scratch.ArgumentType.NUMBER, defaultValue: 128 }, LAYERS: { type: Scratch.ArgumentType.NUMBER, defaultValue: 3 } } },
           { opcode: "train", blockType: Scratch.BlockType.COMMAND, text: "обучить модель шагов [STEPS] скорость [LR]", arguments: { STEPS: { type: Scratch.ArgumentType.NUMBER, defaultValue: 100 }, LR: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.01 } } },
           { opcode: "predict", blockType: Scratch.BlockType.COMMAND, text: "предсказать следующий токен после [PROMPT]", arguments: { PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "кот любит" } } },
           { opcode: "generate", blockType: Scratch.BlockType.COMMAND, text: "сгенерировать токенов [COUNT] после [PROMPT] температура [TEMP]", arguments: { COUNT: { type: Scratch.ArgumentType.NUMBER, defaultValue: 20 }, PROMPT: { type: Scratch.ArgumentType.STRING, defaultValue: "кот" }, TEMP: { type: Scratch.ArgumentType.NUMBER, defaultValue: 0.8 } } },
@@ -259,7 +259,7 @@
     }
 
     prepareDialogs(args) {
-      const ctx = clamp(Math.floor(Number(args.CONTEXT) || 12), 1, 12);
+      const ctx = clamp(Math.floor(Number(args.CONTEXT) || 12), 1, 64);
       if (!this.rawDialogs.length) return this.setError("Сначала добавьте или импортируйте диалоги");
       const conversations = [];
       const counts = new Map();
@@ -341,7 +341,7 @@
     }
 
     prepare(args) {
-      const ctx = clamp(Math.floor(Number(args.CONTEXT) || 4), 1, 12);
+      const ctx = clamp(Math.floor(Number(args.CONTEXT) || 4), 1, 64);
       if (!this.rawTexts.length) return this.setError("Сначала добавьте тексты");
       const tokenized = [];
       const counts = new Map();
@@ -387,22 +387,29 @@
 
     createModel(args) {
       if (!this.vocab.length || !this.examples.length) return this.setError("Сначала подготовьте данные");
-      const e = clamp(Math.floor(Number(args.EMBED) || 12), 4, 48);
-      const h = clamp(Math.floor(Number(args.HIDDEN) || 32), 8, 128);
+      const e = clamp(Math.floor(Number(args.EMBED) || 32), 4, 256);
+      const h = clamp(Math.floor(Number(args.HIDDEN) || 128), 8, 512);
+      const layers = clamp(Math.floor(Number(args.LAYERS) || 3), 2, 6);
       const v = this.vocab.length;
       const inputSize = this.contextSize * e;
+      const matrix = (rows, cols, scale) => Array.from({ length: rows }, () => Array.from({ length: cols }, () => rand(scale)));
       const model = {
-        version: 2, layerCount: 2, contextSize: this.contextSize, embeddingSize: e, hiddenSize: h, vocabSize: v,
-        embeddings: Array.from({ length: v }, () => Array.from({ length: e }, () => rand(0.08))),
-        W1: Array.from({ length: h }, () => Array.from({ length: inputSize }, () => rand(Math.sqrt(2 / inputSize)))),
+        version: 4, architecture: "mlp-deep-v1", layerCount: layers,
+        contextSize: this.contextSize, embeddingSize: e, hiddenSize: h, vocabSize: v,
+        embeddings: matrix(v, e, 0.08),
+        W1: matrix(h, inputSize, Math.sqrt(2 / Math.max(1, inputSize))),
         b1: new Array(h).fill(0),
-        Wmid: Array.from({ length: h }, () => Array.from({ length: h }, () => rand(Math.sqrt(2 / h)))),
-        bmid: new Array(h).fill(0),
-        W2: Array.from({ length: v }, () => Array.from({ length: h }, () => rand(Math.sqrt(2 / h)))),
+        W2: matrix(v, h, Math.sqrt(2 / h)),
         b2: new Array(v).fill(0),
         m: {}, vAdam: {}, t: 0
       };
-      for (const key of ["embeddings", "W1", "b1", "Wmid", "bmid", "W2", "b2"]) {
+      for (let layer = 2; layer <= layers; layer++) {
+        const suffix = layer === 2 ? "" : String(layer - 1);
+        const wk = "Wmid" + suffix, bk = "bmid" + suffix;
+        model[wk] = matrix(h, h, Math.sqrt(2 / h));
+        model[bk] = new Array(h).fill(0);
+      }
+      for (const key of ["embeddings", "W1", "b1", ...Object.keys(model).filter(k => /^Wmid/.test(k) || /^bmid/.test(k)), "W2", "b2"]) {
         model.m[key] = model[key].map(row => Array.isArray(row) ? row.map(() => 0) : 0);
         model.vAdam[key] = model[key].map(row => Array.isArray(row) ? row.map(() => 0) : 0);
       }
@@ -412,7 +419,7 @@
       this.steps = 0;
       this.loss = 0;
       this.trainLoss = 0;
-      this.status = "Модель создана";
+      this.status = "Модель MLP v3 создана";
       this.error = "";
     }
 
@@ -422,6 +429,30 @@
       for (let p = 0; p < m.contextSize; p++) {
         const id = input[p] >= 0 && input[p] < m.vocabSize ? input[p] : 1;
         for (let k = 0; k < e; k++) x.push(m.embeddings[id][k]);
+      }
+      if (m.architecture === "mlp-deep-v1") {
+        const hiddenLayers = [];
+        let previous = x;
+        for (let layer = 0; layer < m.layerCount; layer++) {
+          const suffix = layer === 0 ? null : (layer === 1 ? "" : String(layer));
+          const W = m[layer === 0 ? "W1" : "Wmid" + suffix];
+          const bias = m[layer === 0 ? "b1" : "bmid" + suffix];
+          const hidden = new Array(h);
+          for (let i = 0; i < h; i++) {
+            let z = bias[i];
+            for (let j = 0; j < previous.length; j++) z += W[i][j] * previous[j];
+            hidden[i] = Math.tanh(z);
+          }
+          hiddenLayers.push(hidden);
+          previous = hidden;
+        }
+        const logits = new Array(m.vocabSize);
+        for (let i = 0; i < m.vocabSize; i++) {
+          let z = m.b2[i];
+          for (let j = 0; j < h; j++) z += m.W2[i][j] * previous[j];
+          logits[i] = z;
+        }
+        return { x, hiddenLayers, hidden: hiddenLayers[0], hidden2: hiddenLayers[1] || null, outputHidden: previous, probs: softmax(logits) };
       }
       const hidden = new Array(h);
       for (let i = 0; i < h; i++) {
@@ -448,7 +479,87 @@
       return { x, hidden, hidden2, outputHidden, probs: softmax(logits) };
     }
 
+    trainDeepOne(example, lr) {
+      const m = this.model, e = m.embeddingSize, h = m.hiddenSize, v = m.vocabSize;
+      const f = this.forward(example.input);
+      const probs = f.probs;
+      const loss = -Math.log(Math.max(1e-12, probs[example.target]));
+      const dLogits = probs.slice();
+      dLogits[example.target] -= 1;
+      const grads = {};
+      const keys = ["embeddings", "W1", "b1"];
+      for (let layer = 2; layer <= m.layerCount; layer++) {
+        const suffix = layer === 2 ? "" : String(layer - 1);
+        keys.push("Wmid" + suffix, "bmid" + suffix);
+      }
+      keys.push("W2", "b2");
+      for (const key of keys) {
+        const p = m[key];
+        grads[key] = p.map(row => Array.isArray(row) ? row.map(() => 0) : 0);
+      }
+      const back = Array.from({ length: m.layerCount }, () => new Array(h).fill(0));
+      const delta = Array.from({ length: m.layerCount }, () => new Array(h).fill(0));
+      const last = m.layerCount - 1;
+      for (let i = 0; i < v; i++) {
+        grads.b2[i] += dLogits[i];
+        for (let j = 0; j < h; j++) {
+          grads.W2[i][j] += f.hiddenLayers[last][j] * dLogits[i];
+          back[last][j] += m.W2[i][j] * dLogits[i];
+        }
+      }
+      for (let layer = last; layer >= 0; layer--) {
+        const suffix = layer === 0 ? null : (layer === 1 ? "" : String(layer));
+        const wk = layer === 0 ? "W1" : "Wmid" + suffix;
+        const bk = layer === 0 ? "b1" : "bmid" + suffix;
+        const W = m[wk];
+        const activation = f.hiddenLayers[layer];
+        const previous = layer === 0 ? f.x : f.hiddenLayers[layer - 1];
+        for (let i = 0; i < h; i++) {
+          const d = back[layer][i] * (1 - activation[i] * activation[i]);
+          delta[layer][i] = d;
+          grads[bk][i] += d;
+          for (let j = 0; j < previous.length; j++) grads[wk][i][j] += d * previous[j];
+        }
+        if (layer > 0) {
+          for (let i = 0; i < h; i++) for (let j = 0; j < h; j++) back[layer - 1][j] += W[i][j] * delta[layer][i];
+        }
+      }
+      const dX = new Array(f.x.length).fill(0);
+      const firstDelta = delta[0];
+      for (let i = 0; i < h; i++) for (let j = 0; j < f.x.length; j++) dX[j] += m.W1[i][j] * firstDelta[i];
+      const dEmb = Array.from({ length: v }, () => new Array(e).fill(0));
+      for (let p = 0; p < m.contextSize; p++) {
+        const id = example.input[p] >= 0 && example.input[p] < v ? example.input[p] : 1;
+        for (let k = 0; k < e; k++) dEmb[id][k] += dX[p * e + k];
+      }
+      grads.embeddings = dEmb;
+      m.t++;
+      const b1corr = 1 - Math.pow(this.beta1, m.t);
+      const b2corr = 1 - Math.pow(this.beta2, m.t);
+      for (const key of keys) {
+        const grad = grads[key], param = m[key], mom = m.m[key], vel = m.vAdam[key];
+        for (let i = 0; i < grad.length; i++) {
+          if (Array.isArray(grad[i])) {
+            for (let j = 0; j < grad[i].length; j++) {
+              const g = clamp(grad[i][j], -5, 5);
+              mom[i][j] = this.beta1 * mom[i][j] + (1 - this.beta1) * g;
+              vel[i][j] = this.beta2 * vel[i][j] + (1 - this.beta2) * g * g;
+              param[i][j] -= lr * (mom[i][j] / b1corr) / (Math.sqrt(vel[i][j] / b2corr) + this.epsilon);
+            }
+          } else {
+            const g = clamp(grad[i], -5, 5);
+            mom[i] = this.beta1 * mom[i] + (1 - this.beta1) * g;
+            vel[i] = this.beta2 * vel[i] + (1 - this.beta2) * g * g;
+            param[i] -= lr * (mom[i] / b1corr) / (Math.sqrt(vel[i] / b2corr) + this.epsilon);
+          }
+        }
+      }
+      return loss;
+    }
+
     trainOne(example, lr) {
+      if (this.model && this.model.architecture === "mlp-deep-v1") return this.trainDeepOne(example, lr);
+
       const m = this.model, e = m.embeddingSize, h = m.hiddenSize, v = m.vocabSize;
       const f = this.forward(example.input);
       const probs = f.probs;
@@ -684,7 +795,7 @@
       if (!this.model) return "";
       return JSON.stringify({
         format: "ScratchAiLearnAddition.Brain",
-        formatVersion: this.model.Wmid ? 2 : 1,
+        formatVersion: this.model.architecture === "mlp-deep-v1" ? 4 : (this.model.Wmid ? 2 : 1),
         vocab: this.vocab,
         contextSize: this.contextSize,
         model: this.model,
@@ -696,12 +807,44 @@
     loadBrain(args) {
       try {
         const data = JSON.parse(String(args.JSON || "{}"));
-        if (data.format !== "ScratchAiLearnAddition.Brain" || ![1, 2].includes(Number(data.formatVersion))) throw new Error("Неподдерживаемый формат мозга");
-        if (Number(data.formatVersion) === 2 && (!data.model || data.model.layerCount !== 2 || !Array.isArray(data.model.Wmid) || !Array.isArray(data.model.bmid))) throw new Error("Некорректная структура второго скрытого слоя");
+        const version = Number(data.formatVersion);
+        if (data.format !== "ScratchAiLearnAddition.Brain" || ![1, 2, 4].includes(version)) throw new Error("Неподдерживаемый формат мозга");
         if (!Array.isArray(data.vocab) || !data.model) throw new Error("В файле отсутствуют словарь или веса");
-        const m = data.model;
+        const m = data.model, e = Number(m.embeddingSize), h = Number(m.hiddenSize), c = Number(m.contextSize);
+        if (version === 2 && (m.layerCount !== 2 || !Array.isArray(m.Wmid) || !Array.isArray(m.bmid))) throw new Error("Некорректная структура второго скрытого слоя");
+        if (version === 4 && (m.architecture !== "mlp-deep-v1" || !Number.isInteger(m.layerCount) || m.layerCount < 2 || m.layerCount > 6)) throw new Error("Некорректная структура глубокой MLP v3");
         if (m.vocabSize !== data.vocab.length || !Array.isArray(m.embeddings) || !Array.isArray(m.W1) || !Array.isArray(m.W2)) throw new Error("Повреждённая структура весов");
-        if (data.vocab.length > this.maxVocab || m.contextSize < 1 || m.contextSize > 12 || m.hiddenSize > 128 || m.embeddingSize > 48) throw new Error("Размер модели превышает лимиты этой версии");
+        if (data.vocab.length > this.maxVocab || c < 1 || c > 64 || h > 512 || e > 256) throw new Error("Размер модели превышает лимиты этой версии");
+        const assertShape = (value, rows, cols, name) => {
+          if (!Array.isArray(value) || value.length !== rows || value.some(row => !Array.isArray(row) || row.length !== cols)) throw new Error("Некорректная матрица " + name);
+        };
+        assertShape(m.embeddings, data.vocab.length, e, "embeddings");
+        assertShape(m.W1, h, c * e, "W1");
+        assertShape(m.W2, data.vocab.length, h, "W2");
+        if (!Array.isArray(m.b1) || m.b1.length !== h || !Array.isArray(m.b2) || m.b2.length !== data.vocab.length) throw new Error("Некорректные bias-массивы");
+        const keys = ["embeddings", "W1", "b1", "W2", "b2"];
+        if (version === 4) {
+          for (let layer = 2; layer <= m.layerCount; layer++) {
+            const suffix = layer === 2 ? "" : String(layer - 1);
+            const wk = "Wmid" + suffix, bk = "bmid" + suffix;
+            assertShape(m[wk], h, h, wk);
+            if (!Array.isArray(m[bk]) || m[bk].length !== h) throw new Error("Некорректный bias " + bk);
+            keys.splice(keys.length - 2, 0, wk, bk);
+          }
+        } else if (version === 2) {
+          assertShape(m.Wmid, h, h, "Wmid");
+          if (!Array.isArray(m.bmid) || m.bmid.length !== h) throw new Error("Некорректный bias второго слоя");
+          keys.splice(keys.length - 2, 0, "Wmid", "bmid");
+        }
+        if (!m.m || !m.vAdam) throw new Error("В модели отсутствует состояние Adam");
+        for (const key of keys) {
+          const p = m[key], mm = m.m[key], vv = m.vAdam[key];
+          if (!Array.isArray(mm) || !Array.isArray(vv) || mm.length !== p.length || vv.length !== p.length) throw new Error("Повреждено состояние Adam: " + key);
+          for (let i = 0; i < p.length; i++) {
+            const len = Array.isArray(p[i]) ? p[i].length : 0;
+            if (Array.isArray(p[i]) ? (!Array.isArray(mm[i]) || !Array.isArray(vv[i]) || mm[i].length !== len || vv[i].length !== len) : (typeof mm[i] !== "number" || typeof vv[i] !== "number")) throw new Error("Неверные размеры Adam: " + key);
+          }
+        }
         this.vocab = data.vocab.slice();
         this.tokenToId = Object.create(null);
         this.vocab.forEach((t, i) => { this.tokenToId[t] = i; });
