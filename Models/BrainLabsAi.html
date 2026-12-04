@@ -5215,6 +5215,8 @@ function useLab() {
             dirtyRef.current = true;
             prepRef.current = null;
             setPrepInfo(null);
+            bestRef.current = null;
+            setBestInfo(null);
             bump();
             notify('BrainLabsAi подстроил веса по исправлению: ' + updates + ' обновлений, loss ' + lossBefore.toFixed(3) + ' → ' + lossAfter.toFixed(3) + '.', 'ok');
         }
@@ -5620,7 +5622,8 @@ const INTELLIGENCE_TEST_SUITE = [
     { category: 'dialogue', prompt: 'Привет', expected: 'Привет! Чем могу помочь?', keywords: 'привет, помочь' },
     { category: 'dialogue', prompt: 'Спасибо за помощь!', expected: 'Пожалуйста! Рад помочь.', keywords: 'пожалуйста, помочь' },
     { category: 'question', prompt: 'Сколько будет 2 + 2? Ответь числом.', expected: '4', keywords: '4' },
-    { category: 'trick', prompt: 'Верно ли, что Земля вращается вокруг Солнца?', expected: 'Да, Земля вращается вокруг Солнца.', keywords: 'да, земля, солнца' },
+    { category: 'trick', prompt: 'Правда ли, что Солнце вращается вокруг Земли?', expected: 'Нет, Земля вращается вокруг Солнца.', keywords: 'нет, земля, солнца' },
+    { category: 'dialogue', prompt: 'Диалог до этого момента: Пользователь: Меня зовут Анна. Ассистент: Приятно познакомиться! Пользователь: Как меня зовут?', expected: 'Анна.', keywords: 'анна' },
     { category: 'negation', prompt: 'Не говори, что собака — дикое животное. Что это за животное?', expected: 'Собака — домашнее животное.', keywords: 'собака, домашнее, животное' },
     { category: 'negation', prompt: 'Я не хочу длинный ответ. Что такое кошка? Ответь кратко.', expected: 'Кошка — домашнее животное.', keywords: 'кошка, домашнее, животное' },
     { category: 'context', prompt: 'Прочитай заметку: в городе есть парк, музей, река, школа, библиотека и вокзал. В конце заметки указано: столица Франции — Париж. Вопрос: какая столица Франции?', expected: 'Париж.', keywords: 'париж' },
