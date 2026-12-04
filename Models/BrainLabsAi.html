@@ -2566,10 +2566,10 @@ exports.scoreAnswer = scoreAnswer;
 exports.runCases = runCases;
 exports.FORMAT = 'ScratchAiLearnAddition.Brain';
 exports.MAX_VOCAB = 1200;
-exports.MAX_HIDDEN = 128;
-exports.MAX_EMBED = 48;
-exports.MAX_CTX = 32;
-exports.MAX_PARAMS = 330000;
+exports.MAX_HIDDEN = 512;
+exports.MAX_EMBED = 256;
+exports.MAX_CTX = 64;
+exports.MAX_PARAMS = 3000000;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 exports.clamp = clamp;
 let idCounter = 0;
@@ -2738,12 +2738,13 @@ function assertShape(value, rows, cols, name) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function validateBrain(data) {
     const formatVersion = Number(data?.formatVersion);
-    if (!data || data.format !== exports.FORMAT || ![1, 2, 3].includes(formatVersion))
-        throw new Error('Нужен JSON формата ScratchAiLearnAddition.Brain, версия 1, 2 или 3');
+    if (!data || data.format !== exports.FORMAT || ![1, 2, 3, 4].includes(formatVersion))
+        throw new Error('Нужен JSON формата ScratchAiLearnAddition.Brain, версия 1, 2, 3 или 4');
     if (!Array.isArray(data.vocab) || !data.model)
         throw new Error('В файле нет словаря или модели');
     const m = data.model, v = data.vocab.length, e = Number(m.embeddingSize), h = Number(m.hiddenSize), c = Number(m.contextSize);
-    if (!v || m.vocabSize !== v || !Number.isInteger(e) || !Number.isInteger(h) || !Number.isInteger(c) || c < 1 || c > (formatVersion === 3 ? exports.MAX_CTX : 12) || e < 1 || h < 1)
+    const maxContext = formatVersion >= 3 ? exports.MAX_CTX : 12;
+    if (!v || m.vocabSize !== v || !Number.isInteger(e) || !Number.isInteger(h) || !Number.isInteger(c) || c < 1 || c > maxContext || e < 1 || h < 1)
         throw new Error('Некорректные размеры модели');
     assertShape(m.embeddings, v, e, 'embeddings');
     if (formatVersion === 3) {
@@ -2757,7 +2758,21 @@ function validateBrain(data) {
         for (const [key, size] of [['bff1', h], ['bff2', e], ['bout', v]]) {
             if (!Array.isArray(m[key]) || m[key].length !== size) throw new Error('Некорректный вектор: ' + key);
         }
+    } else if (formatVersion === 4) {
+        if (m.architecture !== 'mlp-deep-v1' || !Number.isInteger(m.layerCount) || m.layerCount < 2 || m.layerCount > 6)
+            throw new Error('Неизвестная архитектура или глубина MLP v3');
+        assertShape(m.W1, h, c * e, 'W1');
+        if (!Array.isArray(m.b1) || m.b1.length !== h) throw new Error('Некорректный bias первого слоя');
+        for (let layer = 2; layer <= m.layerCount; layer++) {
+            const suffix = layer === 2 ? '' : String(layer - 1);
+            const wk = 'Wmid' + suffix, bk = 'bmid' + suffix;
+            assertShape(m[wk], h, h, wk);
+            if (!Array.isArray(m[bk]) || m[bk].length !== h) throw new Error('Некорректный bias: ' + bk);
+        }
+        assertShape(m.W2, v, h, 'W2');
+        if (!Array.isArray(m.b2) || m.b2.length !== v) throw new Error('Некорректный bias выхода');
     } else {
+        if (c > 12) throw new Error('Старые MLP v1/v2 поддерживают контекст до 12 токенов');
         assertShape(m.W1, h, c * e, 'W1');
         assertShape(m.W2, v, h, 'W2');
         if (!Array.isArray(m.b1) || m.b1.length !== h || !Array.isArray(m.b2) || m.b2.length !== v)
@@ -2785,7 +2800,7 @@ function validateBrain(data) {
         }
     }
     if (v > exports.MAX_VOCAB || h > exports.MAX_HIDDEN || e > exports.MAX_EMBED)
-        throw new Error('Эта версия тренера поддерживает словарь до 1200, hidden до 128 и embedding до 48');
+        throw new Error('Размер модели превышает лимиты этой версии: словарь 1200, hidden 512, embedding 256');
     data.training = data.training || { steps: 0, loss: 0, trainLoss: 0, validationLoss: 0, learningRate: 0.001 };
     data.settings = data.settings || { systemPrompt: '' };
     return data;
@@ -2796,6 +2811,20 @@ function paramCount(m, vocab) {
         if (Array.isArray(m.embeddings)) return keys.reduce((sum, key) => sum + (m[key] || []).reduce((n, row) => n + (Array.isArray(row) ? row.length : 1), 0), 0);
         const e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
         return 2 * vocab * e + c * e + 4 * e * e + 2 * e * h + h + e + vocab;
+    }
+    if (m.architecture === 'mlp-deep-v1') {
+        const layers = m.layerCount || 3;
+        const keys = ['embeddings', 'W1', 'b1'];
+        for (let layer = 2; layer <= layers; layer++) {
+            const suffix = layer === 2 ? '' : String(layer - 1);
+            keys.push('Wmid' + suffix, 'bmid' + suffix);
+        }
+        keys.push('W2', 'b2');
+        if (Array.isArray(m.embeddings)) {
+            return keys.reduce((sum, key) => sum + (m[key] || []).reduce((n, row) => n + (Array.isArray(row) ? row.length : 1), 0), 0);
+        }
+        const e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+        return vocab * e + h * c * e + h + Math.max(0, layers - 1) * (h * h + h) + vocab * h + vocab;
     }
     const e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     return vocab * e + h * c * e + h + (m.Wmid ? h * h + h : 0) + vocab * h + vocab;
@@ -2845,13 +2874,14 @@ function createBrain(texts, e, h, c) {
         settings: { systemPrompt: '' },
     };
 }
-function createMlpBrain(texts, e, h, c) {
-    e = (0, exports.clamp)(Math.floor(e) || 16, 4, exports.MAX_EMBED);
-    h = (0, exports.clamp)(Math.floor(h) || 48, 8, exports.MAX_HIDDEN);
-    c = (0, exports.clamp)(Math.floor(c) || 12, 1, 12);
-    const worstCaseParams = paramCount({ embeddingSize: e, hiddenSize: h, contextSize: c, Wmid: true }, exports.MAX_VOCAB);
+function createMlpBrain(texts, e, h, c, layerCount = 3) {
+    e = (0, exports.clamp)(Math.floor(e) || 32, 4, exports.MAX_EMBED);
+    h = (0, exports.clamp)(Math.floor(h) || 192, 8, exports.MAX_HIDDEN);
+    c = (0, exports.clamp)(Math.floor(c) || 24, 1, exports.MAX_CTX);
+    layerCount = (0, exports.clamp)(Math.floor(layerCount) || 3, 2, 6);
+    const worstCaseParams = paramCount({ architecture: 'mlp-deep-v1', layerCount, embeddingSize: e, hiddenSize: h, contextSize: c }, exports.MAX_VOCAB);
     if (worstCaseParams > exports.MAX_PARAMS)
-        throw new Error('Конфигурация MLP превышает безопасный предел в 330 000 параметров');
+        throw new Error('Конфигурация MLP v3 превышает безопасный предел в 3 000 000 параметров');
     const counts = new Map();
     for (const t of texts)
         for (const tok of (0, exports.tokenize)(t))
@@ -2865,21 +2895,26 @@ function createMlpBrain(texts, e, h, c) {
     }
     const v = vocab.length, inputSize = c * e;
     const rnd = (scale) => (Math.random() * 2 - 1) * scale;
+    const matrix = (rows, cols, scale) => Array.from({ length: rows }, () => Array.from({ length: cols }, () => rnd(scale)));
     const base = {
-        embeddings: Array.from({ length: v }, () => Array.from({ length: e }, () => rnd(0.08))),
-        W1: Array.from({ length: h }, () => Array.from({ length: inputSize }, () => rnd(Math.sqrt(2 / inputSize)))),
+        embeddings: matrix(v, e, 0.08),
+        W1: matrix(h, inputSize, Math.sqrt(2 / Math.max(1, inputSize))),
         b1: new Array(h).fill(0),
-        Wmid: Array.from({ length: h }, () => Array.from({ length: h }, () => rnd(Math.sqrt(2 / h)))),
-        bmid: new Array(h).fill(0),
-        W2: Array.from({ length: v }, () => Array.from({ length: h }, () => rnd(Math.sqrt(2 / h)))),
-        b2: new Array(v).fill(0),
     };
+    for (let layer = 2; layer <= layerCount; layer++) {
+        const suffix = layer === 2 ? '' : String(layer - 1);
+        base['Wmid' + suffix] = matrix(h, h, Math.sqrt(2 / h));
+        base['bmid' + suffix] = new Array(h).fill(0);
+    }
+    base.W2 = matrix(v, h, Math.sqrt(2 / h));
+    base.b2 = new Array(v).fill(0);
     const model = {
-        version: 2, layerCount: 2, contextSize: c, embeddingSize: e, hiddenSize: h, vocabSize: v,
+        version: 4, architecture: 'mlp-deep-v1', layerCount,
+        contextSize: c, embeddingSize: e, hiddenSize: h, vocabSize: v,
         ...base, m: zerosLike(base), vAdam: zerosLike(base), t: 0,
     };
     return {
-        format: exports.FORMAT, formatVersion: 2, vocab, contextSize: c, model,
+        format: exports.FORMAT, formatVersion: 4, vocab, contextSize: c, model,
         training: { steps: 0, loss: 0, trainLoss: 0, validationLoss: 0, learningRate: 0.001 },
         settings: { systemPrompt: '' },
     };
