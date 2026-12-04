@@ -1376,7 +1376,8 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(1000)
         self.phase_label.setText("ГОТОВО · Brain сохранён")
         self._refresh_all()
-        save_brain(AUTOSAVE_FILE, brain)
+        # train_model already wrote the final checkpoint and autosave before
+        # emitting its completed event; avoid serializing the same large Brain again.
         self.log("Обученная модель загружена в приложение. Brain, Adam state и autosave сохранены.")
 
     def _chat_prompt(self, current: str) -> str:
