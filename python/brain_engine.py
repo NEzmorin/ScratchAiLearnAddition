@@ -645,11 +645,16 @@ class ExampleStream(IterableDataset):
         self.token_to_id = {token: i for i, token in enumerate(vocab)}
         self.context = context
         self.shuffle_buffer = max(256, int(shuffle_buffer))
+        self._iteration = 0
 
     def __iter__(self):
         info = get_worker_info()
         wid, workers = (info.id, info.num_workers) if info else (0, 1)
-        rng = random.Random((torch.initial_seed() + wid * 7919) & 0xFFFFFFFF)
+        # Persistent DataLoader workers keep their torch seed across epochs.
+        # Advance a local epoch counter so each pass gets a fresh deterministic shuffle.
+        iteration = self._iteration
+        self._iteration += 1
+        rng = random.Random((torch.initial_seed() + wid * 7919 + iteration * 104729) & 0xFFFFFFFF)
         paths = [Path(p) for p in self.paths]
         selected: list[tuple[Path, Optional[tuple[int, int]]]] = []
         if workers <= 1:
