@@ -801,30 +801,32 @@ class BrainRuntime:
         x = torch.tensor([row], dtype=torch.long, device=self.device)
         return self.model(x)[0]
 
-    def generate(self, prompt: str, system_prompt: str = "", max_tokens: int = 80, temperature: float = 0.85,
-                 greedy: bool = False, top_k: int = 20, rng: Optional[random.Random] = None) -> str:
+    def generate(self, prompt: str, system_prompt: str = "", max_tokens: int = 80, temperature: float = 0.7,
+                 greedy: bool = False, top_k: int = 20, repetition_penalty: float = 1.15,
+                 rng: Optional[random.Random] = None) -> str:
         rng = rng or random.Random()
         tokens = ["<user>", *tokenize((system_prompt + " " if system_prompt else "") + prompt), "<assistant>"]
         ids = [self.token_to_id.get(token, 1) for token in tokens]
         generated: list[str] = []
         blocked = {self.token_to_id.get(x, -1) for x in ("<pad>", "<unk>", "<user>", "<assistant>")}
         eos = self.token_to_id.get("<eos>", 2)
-        recent: deque[int] = deque(maxlen=24)
+        recent: deque[int] = deque(maxlen=8)
+        temperature = max(0.05, min(3.0, float(temperature or 0.7)))
+        repetition_penalty = max(1.0, min(2.5, float(repetition_penalty or 1.0)))
+        top_k = max(1, min(int(top_k or 20), len(self.vocab)))
         for _ in range(max(1, min(300, int(max_tokens)))):
-            logits = self.logits(ids)
-            logits = logits.clone()
+            scores = self.logits(ids).clone() / temperature
             for token_id in blocked:
-                if 0 <= token_id < logits.numel():
-                    logits[token_id] = -1e9
-            logits[eos] = logits[eos] + 0.15
+                if 0 <= token_id < scores.numel():
+                    scores[token_id] = -1e9
             for token_id in set(recent):
-                if 0 <= token_id < logits.numel():
-                    logits[token_id] -= 0.15
-            if greedy or temperature <= 0:
-                next_id = int(torch.argmax(logits).item())
+                if 0 <= token_id < scores.numel():
+                    scores[token_id] = scores[token_id] * repetition_penalty if scores[token_id] < 0 else scores[token_id] / repetition_penalty
+            if greedy:
+                next_id = int(torch.argmax(scores).item())
             else:
-                values, indices = torch.topk(logits, k=min(top_k, logits.numel()))
-                probs = torch.softmax(values / max(0.05, temperature), dim=0).cpu().tolist()
+                values, indices = torch.topk(scores, k=min(top_k, scores.numel()))
+                probs = torch.softmax(values, dim=0).cpu().tolist()
                 pick = rng.random()
                 acc, index = 0.0, len(probs) - 1
                 for i, prob in enumerate(probs):
@@ -869,10 +871,14 @@ def score_continuation(prompt: str, text: str) -> dict[str, float]:
     return {"score": score, "qualityScore": quality, "relevance": relevance, "contradictions": float(contradictions)}
 
 
-def generate_thinking(runtime: BrainRuntime, prompt: str, system_prompt: str = "", max_tokens: int = 80):
+def generate_thinking(runtime: BrainRuntime, prompt: str, system_prompt: str = "", max_tokens: int = 80,
+                     think_candidates: int = 3, temperature: float = 0.7, top_k: int = 20,
+                     repetition_penalty: float = 1.15):
     concepts = []
-    for seed in range(3):
-        text = runtime.generate(prompt, system_prompt, max_tokens=18, temperature=0.95, rng=random.Random(time.time_ns() + seed))
+    for seed in range(max(2, min(5, int(think_candidates)))):
+        text = runtime.generate(prompt, system_prompt, max_tokens=18, temperature=max(0.85, temperature),
+                                top_k=top_k, repetition_penalty=repetition_penalty,
+                                rng=random.Random(time.time_ns() + seed))
         metrics = score_continuation(prompt, text)
         concepts.append({"text": text, **metrics})
     concepts.sort(key=lambda item: item["score"], reverse=True)
@@ -880,7 +886,10 @@ def generate_thinking(runtime: BrainRuntime, prompt: str, system_prompt: str = "
     conditioned = prompt + ("\nКлючевая мысль: " + selected if selected else "")
     drafts = []
     for seed in range(2):
-        text = runtime.generate(conditioned, system_prompt, max_tokens=max_tokens, temperature=0.78, rng=random.Random(time.time_ns() + 101 + seed))
+        text = runtime.generate(conditioned, system_prompt, max_tokens=max_tokens,
+                                temperature=temperature, top_k=top_k,
+                                repetition_penalty=repetition_penalty,
+                                rng=random.Random(time.time_ns() + 101 + seed))
         drafts.append({"text": text, **score_continuation(prompt, text)})
     drafts.sort(key=lambda item: item["score"], reverse=True)
     return (drafts[0]["text"] if drafts else ""), {
