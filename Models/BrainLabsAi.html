@@ -2545,6 +2545,7 @@ exports.recordText = exports.dialogueWeight = exports.tokenize = exports.uid = e
 exports.validateBrain = validateBrain;
 exports.paramCount = paramCount;
 exports.createBrain = createBrain;
+exports.createTransformerBrain = createTransformerBrain;
 exports.createMlpBrain = createMlpBrain;
 exports.extendVocab = extendVocab;
 exports.normalizeItem = normalizeItem;
@@ -2570,6 +2571,8 @@ exports.MAX_VOCAB = 12000;
 exports.MAX_HIDDEN = 512;
 exports.MAX_EMBED = 256;
 exports.MAX_CTX = 64;
+exports.MAX_HEADS = 8;
+exports.MAX_TRANSFORMER_LAYERS = 4;
 exports.MAX_PARAMS = 3000000;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 exports.clamp = clamp;
@@ -2739,8 +2742,8 @@ function assertShape(value, rows, cols, name) {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function validateBrain(data) {
     const formatVersion = Number(data?.formatVersion);
-    if (!data || data.format !== exports.FORMAT || ![1, 2, 3, 4].includes(formatVersion))
-        throw new Error('Нужен JSON формата ScratchAiLearnAddition.Brain, версия 1, 2, 3 или 4');
+    if (!data || data.format !== exports.FORMAT || ![1, 2, 3, 4, 5].includes(formatVersion))
+        throw new Error('Нужен JSON формата ScratchAiLearnAddition.Brain, версия 1–5');
     if (!Array.isArray(data.vocab) || !data.model)
         throw new Error('В файле нет словаря или модели');
     const m = data.model, v = data.vocab.length, e = Number(m.embeddingSize), h = Number(m.hiddenSize), c = Number(m.contextSize);
@@ -2759,6 +2762,24 @@ function validateBrain(data) {
         for (const [key, size] of [['bff1', h], ['bff2', e], ['bout', v]]) {
             if (!Array.isArray(m[key]) || m[key].length !== size) throw new Error('Некорректный вектор: ' + key);
         }
+    } else if (formatVersion === 5) {
+        if (m.architecture !== 'transformer-mh-v1' || !Number.isInteger(m.heads) || m.heads < 1 || m.heads > exports.MAX_HEADS ||
+            e % m.heads !== 0 || !Number.isInteger(m.layerCount) || m.layerCount < 1 || m.layerCount > exports.MAX_TRANSFORMER_LAYERS)
+            throw new Error('Некорректные параметры multi-head Transformer v4');
+        assertShape(m.positionEmbeddings, c, e, 'positionEmbeddings');
+        for (let layer = 0; layer < m.layerCount; layer++) {
+            for (const prefix of ['Wq', 'Wk', 'Wv', 'Wo']) {
+                const key = prefix + layer;
+                assertShape(m[key], e, e, key);
+            }
+            assertShape(m['Wff1_' + layer], e, h, 'Wff1_' + layer);
+            assertShape(m['Wff2_' + layer], h, e, 'Wff2_' + layer);
+            for (const [key, size] of [['bff1_' + layer, h], ['bff2_' + layer, e]]) {
+                if (!Array.isArray(m[key]) || m[key].length !== size) throw new Error('Некорректный вектор: ' + key);
+            }
+        }
+        assertShape(m.Wout, e, v, 'Wout');
+        if (!Array.isArray(m.bout) || m.bout.length !== v) throw new Error('Некорректный вектор: bout');
     } else if (formatVersion === 4) {
         if (m.architecture !== 'mlp-deep-v1' || !Number.isInteger(m.layerCount) || m.layerCount < 2 || m.layerCount > 6)
             throw new Error('Неизвестная архитектура или глубина MLP v3');
@@ -2812,6 +2833,17 @@ function paramCount(m, vocab) {
         if (Array.isArray(m.embeddings)) return keys.reduce((sum, key) => sum + (m[key] || []).reduce((n, row) => n + (Array.isArray(row) ? row.length : 1), 0), 0);
         const e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
         return 2 * vocab * e + c * e + 4 * e * e + 2 * e * h + h + e + vocab;
+    }
+    if (m.architecture === 'transformer-mh-v1') {
+        const keys = ['embeddings', 'positionEmbeddings'];
+        for (let layer = 0; layer < (m.layerCount || 2); layer++) {
+            for (const prefix of ['Wq', 'Wk', 'Wv', 'Wo']) keys.push(prefix + layer);
+            keys.push('Wff1_' + layer, 'bff1_' + layer, 'Wff2_' + layer, 'bff2_' + layer);
+        }
+        keys.push('Wout', 'bout');
+        if (Array.isArray(m.embeddings)) return keys.reduce((sum, key) => sum + (m[key] || []).reduce((n, row) => n + (Array.isArray(row) ? row.length : 1), 0), 0);
+        const e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize, layers = m.layerCount || 2;
+        return vocab * e + c * e + layers * (4 * e * e + 2 * e * h + h + e) + e * vocab + vocab;
     }
     if (m.architecture === 'mlp-deep-v1') {
         const layers = m.layerCount || 3;
@@ -2875,6 +2907,52 @@ function createBrain(texts, e, h, c) {
         settings: { systemPrompt: '' },
     };
 }
+function createTransformerBrain(texts, e, h, c, heads = 4, layerCount = 2) {
+    e = (0, exports.clamp)(Math.floor(e) || 32, 4, exports.MAX_EMBED);
+    h = (0, exports.clamp)(Math.floor(h) || 128, 8, exports.MAX_HIDDEN);
+    c = (0, exports.clamp)(Math.floor(c) || 24, 4, exports.MAX_CTX);
+    heads = (0, exports.clamp)(Math.floor(heads) || 4, 1, exports.MAX_HEADS);
+    while (heads > 1 && e % heads !== 0) heads--;
+    layerCount = (0, exports.clamp)(Math.floor(layerCount) || 2, 1, exports.MAX_TRANSFORMER_LAYERS);
+    const worstCaseParams = paramCount({ architecture: 'transformer-mh-v1', heads, layerCount, embeddingSize: e, hiddenSize: h, contextSize: c }, exports.MAX_VOCAB);
+    if (worstCaseParams > exports.MAX_PARAMS)
+        throw new Error('Конфигурация Transformer v4 превышает предел в 3 000 000 параметров');
+    const counts = new Map();
+    for (const t of texts) for (const tok of (0, exports.tokenize)(t)) counts.set(tok, (counts.get(tok) || 0) + 1);
+    const vocab = ['<pad>', '<unk>', '<eos>', '<user>', '<assistant>'];
+    const known = new Set(vocab);
+    const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru'));
+    for (const [tok] of sorted) {
+        if (!known.has(tok)) { vocab.push(tok); known.add(tok); }
+        if (vocab.length >= exports.MAX_VOCAB) break;
+    }
+    const v = vocab.length, rnd = (scale) => (Math.random() * 2 - 1) * scale;
+    const matrix = (rows, cols, scale) => Array.from({ length: rows }, () => Array.from({ length: cols }, () => rnd(scale)));
+    const base = {
+        embeddings: matrix(v, e, 0.08),
+        positionEmbeddings: matrix(c, e, 0.02),
+    };
+    for (let layer = 0; layer < layerCount; layer++) {
+        for (const prefix of ['Wq', 'Wk', 'Wv', 'Wo']) base[prefix + layer] = matrix(e, e, Math.sqrt(1 / e));
+        base['Wff1_' + layer] = matrix(e, h, Math.sqrt(2 / e));
+        base['bff1_' + layer] = new Array(h).fill(0);
+        base['Wff2_' + layer] = matrix(h, e, Math.sqrt(2 / h));
+        base['bff2_' + layer] = new Array(e).fill(0);
+    }
+    base.Wout = matrix(e, v, Math.sqrt(2 / e));
+    base.bout = new Array(v).fill(0);
+    const model = {
+        version: 5, architecture: 'transformer-mh-v1', heads, layerCount,
+        contextSize: c, embeddingSize: e, hiddenSize: h, vocabSize: v,
+        ...base, m: zerosLike(base), vAdam: zerosLike(base), t: 0,
+    };
+    return {
+        format: exports.FORMAT, formatVersion: 5, vocab, contextSize: c, model,
+        training: { steps: 0, loss: 0, trainLoss: 0, validationLoss: 0, learningRate: 0.001 },
+        settings: { systemPrompt: '' },
+    };
+}
+
 function createMlpBrain(texts, e, h, c, layerCount = 3) {
     e = (0, exports.clamp)(Math.floor(e) || 32, 4, exports.MAX_EMBED);
     h = (0, exports.clamp)(Math.floor(h) || 192, 8, exports.MAX_HIDDEN);
@@ -2936,7 +3014,7 @@ function extendVocab(brain, texts) {
     const room = Math.max(0, exports.MAX_VOCAB - brain.vocab.length);
     const additions = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru')).slice(0, room);
     const e = m.embeddingSize, h = m.hiddenSize;
-    if (m.architecture === 'transformer-causal-1h-v1') {
+    if (m.architecture === 'transformer-causal-1h-v1' || m.architecture === 'transformer-mh-v1') {
         for (const [tok] of additions) {
             brain.vocab.push(tok);
             m.embeddings.push(Array.from({ length: e }, () => (Math.random() * 2 - 1) * 0.08));
