@@ -1,6 +1,6 @@
 # AI Trainer — Brain Lab
 
-A browser-only continuation trainer for brains exported by the TurboWarp extension in `extensions/ai-trainer.js`.
+A browser-based trainer for local language-model brains, with export/import compatibility for the TurboWarp extension in `extensions/ai-trainer.js`.
 
 ## Open
 
@@ -9,7 +9,7 @@ Open `BrainLabsAi.html` in a modern browser. It has no build step and no externa
 ## Workflow
 
 1. You can import the CSV/TSV/JSON dialogue file **before or after** loading a brain. The file picker and JSON import are available immediately.
-2. Either load a brain JSON exported by the AI Trainer extension (`ScratchAiLearnAddition.Brain`, version 1 or 2), or import dialogs and click **Создать новый мозг с нуля**. The fresh brain initializes a new vocabulary from the imported dialogue corpus and random model weights; it does not reuse NON’S v0.2 weights. New brains default to the faster legacy-compatible two-layer MLP v2 (hard cap 330,000 parameters). The creator also offers an experimental one-head causal Transformer v3. Existing Brain v1/v2 files remain supported.
+2. Either load a compatible brain JSON (`ScratchAiLearnAddition.Brain`, format versions 1, 2, 3 or 4), or import dialogs and click **Создать новый мозг с нуля**. A fresh brain initializes vocabulary from the imported corpus and random weights; it does not reuse NON’S v0.2 weights. New brains default to MLP v3: 2–6 configurable hidden layers, up to 512 neurons per layer, 256-dimensional embeddings and a 64-token context window, with a 3,000,000-parameter cap and vocabulary up to 12,000 tokens. The experimental one-head causal Transformer v3 remains available. Existing MLP v1/v2 and Transformer v3 files remain supported by the browser trainer.
 3. Get dialogue pairs:
    - Recommended starter source: [Tiny-Russian-Dialogs on Hugging Face](https://huggingface.co/datasets/Fmluder/Tiny-Russian-Dialogs). Its card describes 125,000 Russian synthetic `q`/ `a` pairs and marks the dataset CC0-1.0.
    - Open the dataset page, choose **Files and versions**, and download the CSV file.
@@ -84,13 +84,13 @@ Each **Проверить** run stores a local snapshot with architecture, param
 - Dialogue training uses the `<assistant>` marker and predicts assistant-side tokens, matching `prepareDialogs`. The current browser trainer still accepts dialogue pairs, not a separate raw-sentence corpus; a 45% standalone-sentence / 45% Q&A / 10% edge-case mixture needs a prepared, labelled dataset before it can be trained as requested.
 - Validation is split by whole dialogue pairs, not by token examples. Small datasets (<10 pairs) have no held-out validation split.
 - Brain v3 is a small experimental Transformer, not a modern large language model. It currently has one attention head and one attention/FFN block, with a context window capped at 32 tokens. It is still limited by the small vocabulary, model capacity and training corpus, so it cannot guarantee coherent conversation.
-- The browser trainer is CPU-only and multi-worker. The TurboWarp extension's own `train model` block remains a separate sequential training path.
+- The browser trainer supports CPU by default and an optional WebGPU device switch for MLP v3. CPU MLP v3 training accumulates gradients across each mini-batch and applies one Adam update per batch. WebGPU performs the forward/backward and Adam update on the GPU in chunks of up to four examples per update (the cap is constrained by storage-buffer limits); if WebGPU is unavailable, the trainer falls back to CPU. Legacy MLP v1/v2 still use the CPU Web Worker pool. Transformer v3 remains sequential CPU-only. The TurboWarp extension's own `train model` block remains a separate sequential training path.
 - The system prompt is stored in `settings.systemPrompt`. The current model has a very short context window, so the prompt can only influence generation to the extent its tokens fit and exist in the vocabulary.
 - Always keep an untouched backup of the original brain before training.
 
 ## Files
 
-- `BrainLabsAi.html` — standalone CPU trainer and test UI. Brain v1/v2 MLP models use the multi-worker kernel; newly created MLP v2 models use this faster path by default. Brain v3 uses the sequential Transformer trainer. Supports dialogue-balanced sampling, vocabulary expansion, validation checkpoints, top-K sampling and repetition penalty.
+- `BrainLabsAi.html` — standalone browser trainer and chat UI. New brains default to the deep MLP v3 (Brain format v4); MLP v1/v2 retain the legacy CPU Web Worker path; Transformer v3 is still a sequential CPU experiment. MLP v3 supports accumulated mini-batches, CPU/WebGPU device selection, vocabulary expansion, validation checkpoints, top-K sampling and repetition penalty.
 - `nons-mini.js` — separate greeting-response prototype; it is not the neural brain.
 
 
@@ -103,11 +103,24 @@ This is an inspectable first-stage heuristic layer, **not a trained neural class
 
 ## Transformer Brain v3 (experimental)
 
-**Transformer Brain v3** is an optional experimental architecture in the create-brain panel. It is a compact decoder-style network with one causal self-attention head, learned positional embeddings, residual connections, a tanh feed-forward block and a next-token output head. The default new-brain choice is the two-layer MLP v2. For each prediction the query at the final context position attends only to non-padding tokens in the preceding context. This is a deliberately small first Transformer step, not a modern multi-layer/multi-head LLM. The default context for newly initialized settings is 24 tokens (maximum 32); embedding and feed-forward sizes remain adjustable.
+**Transformer Brain v3** is an optional experimental architecture in the create-brain panel. It is a compact decoder-style network with one causal self-attention head, learned positional embeddings, residual connections, a tanh feed-forward block and a next-token output head. The default new-brain choice is now MLP v3. For each prediction the query at the final context position attends only to non-padding tokens in the preceding context. This remains a deliberately small one-layer, one-head Transformer experiment, not a multi-layer/multi-head model. Context is adjustable up to 64 tokens; embedding and feed-forward sizes remain adjustable.
 
-Brain v3 has its own JSON format version and Adam state. Existing Brain v1/v2 files remain loadable and keep their original MLP forward/training paths. Vocabulary expansion initializes new token embeddings and output-head weights for every architecture. Brain v3 currently uses the sequential CPU trainer with cooperative browser yields; the existing Web Worker kernel remains for v1/v2 only. The worker-count setting does not parallelize v3 yet.
+Transformer Brain v3 uses JSON format version 3 and keeps its own Adam state. MLP v3 uses format version 4 and stores a configurable stack of 2–6 tanh hidden layers. Existing Brain v1/v2 files remain loadable and keep their original MLP forward/training paths. Vocabulary expansion initializes new token embeddings and output-head weights for every architecture. The Worker kernel remains for legacy MLP v1/v2; MLP v3 uses CPU mini-batch gradient accumulation or WebGPU mini-batch execution. Transformer v3 still uses sequential CPU training and is not accelerated by WebGPU.
 
-Transformer v3 has not yet been ported to the TurboWarp/Scratch extension. It can be created, trained, evaluated, generated from and exported as Brain v3 JSON by the browser trainer. Runtime compatibility and the future Scratch 3.0 port are separate tasks; do not load Brain v3 into the extension until that work is completed.
+The TurboWarp extension supports MLP v1, v2 and the new MLP v3 (Brain format v4), including generation, continued training and export. Transformer Brain v3 is still not supported by the extension. Runtime compatibility and a future Scratch 3.0 port remain separate tasks; do not load Transformer Brain v3 into the extension.
 
 
-The parameter estimate switches to the selected architecture. New MLP v2 creation has a hard cap of 330,000 parameters; with the current maximum supported MLP dimensions (vocabulary 1,200, embedding 48, hidden 128, context 12), the estimated maximum is 302,768. Transformer v3 retains its separate size limits. This cap is a resource guard, not a guarantee of training quality or speed.
+The parameter estimate switches to the selected architecture. New MLP v3 creation has a 3,000,000-parameter cap. The supported MLP v3 limits are vocabulary 12,000, embedding 256, hidden 512, context 64 and 2–6 hidden layers; not every combination fits under the parameter cap. Transformer v3 retains its own one-head/one-block structure, but its maximum context is 64. Parameter limits are resource guards, not guarantees of training quality or speed.
+
+
+## MLP Brain v3 and device modes
+
+MLP v3 is the default new model. It uses a configurable stack of 2–6 tanh hidden layers between the token embeddings and next-token softmax output. The defaults are 32-dimensional embeddings, 192 neurons per hidden layer, three hidden layers and a 24-token context. The creation UI allows larger values up to embedding 256, hidden 512 and context 64, subject to the 3,000,000-parameter cap. New models are saved as Brain format v4; the extension can load and continue training this format.
+
+CPU is the default training device. MLP v3 CPU training accumulates gradients over the current batch and performs one Adam update for that batch. The **Устройство** switch can select WebGPU for MLP v3. WebGPU executes the forward pass, backpropagation and Adam update in compute shaders, with an effective GPU micro-batch of up to four examples per update to stay within storage-buffer limits. If WebGPU is unavailable or fails at runtime, the trainer falls back to CPU. GPU execution has not been verified on every browser/adapter; actual speed depends on the user's hardware, and a GPU is not guaranteed to be faster for small models.
+
+Transformer v3 is not yet multi-head or multi-layer: it remains one causal attention head and one feed-forward block, and currently uses sequential CPU training. The configurable multi-head/multi-layer Transformer work is still pending.
+
+## Thinking-mode candidate selection
+
+The Chat tab's **Размышление** mode now selects an existing concept directly when its heuristic quality score reaches 90%, rather than generating new final drafts. When no concept reaches 70%, it generates additional candidate rounds (up to the configured internal cap) and does not create a final answer from below-threshold candidates. Final drafts below 70% are rejected in favor of the best qualifying concept. These percentages are heuristic relevance/completeness/directness scores, not verified semantic accuracy or factual correctness.
