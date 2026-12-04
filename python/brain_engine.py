@@ -940,8 +940,18 @@ def run_cases(runtime: BrainRuntime, cases: list[dict[str, Any]], threshold: flo
 
 
 def _optimizer_for(brain: dict[str, Any], model: TorchBrainModel, device: torch.device, lr: float):
-    opt = torch.optim.Adam(model.parameters(), lr=lr, betas=(0.9, 0.999), eps=1e-8,
-                           foreach=device.type in {"cpu", "cuda"})
+    # Fused Adam batches optimizer work into fewer CUDA kernel launches. Fall back
+    # to foreach/standard Adam on older or unsupported PyTorch builds.
+    if device.type == "cuda":
+        try:
+            opt = torch.optim.Adam(model.parameters(), lr=lr, betas=(0.9, 0.999),
+                                   eps=1e-8, fused=True)
+        except (TypeError, RuntimeError):
+            opt = torch.optim.Adam(model.parameters(), lr=lr, betas=(0.9, 0.999),
+                                   eps=1e-8, foreach=True)
+    else:
+        opt = torch.optim.Adam(model.parameters(), lr=lr, betas=(0.9, 0.999),
+                               eps=1e-8, foreach=device.type == "cpu")
     load_adam_state(brain["model"], model, opt, device)
     return opt
 
@@ -1009,7 +1019,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                    "num_workers": workers, "pin_memory": device.type == "cuda", "drop_last": False,
                    "collate_fn": collate_examples}
     if workers:
-        loader_args.update({"persistent_workers": True, "prefetch_factor": 2})
+        loader_args.update({"persistent_workers": True, "prefetch_factor": 4})
     loader = DataLoader(**loader_args)
 
     time_budget = max(0.1, float(config.get("minutes", 20)) * 60)
