@@ -1,0 +1,1168 @@
+#!/usr/bin/env python3
+"""Shared Brain Lab engine: Brain v1-v5, streaming datasets, PyTorch training and decoding."""
+from __future__ import annotations
+
+import csv
+import copy
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import time
+import unicodedata
+from collections import Counter, deque
+from pathlib import Path
+from typing import Any, Callable, Iterable, Iterator, Optional
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+from torch.utils.data import DataLoader, IterableDataset, get_worker_info
+
+try:
+    import ijson
+except ImportError:
+    ijson = None
+
+FORMAT = "ScratchAiLearnAddition.Brain"
+SPECIAL = ["<pad>", "<unk>", "<eos>", "<user>", "<assistant>"]
+MAX_VOCAB = 12000
+MAX_PARAMS = 3_000_000
+SUPPORTED = {".jsonl", ".ndjson", ".json", ".csv", ".tsv", ".txt"}
+TOKEN_RE = re.compile(r"<user>|<assistant>|[a-zа-яё0-9]+|[^\s\w]|_", re.IGNORECASE | re.UNICODE)
+TEXT_HEADERS = {"text", "sentence", "content", "body", "joke", "jokes", "joke_text", "text_ru", "anecdote", "anekdot", "story", "quote", "текст", "анекдот", "шутка", "шутки", "содержание"}
+QUESTION_HEADERS = {"q", "question", "user", "prompt", "input", "instruction", "вопрос"}
+ANSWER_HEADERS = {"a", "answer", "assistant", "response", "output", "completion", "ответ"}
+
+
+def tokenize(text: Any) -> list[str]:
+    return TOKEN_RE.findall(str(text or "").lower())
+
+
+def detokenize(tokens: Iterable[str]) -> str:
+    out = ""
+    no_space_before = set(".,!?;:%)]}»…")
+    no_space_after = set("([{«")
+    for token in tokens:
+        if not token:
+            continue
+        if not out:
+            out = token
+        elif token[0] in no_space_before or out[-1] in no_space_after:
+            out += token
+        else:
+            out += " " + token
+    return out.strip()
+
+
+def dialogue_weight(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(number) or number <= 0:
+        return 1.0
+    return max(0.25, min(5.0, number))
+
+
+def normalize_record(item: Any) -> Optional[dict[str, Any]]:
+    if isinstance(item, str):
+        item = {"type": "text", "text": item}
+    if not isinstance(item, dict):
+        return None
+    relevance = item.get("relevance", item.get("is_relevant", item.get("relevant")))
+    if relevance is not None and not (isinstance(relevance, str) and not relevance.strip()):
+        try:
+            if float(relevance) <= 0:
+                return None
+        except (TypeError, ValueError):
+            if relevance is False:
+                return None
+
+    raw_type = str(item.get("type", item.get("kind", "")) or "").strip().lower()
+    category = str(item.get("category", raw_type) or "").strip().lower()
+    weight = dialogue_weight(item.get("weight", item.get("priority", item.get("importance", 1))))
+    text = item.get("text") if isinstance(item.get("text"), str) else item.get("sentence")
+    text = text.strip() if isinstance(text, str) else ""
+    has_pair = any(item.get(k) for k in ("user", "prompt", "input", "q", "question"))
+    if (raw_type in {"text", "sentence", "fact", "plain"} or (text and not has_pair)) and text:
+        return {"type": "text", "text": text[:10000], "weight": weight, "category": "text"}
+
+    user = next((item.get(k) for k in ("user", "prompt", "input", "q", "question") if isinstance(item.get(k), str)), None)
+    assistant = next((item.get(k) for k in ("assistant", "response", "output", "a", "answer") if isinstance(item.get(k), str)), None)
+    if not user or not assistant or not user.strip() or not assistant.strip():
+        return None
+    user, assistant = user.strip()[:10000], assistant.strip()[:10000]
+    kind = "edge" if raw_type == "edge" or category in {"edge", "insult", "profanity", "provocation"} else "qa"
+    return {"type": kind, "user": user, "assistant": assistant, "weight": weight, "category": category or kind}
+
+
+def record_text(record: dict[str, Any]) -> str:
+    return record.get("text", "") if record["type"] == "text" else record.get("user", "") + " " + record.get("assistant", "")
+
+
+def record_tokens(record: dict[str, Any]) -> list[str]:
+    if record["type"] == "text":
+        return ["<assistant>", *tokenize(record["text"]), "<eos>"]
+    return ["<user>", *tokenize(record["user"]), "<assistant>", *tokenize(record["assistant"]), "<eos>"]
+
+
+def validation_record(record: dict[str, Any]) -> bool:
+    body = record.get("text", "") if record["type"] == "text" else record.get("user", "") + "\u241f" + record.get("assistant", "")
+    source = unicodedata.normalize("NFKC", record.get("type", "qa") + "\0" + body).strip().lower()
+    encoded = source.encode("utf-16-le", errors="surrogatepass")
+    value = 2166136261
+    for offset in range(0, len(encoded), 2):
+        unit = encoded[offset] | (encoded[offset + 1] << 8)
+        value = ((value ^ unit) * 16777619) & 0xFFFFFFFF
+    return value % 100 < 10
+
+
+def make_examples(record: dict[str, Any], token_to_id: dict[str, int], context: int):
+    tokens = record_tokens(record)
+    ids = [token_to_id.get(token, 1) for token in tokens]
+    assistant_id = token_to_id["<assistant>"]
+    start = len(ids) - 1 - ids[::-1].index(assistant_id) + 1
+    weight = float(record.get("weight", 1.0))
+    for target_pos in range(start, len(ids)):
+        row = ids[max(0, target_pos - context):target_pos]
+        row = [0] * (context - len(row)) + row
+        yield row, ids[target_pos], weight
+
+
+def _json_items(path: Path) -> Iterator[Any]:
+    if ijson is None:
+        with path.open("r", encoding="utf-8-sig") as stream:
+            data = json.load(stream)
+        if isinstance(data, list):
+            yield from data
+        elif isinstance(data, dict):
+            items = data.get("records", data.get("dialogs"))
+            if isinstance(items, list):
+                yield from items
+            else:
+                raise ValueError(f"{path.name}: ожидался массив или поле records/dialogs. Установи ijson для больших JSON.")
+        else:
+            raise ValueError(f"{path.name}: неподдерживаемая JSON-структура")
+        return
+
+    prefix = None
+    with path.open("rb") as stream:
+        for item_prefix, event, _ in ijson.parse(stream):
+            if event == "start_array" and item_prefix in ("", "records", "dialogs"):
+                prefix = "item" if item_prefix == "" else item_prefix + ".item"
+                break
+    if prefix is None:
+        raise ValueError(f"{path.name}: ожидается массив или поле records/dialogs")
+    with path.open("rb") as stream:
+        yield from ijson.items(stream, prefix)
+
+
+def _csv_records(path: Path) -> Iterator[Any]:
+    delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        sample = stream.read(8192)
+        stream.seek(0)
+        if path.suffix.lower() == ".csv":
+            try:
+                delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t").delimiter
+            except csv.Error:
+                pass
+        reader = csv.DictReader(stream, delimiter=delimiter)
+        for row in reader:
+            norm = {str(k or "").strip().lower().lstrip("\ufeff"): v for k, v in row.items() if k}
+            text_key = next((k for k in norm if k in TEXT_HEADERS), None)
+            q_key = next((k for k in norm if k in QUESTION_HEADERS), None)
+            a_key = next((k for k in norm if k in ANSWER_HEADERS), None)
+            if text_key:
+                yield {"type": norm.get("type", "text"), "text": norm.get(text_key), "category": norm.get("category", "text"), "weight": norm.get("weight", norm.get("priority", 1)), "relevance": norm.get("relevance")}
+            elif q_key and a_key:
+                yield {"type": norm.get("type", "qa"), "user": norm.get(q_key), "assistant": norm.get(a_key), "category": norm.get("category", "qa"), "weight": norm.get("weight", norm.get("priority", 1)), "relevance": norm.get("relevance")}
+            else:
+                values = [str(v).strip() for v in norm.values() if v and str(v).strip()]
+                if values:
+                    yield {"type": "text", "text": max(values, key=len)}
+
+
+def iter_records(path: Path, byte_range: Optional[tuple[int, int]] = None) -> Iterator[dict[str, Any]]:
+    suffix = path.suffix.lower()
+    if suffix in {".jsonl", ".ndjson", ".txt"}:
+        size = path.stat().st_size
+        start, end = byte_range or (0, size)
+        with path.open("rb") as stream:
+            if start > 0:
+                stream.seek(start - 1)
+                if stream.read(1) != b"\n":
+                    stream.readline()
+            else:
+                stream.seek(0)
+            while stream.tell() < end:
+                raw = stream.readline()
+                if not raw:
+                    break
+                if suffix == ".txt":
+                    candidate = {"type": "text", "text": raw.decode("utf-8", errors="replace").strip("\r\n\ufeff ")}
+                else:
+                    if not raw.strip():
+                        continue
+                    try:
+                        candidate = json.loads(raw.decode("utf-8-sig"))
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        continue
+                record = normalize_record(candidate)
+                if record:
+                    yield record
+        return
+    if suffix in {".csv", ".tsv"}:
+        for candidate in _csv_records(path):
+            record = normalize_record(candidate)
+            if record:
+                yield record
+        return
+    if suffix == ".json":
+        for candidate in _json_items(path):
+            record = normalize_record(candidate)
+            if record:
+                yield record
+        return
+    raise ValueError(f"Неподдерживаемый формат: {path.name}")
+
+
+def collect_dataset_paths(value: Path) -> list[Path]:
+    if value.is_file():
+        if value.suffix.lower() not in SUPPORTED:
+            raise ValueError(f"Формат {value.suffix} не поддерживается")
+        return [value]
+    if not value.is_dir():
+        raise FileNotFoundError(f"Не найдена папка или файл: {value}")
+    paths = sorted(path for path in value.rglob("*") if path.is_file() and path.suffix.lower() in SUPPORTED)
+    if not paths:
+        raise ValueError("В папке не найдены CSV, TSV, TXT, JSONL, NDJSON или JSON файлы")
+    if len(paths) > 1000:
+        raise ValueError("Поддерживается максимум 1000 файлов датасета")
+    return paths
+
+
+def scan_dataset(paths: list[Path], memory_records: list[dict[str, Any]], brain: dict[str, Any], max_validation_examples: int = 4096):
+    token_to_id = {token: i for i, token in enumerate(brain["vocab"])}
+    context = int(brain["model"]["contextSize"])
+    stats = {"records": 0, "train_records": 0, "validation_records": 0, "train_examples": 0, "validation_examples": 0,
+             "tokens": 0, "unknown": 0, "malformed_lines": 0, "relevance_filtered": 0,
+             "invalid_records": 0, "types": Counter(), "token_counts": Counter()}
+    validation_sample: list[tuple[list[int], int, float]] = []
+    rng = random.Random(0x51A7C0DE)
+
+    def consume(record: dict[str, Any]):
+        stats["records"] += 1
+        stats["types"][record["type"]] += 1
+        tokens = record_tokens(record)
+        validation = validation_record(record)
+        if validation:
+            stats["validation_records"] += 1
+            for example in make_examples(record, token_to_id, context):
+                stats["validation_examples"] += 1
+                if len(validation_sample) < max_validation_examples:
+                    validation_sample.append(example)
+                else:
+                    pick = rng.randrange(stats["validation_examples"])
+                    if pick < max_validation_examples:
+                        validation_sample[pick] = example
+        else:
+            stats["train_records"] += 1
+            stats["tokens"] += len(tokens)
+            for token in tokens:
+                stats["token_counts"][token] += 1
+                if token not in token_to_id:
+                    stats["unknown"] += 1
+            stats["train_examples"] += max(0, len(tokens) - (len(tokens) - 1 - tokens[::-1].index("<assistant>") + 1))
+
+    for record in memory_records:
+        consume(record)
+    for path in paths:
+        print(f"[scan] {path.name}", flush=True)
+        if path.suffix.lower() in {".jsonl", ".ndjson"}:
+            with path.open("r", encoding="utf-8-sig", errors="replace") as stream:
+                for line in stream:
+                    if not line.strip():
+                        continue
+                    try:
+                        raw = json.loads(line)
+                    except json.JSONDecodeError:
+                        stats["malformed_lines"] += 1
+                        continue
+                    record = normalize_record(raw)
+                    if record is None:
+                        if isinstance(raw, dict) and raw.get("relevance") is not None:
+                            try:
+                                if float(raw.get("relevance")) <= 0:
+                                    stats["relevance_filtered"] += 1
+                                    continue
+                            except (TypeError, ValueError):
+                                pass
+                        stats["invalid_records"] += 1
+                        continue
+                    consume(record)
+        else:
+            for record in iter_records(path):
+                consume(record)
+    if stats["train_records"] == 0:
+        raise ValueError("После разбиения train/validation не осталось обучающих записей")
+    if stats["train_examples"] == 0:
+        raise ValueError("Не получено ни одного train-примера")
+    return stats, validation_sample
+
+
+def parameter_keys(model_data: dict[str, Any]) -> list[str]:
+    architecture = model_data.get("architecture")
+    if architecture == "transformer-mh-v1":
+        keys = ["embeddings", "positionEmbeddings"]
+        for layer in range(int(model_data["layerCount"])):
+            s = str(layer)
+            keys += ["Wq" + s, "Wk" + s, "Wv" + s, "Wo" + s, "Wff1_" + s, "bff1_" + s, "Wff2_" + s, "bff2_" + s]
+        return keys + ["Wout", "bout"]
+    if architecture == "transformer-causal-1h-v1":
+        return ["embeddings", "positionEmbeddings", "Wq", "Wk", "Wv", "Wo", "Wff1", "bff1", "Wff2", "bff2", "Wout", "bout"]
+    if architecture == "mlp-deep-v1":
+        keys = ["embeddings", "W1", "b1"]
+        for layer in range(2, int(model_data["layerCount"]) + 1):
+            suffix = "" if layer == 2 else str(layer - 1)
+            keys += ["Wmid" + suffix, "bmid" + suffix]
+        return keys + ["W2", "b2"]
+    keys = ["embeddings", "W1", "b1"]
+    if "Wmid" in model_data:
+        keys += ["Wmid", "bmid"]
+    return keys + ["W2", "b2"]
+
+
+class TorchBrainModel(nn.Module):
+    def __init__(self, model_data: dict[str, Any], device: torch.device):
+        super().__init__()
+        self.architecture = model_data["architecture"]
+        self.heads = int(model_data.get("heads", 1))
+        self.layers = int(model_data.get("layerCount", 1))
+        self.context = int(model_data["contextSize"])
+        self.embedding = int(model_data["embeddingSize"])
+        self.hidden = int(model_data["hiddenSize"])
+        self.vocab = int(model_data["vocabSize"])
+        self.head_dim = self.embedding // self.heads if self.heads else self.embedding
+        self.keys = parameter_keys(model_data)
+        self.params = nn.ParameterDict({
+            key: nn.Parameter(torch.as_tensor(model_data[key], dtype=torch.float32, device=device))
+            for key in self.keys
+        })
+
+    def forward(self, token_ids: torch.Tensor) -> torch.Tensor:
+        p = self.params
+        b, c = token_ids.shape
+        x = F.embedding(token_ids, p["embeddings"])
+        if self.architecture in {"mlp-deep-v1", "mlp-v1", "mlp-v2", "mlp-legacy"} or "W1" in self.keys:
+            hidden = x.reshape(b, -1)
+            for layer in range(self.layers if self.architecture == "mlp-deep-v1" else (2 if "Wmid" in self.keys else 1)):
+                if layer == 0:
+                    w, bias = p["W1"], p["b1"]
+                else:
+                    suffix = "" if layer == 1 and self.architecture != "mlp-deep-v1" else ("" if layer == 1 else str(layer))
+                    w, bias = p["Wmid" + suffix], p["bmid" + suffix]
+                hidden = torch.tanh(F.linear(hidden, w, bias))
+            return F.linear(hidden, p["W2"], p["b2"])
+
+        x = x + p["positionEmbeddings"].unsqueeze(0)
+        active = token_ids.ne(0)
+        no_active = ~active.any(dim=1)
+        if no_active.any():
+            active = active.clone()
+            active[no_active, -1] = True
+        query = x[:, -1, :]
+        if self.architecture == "transformer-causal-1h-v1":
+            q = query @ p["Wq"]
+            k = x @ p["Wk"]
+            v = x @ p["Wv"]
+            scores = torch.einsum("be,bce->bc", q, k) / math.sqrt(self.embedding)
+            scores = scores.masked_fill(~active, torch.finfo(scores.dtype).min)
+            att = torch.softmax(scores, dim=-1)
+            context = torch.einsum("bc,bce->be", att, v)
+            att_out = context @ p["Wo"]
+            hidden = torch.tanh(query + att_out)
+            ff1 = torch.tanh(hidden @ p["Wff1"] + p["bff1"])
+            ff2 = ff1 @ p["Wff2"] + p["bff2"]
+            final = torch.tanh(hidden + ff2)
+            return final @ p["Wout"] + p["bout"]
+
+        head_dim = self.head_dim
+        scale = 1.0 / math.sqrt(head_dim)
+        for layer in range(self.layers):
+            s = str(layer)
+            q = (query @ p["Wq" + s]).view(b, self.heads, head_dim)
+            k = (x @ p["Wk" + s]).view(b, c, self.heads, head_dim).permute(0, 2, 1, 3)
+            v = (x @ p["Wv" + s]).view(b, c, self.heads, head_dim).permute(0, 2, 1, 3)
+            scores = torch.einsum("bhd,bhcd->bhc", q, k) * scale
+            scores = scores.masked_fill(~active.unsqueeze(1), torch.finfo(scores.dtype).min)
+            attention = torch.softmax(scores, dim=-1)
+            context = torch.einsum("bhc,bhcd->bhd", attention, v).reshape(b, self.embedding)
+            attention_out = context @ p["Wo" + s]
+            hidden = torch.tanh(query + attention_out)
+            ff1 = torch.tanh(hidden @ p["Wff1_" + s] + p["bff1_" + s])
+            ff2 = ff1 @ p["Wff2_" + s] + p["bff2_" + s]
+            query = torch.tanh(hidden + ff2)
+        return query @ p["Wout"] + p["bout"]
+
+
+def validate_brain(brain: dict[str, Any]) -> None:
+    if brain.get("format") != FORMAT:
+        raise ValueError("Это не файл ScratchAiLearnAddition.Brain")
+    version = int(brain.get("formatVersion", 0))
+    if version not in {1, 2, 3, 4, 5}:
+        raise ValueError(f"Неподдерживаемая версия Brain: {version}")
+    vocab = brain.get("vocab")
+    m = brain.get("model")
+    if not isinstance(vocab, list) or not isinstance(m, dict) or len(vocab) < 5:
+        raise ValueError("В JSON отсутствует словарь или объект model")
+    if len(vocab) != int(m.get("vocabSize", -1)):
+        raise ValueError("Размер vocab не совпадает с model.vocabSize")
+    for token in SPECIAL:
+        if token not in vocab:
+            raise ValueError(f"В словаре отсутствует {token}")
+    arch = m.get("architecture")
+    expected = {
+        3: "transformer-causal-1h-v1",
+        4: "mlp-deep-v1",
+        5: "transformer-mh-v1",
+    }
+    if version in expected and arch != expected[version]:
+        raise ValueError(f"Brain v{version}: архитектура не совпадает с {expected[version]}")
+    if version in {1, 2} and int(m.get("contextSize", 99)) > 12:
+        raise ValueError("Старые MLP v1/v2 поддерживают контекст максимум 12 токенов")
+    e, h, c, v = (int(m.get(k, 0)) for k in ("embeddingSize", "hiddenSize", "contextSize", "vocabSize"))
+    if not (1 <= e <= 256 and 1 <= h <= 512 and 1 <= c <= 64 and v <= MAX_VOCAB):
+        raise ValueError("Размеры модели выходят за ограничения Brain Lab")
+    if arch == "transformer-mh-v1":
+        heads = int(m.get("heads", 0))
+        layers = int(m.get("layerCount", 0))
+        if not (1 <= heads <= 8 and 1 <= layers <= 4 and e % heads == 0):
+            raise ValueError("Некорректные heads/layerCount/embeddingSize")
+    if arch == "mlp-deep-v1" and not 2 <= int(m.get("layerCount", 0)) <= 6:
+        raise ValueError("MLP v3 должен иметь от 2 до 6 скрытых слоёв")
+    for key in parameter_keys(m):
+        if not isinstance(m.get(key), list):
+            raise ValueError(f"В модели отсутствует массив {key}")
+    brain.setdefault("training", {"steps": 0, "loss": 0.0, "trainLoss": 0.0, "validationLoss": 0.0, "learningRate": 0.001})
+    brain.setdefault("settings", {"systemPrompt": ""})
+    m.setdefault("m", {})
+    m.setdefault("vAdam", {})
+    m.setdefault("t", 0)
+
+
+def parameter_count(model_data: dict[str, Any]) -> int:
+    total = 0
+    for key in parameter_keys(model_data):
+        value = model_data[key]
+        if value and isinstance(value[0], list):
+            total += sum(len(row) for row in value)
+        else:
+            total += len(value)
+    return total
+
+
+def zero_like_tree(value: Any) -> Any:
+    if isinstance(value, list):
+        return [zero_like_tree(v) for v in value]
+    if isinstance(value, (int, float)):
+        return 0.0
+    return value
+
+
+def create_brain(architecture: str, records: list[dict[str, Any]], embedding: int = 32, hidden: int = 128,
+                 context: int = 24, heads: int = 4, blocks: int = 2, mlp_layers: int = 3) -> dict[str, Any]:
+    embedding = max(4, min(256, int(embedding)))
+    hidden = max(8, min(512, int(hidden)))
+    context = max(1 if architecture == "mlp" else 4, min(64, int(context)))
+    counts = Counter(token for r in records for token in tokenize(record_text(r)))
+    vocab = list(SPECIAL)
+    for token, _ in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+        if token not in vocab:
+            vocab.append(token)
+        if len(vocab) >= MAX_VOCAB:
+            break
+    v = len(vocab)
+    rnd = random.Random()
+    def matrix(rows: int, cols: int, scale: float):
+        return [[rnd.uniform(-scale, scale) for _ in range(cols)] for _ in range(rows)]
+
+    if architecture == "mlp":
+        layer_count = max(2, min(6, int(mlp_layers)))
+        model_data: dict[str, Any] = {
+            "version": 4, "architecture": "mlp-deep-v1", "layerCount": layer_count,
+            "contextSize": context, "embeddingSize": embedding, "hiddenSize": hidden, "vocabSize": v,
+            "embeddings": matrix(v, embedding, 0.08),
+            "W1": matrix(hidden, context * embedding, math.sqrt(2 / (context * embedding))),
+            "b1": [0.0] * hidden,
+        }
+        for layer in range(2, layer_count + 1):
+            suffix = "" if layer == 2 else str(layer - 1)
+            model_data["Wmid" + suffix] = matrix(hidden, hidden, math.sqrt(2 / hidden))
+            model_data["bmid" + suffix] = [0.0] * hidden
+        model_data["W2"] = matrix(v, hidden, math.sqrt(2 / hidden))
+        model_data["b2"] = [0.0] * v
+        version = 4
+    elif architecture == "transformer-v3":
+        context = max(4, context)
+        model_data = {
+            "version": 3, "architecture": "transformer-causal-1h-v1", "heads": 1, "layerCount": 1,
+            "contextSize": context, "embeddingSize": embedding, "hiddenSize": hidden, "vocabSize": v,
+            "embeddings": matrix(v, embedding, 0.08), "positionEmbeddings": matrix(context, embedding, 0.02),
+            "Wq": matrix(embedding, embedding, math.sqrt(1 / embedding)),
+            "Wk": matrix(embedding, embedding, math.sqrt(1 / embedding)),
+            "Wv": matrix(embedding, embedding, math.sqrt(1 / embedding)),
+            "Wo": matrix(embedding, embedding, math.sqrt(1 / embedding)),
+            "Wff1": matrix(embedding, hidden, math.sqrt(2 / embedding)), "bff1": [0.0] * hidden,
+            "Wff2": matrix(hidden, embedding, math.sqrt(2 / hidden)), "bff2": [0.0] * embedding,
+            "Wout": matrix(embedding, v, math.sqrt(2 / embedding)), "bout": [0.0] * v,
+        }
+        version = 3
+    else:
+        context = max(4, context)
+        heads = max(1, min(8, int(heads)))
+        while heads > 1 and embedding % heads:
+            heads -= 1
+        blocks = max(1, min(4, int(blocks)))
+        model_data = {
+            "version": 5, "architecture": "transformer-mh-v1", "heads": heads, "layerCount": blocks,
+            "contextSize": context, "embeddingSize": embedding, "hiddenSize": hidden, "vocabSize": v,
+            "embeddings": matrix(v, embedding, 0.08), "positionEmbeddings": matrix(context, embedding, 0.02),
+        }
+        for layer in range(blocks):
+            s = str(layer)
+            for prefix in ("Wq", "Wk", "Wv", "Wo"):
+                model_data[prefix + s] = matrix(embedding, embedding, math.sqrt(1 / embedding))
+            model_data["Wff1_" + s] = matrix(embedding, hidden, math.sqrt(2 / embedding))
+            model_data["bff1_" + s] = [0.0] * hidden
+            model_data["Wff2_" + s] = matrix(hidden, embedding, math.sqrt(2 / hidden))
+            model_data["bff2_" + s] = [0.0] * embedding
+        model_data["Wout"] = matrix(embedding, v, math.sqrt(2 / embedding))
+        model_data["bout"] = [0.0] * v
+        version = 5
+
+    for key in parameter_keys(model_data):
+        model_data.setdefault("m", {})[key] = zero_like_tree(model_data[key])
+        model_data.setdefault("vAdam", {})[key] = zero_like_tree(model_data[key])
+    model_data["t"] = 0
+    brain = {
+        "format": FORMAT, "formatVersion": version, "vocab": vocab, "contextSize": context,
+        "model": model_data,
+        "training": {"steps": 0, "loss": 0.0, "trainLoss": 0.0, "validationLoss": 0.0, "learningRate": 0.001},
+        "settings": {"systemPrompt": ""},
+    }
+    if parameter_count(model_data) > MAX_PARAMS:
+        raise ValueError(f"Конфигурация превышает лимит {MAX_PARAMS:,} параметров. Уменьши размер словаря, embedding, hidden или число блоков.")
+    return brain
+
+
+def extend_vocab(brain: dict[str, Any], counts: Counter) -> int:
+    m = brain["model"]
+    known = set(brain["vocab"])
+    room = MAX_VOCAB - len(brain["vocab"])
+    additions = [(token, count) for token, count in counts.items() if token not in known and count > 0]
+    additions.sort(key=lambda item: (-item[1], item[0]))
+    additions = additions[:max(0, room)]
+    if not additions:
+        return 0
+    e, h = int(m["embeddingSize"]), int(m["hiddenSize"])
+    rng = random.Random()
+    for token, _ in additions:
+        brain["vocab"].append(token)
+        m["embeddings"].append([rng.uniform(-0.08, 0.08) for _ in range(e)])
+        m["m"]["embeddings"].append([0.0] * e)
+        m["vAdam"]["embeddings"].append([0.0] * e)
+        if m["architecture"].startswith("transformer-"):
+            for row_i in range(e):
+                scale = math.sqrt(2 / e)
+                m["Wout"][row_i].append(rng.uniform(-scale, scale))
+                m["m"]["Wout"][row_i].append(0.0)
+                m["vAdam"]["Wout"][row_i].append(0.0)
+            m["bout"].append(0.0)
+            m["m"]["bout"].append(0.0)
+            m["vAdam"]["bout"].append(0.0)
+        else:
+            m["W2"].append([rng.uniform(-math.sqrt(2 / h), math.sqrt(2 / h)) for _ in range(h)])
+            m["m"]["W2"].append([0.0] * h)
+            m["vAdam"]["W2"].append([0.0] * h)
+            m["b2"].append(0.0)
+            m["m"]["b2"].append(0.0)
+            m["vAdam"]["b2"].append(0.0)
+    m["vocabSize"] = len(brain["vocab"])
+    brain["training"]["loss"] = brain["training"]["trainLoss"] = brain["training"]["validationLoss"] = 0.0
+    return len(additions)
+
+
+class ExampleStream(IterableDataset):
+    def __init__(self, paths: list[Path], memory_records: list[dict[str, Any]], vocab: list[str], context: int, shuffle_buffer: int = 1024):
+        super().__init__()
+        self.paths = [str(p) for p in paths]
+        self.records = memory_records
+        self.token_to_id = {token: i for i, token in enumerate(vocab)}
+        self.context = context
+        self.shuffle_buffer = max(256, int(shuffle_buffer))
+
+    def __iter__(self):
+        info = get_worker_info()
+        wid, workers = (info.id, info.num_workers) if info else (0, 1)
+        rng = random.Random((torch.initial_seed() + wid * 7919) & 0xFFFFFFFF)
+        paths = [Path(p) for p in self.paths]
+        selected: list[tuple[Path, Optional[tuple[int, int]]]] = []
+        if workers <= 1:
+            selected = [(p, None) for p in paths]
+        elif len(paths) >= workers:
+            selected = [(p, None) for p in paths[wid::workers]]
+        else:
+            for p in paths:
+                if p.suffix.lower() in {".jsonl", ".ndjson", ".txt"}:
+                    size = p.stat().st_size
+                    selected.append((p, (size * wid // workers, size * (wid + 1) // workers)))
+                elif wid == 0:
+                    selected.append((p, None))
+
+        buffer: list[tuple[list[int], int, float]] = []
+        for record in self.records if wid == 0 else []:
+            if not validation_record(record):
+                for example in make_examples(record, self.token_to_id, self.context):
+                    if len(buffer) < self.shuffle_buffer:
+                        buffer.append(example)
+                    else:
+                        idx = rng.randrange(len(buffer))
+                        yield buffer[idx]
+                        buffer[idx] = example
+        for path, byte_range in selected:
+            for record in iter_records(path, byte_range):
+                if validation_record(record):
+                    continue
+                for example in make_examples(record, self.token_to_id, self.context):
+                    if len(buffer) < self.shuffle_buffer:
+                        buffer.append(example)
+                    else:
+                        idx = rng.randrange(len(buffer))
+                        yield buffer[idx]
+                        buffer[idx] = example
+        rng.shuffle(buffer)
+        yield from buffer
+
+
+def collate_examples(batch):
+    return (
+        torch.tensor([row[0] for row in batch], dtype=torch.long),
+        torch.tensor([row[1] for row in batch], dtype=torch.long),
+        torch.tensor([row[2] for row in batch], dtype=torch.float32),
+    )
+
+
+def load_adam_state(model_data: dict[str, Any], model: TorchBrainModel, optimizer: torch.optim.Optimizer, device: torch.device):
+    moments, variances = model_data.get("m", {}), model_data.get("vAdam", {})
+    step = max(0, int(model_data.get("t", 0) or 0))
+    for key, parameter in model.params.items():
+        if key not in moments or key not in variances:
+            continue
+        try:
+            avg = torch.as_tensor(moments[key], dtype=torch.float32, device=device)
+            avg_sq = torch.as_tensor(variances[key], dtype=torch.float32, device=device)
+            if avg.shape == parameter.shape and avg_sq.shape == parameter.shape:
+                optimizer.state[parameter] = {"step": torch.tensor(float(step)), "exp_avg": avg.clone(), "exp_avg_sq": avg_sq.clone()}
+        except (TypeError, ValueError, RuntimeError):
+            continue
+
+
+def export_runtime(brain: dict[str, Any], model: TorchBrainModel, optimizer: torch.optim.Optimizer, updates: int,
+                   train_loss: float, val_loss: Optional[float], learning_rate: float):
+    data = brain["model"]
+    for key, parameter in model.params.items():
+        data[key] = parameter.detach().to(device="cpu", dtype=torch.float32).tolist()
+    m_out, v_out, steps = {}, {}, []
+    for key, parameter in model.params.items():
+        state = optimizer.state.get(parameter)
+        if state:
+            m_out[key] = state["exp_avg"].detach().cpu().tolist()
+            v_out[key] = state["exp_avg_sq"].detach().cpu().tolist()
+            steps.append(int(state["step"].item()))
+        else:
+            m_out[key] = zero_like_tree(data[key])
+            v_out[key] = zero_like_tree(data[key])
+    data["m"], data["vAdam"] = m_out, v_out
+    data["t"] = max(steps, default=int(data.get("t", 0) or 0))
+    training = brain.setdefault("training", {})
+    training["steps"] = int(training.get("steps", 0) or 0) + updates
+    training["learningRate"] = learning_rate
+    training["trainLoss"] = training["loss"] = train_loss
+    if val_loss is not None:
+        training["validationLoss"] = val_loss
+
+
+def save_brain(path: Path, brain: dict[str, Any]):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="\n") as stream:
+        json.dump(brain, stream, ensure_ascii=False, separators=(",", ":"))
+    tmp.replace(path)
+
+
+def load_brain(path: Path) -> dict[str, Any]:
+    with path.open("r", encoding="utf-8-sig") as stream:
+        brain = json.load(stream)
+    validate_brain(brain)
+    return brain
+
+
+def choose_device(name: str = "auto") -> torch.device:
+    if name == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
+    device = torch.device(name)
+    if device.type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA выбрана, но PyTorch не видит CUDA. Установи CUDA-сборку PyTorch.")
+    if device.type == "mps" and not torch.backends.mps.is_available():
+        raise RuntimeError("MPS недоступен на этом устройстве")
+    return device
+
+
+@torch.no_grad()
+def evaluate_model(model: TorchBrainModel, examples: list[tuple[list[int], int, float]], device: torch.device, batch_size: int = 256):
+    if not examples:
+        return None
+    model.eval()
+    total, count = 0.0, 0
+    for start in range(0, len(examples), batch_size):
+        part = examples[start:start + batch_size]
+        x = torch.tensor([v[0] for v in part], dtype=torch.long, device=device)
+        y = torch.tensor([v[1] for v in part], dtype=torch.long, device=device)
+        weights = torch.tensor([v[2] for v in part], dtype=torch.float32, device=device)
+        losses = F.cross_entropy(model(x), y, reduction="none")
+        total += float((losses * weights).sum().item())
+        count += float(weights.sum().item())
+    model.train()
+    return total / max(1e-8, count)
+
+
+class BrainRuntime:
+    def __init__(self, brain: dict[str, Any], device_name: str = "cpu"):
+        validate_brain(brain)
+        self.device = choose_device(device_name)
+        self.model = TorchBrainModel(brain["model"], self.device).eval()
+        self.vocab = brain["vocab"]
+        self.token_to_id = {token: i for i, token in enumerate(self.vocab)}
+
+    @torch.no_grad()
+    def logits(self, token_ids: list[int]) -> torch.Tensor:
+        context = int(self.model.context)
+        row = token_ids[-context:]
+        row = [0] * (context - len(row)) + row
+        x = torch.tensor([row], dtype=torch.long, device=self.device)
+        return self.model(x)[0]
+
+    def generate(self, prompt: str, system_prompt: str = "", max_tokens: int = 80, temperature: float = 0.85,
+                 greedy: bool = False, top_k: int = 20, rng: Optional[random.Random] = None) -> str:
+        rng = rng or random.Random()
+        tokens = ["<user>", *tokenize((system_prompt + " " if system_prompt else "") + prompt), "<assistant>"]
+        ids = [self.token_to_id.get(token, 1) for token in tokens]
+        generated: list[str] = []
+        blocked = {self.token_to_id.get(x, -1) for x in ("<pad>", "<unk>", "<user>", "<assistant>")}
+        eos = self.token_to_id.get("<eos>", 2)
+        recent: deque[int] = deque(maxlen=24)
+        for _ in range(max(1, min(300, int(max_tokens)))):
+            logits = self.logits(ids)
+            logits = logits.clone()
+            for token_id in blocked:
+                if 0 <= token_id < logits.numel():
+                    logits[token_id] = -1e9
+            logits[eos] = logits[eos] + 0.15
+            for token_id in set(recent):
+                if 0 <= token_id < logits.numel():
+                    logits[token_id] -= 0.15
+            if greedy or temperature <= 0:
+                next_id = int(torch.argmax(logits).item())
+            else:
+                values, indices = torch.topk(logits, k=min(top_k, logits.numel()))
+                probs = torch.softmax(values / max(0.05, temperature), dim=0).cpu().tolist()
+                pick = rng.random()
+                acc, index = 0.0, len(probs) - 1
+                for i, prob in enumerate(probs):
+                    acc += prob
+                    if pick <= acc:
+                        index = i
+                        break
+                next_id = int(indices[index].item())
+            if next_id == eos:
+                break
+            token = self.vocab[next_id]
+            if token.startswith("<") and token.endswith(">"):
+                break
+            ids.append(next_id)
+            recent.append(next_id)
+            generated.append(token)
+        return detokenize(generated)
+
+
+def _contradiction_count(text: str) -> int:
+    low = text.lower()
+    pairs = [("не является", "является"), ("не был", "был"), ("не была", "была"),
+             ("не может", "может"), ("не умеет", "умеет"), ("не вращается", "вращается")]
+    found = 0
+    for negative, positive in pairs:
+        if negative in low and positive in low.replace(negative, ""):
+            found += 1
+    return found
+
+
+def score_continuation(prompt: str, text: str) -> dict[str, float]:
+    words = [t for t in tokenize(text) if len(t) > 2]
+    prompt_words = set(t for t in tokenize(prompt) if len(t) > 2)
+    overlap = len(set(words) & prompt_words) / max(1, len(prompt_words))
+    unique = len(set(words)) / max(1, len(words))
+    repetitions = max(0, len(words) - len(set(words))) / max(1, len(words))
+    contradictions = _contradiction_count(text)
+    length_score = min(1.0, len(words) / 12.0)
+    quality = max(0.0, min(1.0, 0.45 * unique + 0.35 * length_score + 0.20 * (1 - repetitions) - 0.12 * contradictions))
+    relevance = max(0.0, min(1.0, 0.4 + overlap * 0.6))
+    score = 0.45 * quality + 0.45 * relevance - contradictions * 0.15
+    return {"score": score, "qualityScore": quality, "relevance": relevance, "contradictions": float(contradictions)}
+
+
+def generate_thinking(runtime: BrainRuntime, prompt: str, system_prompt: str = "", max_tokens: int = 80):
+    concepts = []
+    for seed in range(3):
+        text = runtime.generate(prompt, system_prompt, max_tokens=18, temperature=0.95, rng=random.Random(time.time_ns() + seed))
+        metrics = score_continuation(prompt, text)
+        concepts.append({"text": text, **metrics})
+    concepts.sort(key=lambda item: item["score"], reverse=True)
+    selected = concepts[0]["text"] if concepts else ""
+    conditioned = prompt + ("\nКлючевая мысль: " + selected if selected else "")
+    drafts = []
+    for seed in range(2):
+        text = runtime.generate(conditioned, system_prompt, max_tokens=max_tokens, temperature=0.78, rng=random.Random(time.time_ns() + 101 + seed))
+        drafts.append({"text": text, **score_continuation(prompt, text)})
+    drafts.sort(key=lambda item: item["score"], reverse=True)
+    return (drafts[0]["text"] if drafts else ""), {
+        "selectedConcept": selected, "concepts": concepts, "finalScores": drafts,
+        "note": "Оценка основана на эвристиках повторов, длины, тематического совпадения и нескольких шаблонах противоречий; это не проверка фактов.",
+    }
+
+
+def score_answer(output: str, expected: str, keywords: str = "", threshold: float = 0.55) -> dict[str, Any]:
+    actual = [x for x in tokenize(output) if x not in SPECIAL]
+    wanted = [x for x in tokenize(expected) if x not in SPECIAL]
+    aset, bset = set(actual), set(wanted)
+    common = len(aset & bset)
+    precision = common / max(1, len(aset))
+    recall = common / max(1, len(bset))
+    f1 = 2 * precision * recall / max(1e-8, precision + recall)
+    kws = [x for x in (v.strip().lower() for v in keywords.split(",")) if x]
+    missing = [word for word in kws if word not in output.lower()]
+    coverage = (len(kws) - len(missing)) / max(1, len(kws))
+    exact = bool(wanted) and actual == wanted
+    score = 1.0 if exact else (0.5 * f1 + 0.5 * coverage if kws else f1)
+    return {"score": score, "f1": f1, "pass": score >= threshold and not missing, "missing": missing}
+
+
+DEFAULT_CASES = [
+    {"category": "dialogue", "prompt": "Привет", "expected": "Привет! Чем могу помочь?", "keywords": "привет, помочь"},
+    {"category": "dialogue", "prompt": "Спасибо за помощь!", "expected": "Пожалуйста! Рад помочь.", "keywords": "пожалуйста, помочь"},
+    {"category": "question", "prompt": "Сколько будет 2 + 2? Ответь числом.", "expected": "4", "keywords": "4"},
+    {"category": "trick", "prompt": "Правда ли, что Солнце вращается вокруг Земли?", "expected": "Нет, Земля вращается вокруг Солнца.", "keywords": "нет, земля, солнца"},
+    {"category": "dialogue", "prompt": "Диалог до этого момента: Пользователь: Меня зовут Анна. Ассистент: Приятно познакомиться! Пользователь: Как меня зовут?", "expected": "Анна.", "keywords": "анна"},
+    {"category": "negation", "prompt": "Не говори, что собака — дикое животное. Что это за животное?", "expected": "Собака — домашнее животное.", "keywords": "собака, домашнее, животное"},
+    {"category": "negation", "prompt": "Я не хочу длинный ответ. Что такое кошка? Ответь кратко.", "expected": "Кошка — домашнее животное.", "keywords": "кошка, домашнее, животное"},
+    {"category": "context", "prompt": "Прочитай заметку: в городе есть парк, музей, река, школа, библиотека и вокзал. В конце заметки указано: столица Франции — Париж. Вопрос: какая столица Франции?", "expected": "Париж.", "keywords": "париж"},
+    {"category": "context", "prompt": "В длинной записи упоминались разные числа: 17, 42, 81, 96, 108. Последняя важная запись: кодовое слово — ОРХИДЕЯ. Какое кодовое слово?", "expected": "ОРХИДЕЯ.", "keywords": "орхидея"},
+    {"category": "continuation", "prompt": "Продолжи фразу: Солнце даёт нам свет и...", "expected": "тепло.", "keywords": "тепло"},
+    {"category": "instruction", "prompt": "Ответь одним словом: какого цвета снег?", "expected": "Белый.", "keywords": "белый"},
+]
+
+
+def run_cases(runtime: BrainRuntime, cases: list[dict[str, Any]], threshold: float = 0.55):
+    rows = []
+    for case in cases:
+        output = runtime.generate(case["prompt"], max_tokens=60, greedy=True)
+        rows.append({"category": case.get("category", "custom"), "prompt": case["prompt"], "expected": case["expected"],
+                     "output": output, **score_answer(output, case["expected"], case.get("keywords", ""), threshold)})
+    avg = sum(row["score"] for row in rows) / max(1, len(rows))
+    return {"results": rows, "avg": avg, "passRate": sum(row["pass"] for row in rows) / max(1, len(rows))}
+
+
+def _optimizer_for(brain: dict[str, Any], model: TorchBrainModel, device: torch.device, lr: float):
+    opt = torch.optim.Adam(model.parameters(), lr=lr, betas=(0.9, 0.999), eps=1e-8,
+                           foreach=device.type in {"cpu", "cuda"})
+    load_adam_state(brain["model"], model, opt, device)
+    return opt
+
+
+def _save_checkpoint(brain: dict[str, Any], model: TorchBrainModel, optimizer: torch.optim.Optimizer,
+                     path: Path, updates: int, train_loss: float, val_loss: Optional[float], lr: float):
+    export_runtime(brain, model, optimizer, updates, train_loss, val_loss, lr)
+    save_brain(path, brain)
+
+
+def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[dict[str, Any]],
+                config: dict[str, Any], stop_event, callback: Callable[[dict[str, Any]], None],
+                cases: Optional[list[dict[str, Any]]] = None) -> dict[str, Any]:
+    validate_brain(brain)
+    paths = list(paths)
+    cases = cases or []
+    callback({"type": "log", "text": "Сканирую данные и считаю частоты токенов..."})
+    stats, val_sample = scan_dataset(paths, memory_records, brain)
+    oov_before = stats["unknown"] / max(1, stats["tokens"])
+    added = extend_vocab(brain, stats["token_counts"]) if config.get("extend_vocab", True) else 0
+    if added:
+        callback({"type": "log", "text": f"Словарь расширен: +{added} токенов. Итого {len(brain['vocab']):,}."})
+    callback({"type": "prepared", "stats": {k: (dict(v) if isinstance(v, Counter) else v) for k, v in stats.items() if k != "token_counts"},
+              "oov_before": oov_before, "vocab_added": added, "validation_sample": len(val_sample)})
+    device = choose_device(config.get("device", "auto"))
+    if device.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.set_float32_matmul_precision("high")
+    else:
+        torch.set_num_threads(max(1, (os.cpu_count() or 2) - 1))
+    data = brain["model"]
+    runtime_model = TorchBrainModel(data, device)
+    lr = float(config.get("learning_rate", brain.get("training", {}).get("learningRate", 0.001)) or 0.001)
+    optimizer = _optimizer_for(brain, runtime_model, device, lr)
+    for key in runtime_model.keys:
+        data[key] = None
+    data["m"], data["vAdam"] = {}, {}
+
+    amp_dtype = None
+    scaler = None
+    if device.type == "cuda" and config.get("mixed_precision", True):
+        amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        if amp_dtype == torch.float16:
+            scaler = torch.amp.GradScaler("cuda")
+
+    dataset = ExampleStream(paths, memory_records, brain["vocab"], int(data["contextSize"]), int(config.get("shuffle_buffer", 1024)))
+    workers = max(0, min(int(config.get("loader_workers", 0)), max(0, (os.cpu_count() or 2) - 1)))
+    loader_args = {"dataset": dataset, "batch_size": max(1, min(int(config.get("batch_size", 256)), 2048)),
+                   "num_workers": workers, "pin_memory": device.type == "cuda", "drop_last": False,
+                   "collate_fn": collate_examples}
+    if workers:
+        loader_args.update({"persistent_workers": True, "prefetch_factor": 2})
+    loader = DataLoader(**loader_args)
+
+    mode = config.get("mode", "auto")
+    time_budget = max(0.1, float(config.get("minutes", 20)) * 60)
+    max_examples = max(0, int(config.get("max_examples", 1000000)))
+    eval_every = max(50, int(config.get("eval_every", 1000)))
+    patience = max(1, int(config.get("patience", 8)))
+    min_delta = max(0.0, float(config.get("min_delta", 0.0005)))
+    target_score = max(0.0, min(1.0, float(config.get("target_score", 0.9))))
+    threshold = max(0.0, min(1.0, float(config.get("pass_threshold", 0.55))))
+    checkpoint_path = Path(config.get("output", "brainlab-current.json"))
+    best_path = checkpoint_path.with_name(checkpoint_path.stem + "-best" + checkpoint_path.suffix)
+    autosave_path = Path(config.get("autosave", checkpoint_path.with_name("autosave-brain.json")))
+    initial_step = int(data.get("t", 0) or 0)
+    started = time.monotonic()
+    last_checkpoint = started
+    epoch = updates = examples_seen = since_eval = 0
+    loss_sum = loss_weight = ema_loss = 0.0
+    best_val = float("inf")
+    best_score = -1.0
+    no_improve = 0
+    last_eval_rows = []
+    stop_reason = "budget"
+    runtime_model.train()
+    callback({"type": "log", "text": f"Устройство: {device}" + (f" · {torch.cuda.get_device_name(0)}" if device.type == "cuda" else "")})
+    callback({"type": "log", "text": f"Архитектура: {data['architecture']} · параметры {parameter_count({**data, **{k: v.detach().cpu().tolist() for k, v in runtime_model.params.items()}}):,} · batch {loader_args['batch_size']} · лимит {config.get('minutes',20)} мин."})
+    callback({"type": "log", "text": f"Датасет: {stats['records']:,} записей · train {stats['train_records']:,} · val {stats['validation_records']:,} · examples ≈ {stats['train_examples']:,} · OOV до расширения {oov_before:.1%} · битых строк {stats['malformed_lines']:,}"})
+    try:
+        while not stop_event.is_set() and time.monotonic() - started < time_budget and (not max_examples or examples_seen < max_examples):
+            epoch += 1
+            epoch_count = 0
+            for inputs, targets, weights in loader:
+                if stop_event.is_set():
+                    stop_reason = "user"
+                    break
+                if time.monotonic() - started >= time_budget:
+                    stop_reason = "budget"
+                    break
+                if max_examples and examples_seen >= max_examples:
+                    stop_reason = "max_examples"
+                    break
+                if max_examples and examples_seen + len(targets) > max_examples:
+                    keep = max_examples - examples_seen
+                    inputs, targets, weights = inputs[:keep], targets[:keep], weights[:keep]
+                inputs = inputs.to(device, non_blocking=True)
+                targets = targets.to(device, non_blocking=True)
+                weights = weights.to(device, non_blocking=True)
+                optimizer.zero_grad(set_to_none=True)
+                if amp_dtype:
+                    with torch.autocast(device_type="cuda", dtype=amp_dtype):
+                        logits = runtime_model(inputs)
+                        each = F.cross_entropy(logits.float(), targets, reduction="none")
+                        loss = (each * weights).sum() / weights.sum().clamp_min(1e-6)
+                else:
+                    logits = runtime_model(inputs)
+                    each = F.cross_entropy(logits, targets, reduction="none")
+                    loss = (each * weights).sum() / weights.sum().clamp_min(1e-6)
+                if scaler:
+                    scaler.scale(loss).backward()
+                    scaler.unscale_(optimizer)
+                else:
+                    loss.backward()
+                torch.nn.utils.clip_grad_norm_(runtime_model.parameters(), 5.0)
+                if scaler:
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    optimizer.step()
+                n = int(targets.shape[0])
+                examples_seen += n
+                epoch_count += n
+                since_eval += n
+                updates += 1
+                value = float(loss.detach().item())
+                loss_sum += value * n
+                loss_weight += n
+                ema_loss = value if updates == 1 else ema_loss + (value - ema_loss) * min(1.0, n / max(1, examples_seen))
+                now = time.monotonic()
+                elapsed = max(1e-6, now - started)
+                if since_eval >= eval_every or now - last_checkpoint >= 60:
+                    val_loss = evaluate_model(runtime_model, val_sample, device)
+                    case_result = None
+                    if mode == "smart" and cases:
+                        checkpoint_temp = {**brain, "model": brain["model"]}
+                        temp_model = runtime_model
+                        old_vocab = brain["vocab"]
+                        temporary_brain = copy.copy(brain)
+                        temporary_brain["model"] = {"architecture": data.get("architecture"), **data}
+                        temporary_brain["vocab"] = old_vocab
+                        runtime = RuntimeFromModel(temp_model, old_vocab, device)
+                        case_result = run_cases(runtime, cases, threshold)
+                        last_eval_rows = case_result["results"]
+                    mean_loss = loss_sum / max(1, loss_weight)
+                    metric = case_result["avg"] if case_result else (1.0 / (1.0 + val_loss) if val_loss is not None else -mean_loss)
+                    improved = (case_result and metric > best_score + min_delta) or (not case_result and val_loss is not None and val_loss < best_val - min_delta)
+                    if improved:
+                        best_score = metric if case_result else best_score
+                        if val_loss is not None:
+                            best_val = min(best_val, val_loss)
+                        no_improve = 0
+                        _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, mean_loss, val_loss, lr)
+                        save_brain(best_path, brain)
+                        save_brain(autosave_path, brain)
+                    else:
+                        no_improve += 1
+                    callback({"type": "progress", "examples": examples_seen, "updates": updates, "epoch": epoch,
+                              "speed": examples_seen / elapsed, "elapsed": elapsed, "train_loss": mean_loss,
+                              "ema": ema_loss, "val_loss": val_loss, "lr": lr, "best_val": best_val,
+                              "best_score": best_score, "no_improve": no_improve, "device": str(device)})
+                    if config.get("adaptive_lr") and no_improve >= max(2, patience // 2):
+                        lr = max(1e-6, lr * 0.7)
+                        for group in optimizer.param_groups:
+                            group["lr"] = lr
+                        no_improve = 0
+                        callback({"type": "log", "text": f"Плато: learning rate снижен до {lr:.6g}"})
+                    if mode != "manual" and config.get("early_stop", True) and no_improve >= patience:
+                        stop_reason = "patience"
+                        break
+                    if mode == "smart" and case_result and case_result["avg"] >= target_score:
+                        stop_reason = "target_score"
+                        break
+                    since_eval = 0
+                    last_checkpoint = now
+                if now - last_checkpoint >= 60:
+                    _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, loss_sum / max(1, loss_weight), val_loss, lr)
+                    save_brain(autosave_path, brain)
+                    last_checkpoint = now
+            if stop_reason in {"user", "budget", "max_examples", "patience", "target_score"}:
+                break
+            if epoch_count == 0:
+                raise RuntimeError("Датасет не выдал train-примеров. Проверь формат файлов и разбиение.")
+    except KeyboardInterrupt:
+        stop_reason = "interrupt"
+
+    mean_loss = loss_sum / max(1, loss_weight)
+    val_loss = evaluate_model(runtime_model, val_sample, device)
+    _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, mean_loss, val_loss, lr)
+    save_brain(autosave_path, brain)
+    elapsed = max(1e-6, time.monotonic() - started)
+    callback({"type": "finished", "reason": stop_reason, "examples": examples_seen, "updates": updates,
+              "epoch": epoch, "speed": examples_seen / elapsed, "elapsed": elapsed,
+              "train_loss": mean_loss, "val_loss": val_loss, "best_val": best_val,
+              "best_score": best_score, "output": str(checkpoint_path), "best_output": str(best_path)})
+    return brain
+
+
+class RuntimeFromModel(BrainRuntime):
+    def __init__(self, model: TorchBrainModel, vocab: list[str], device: torch.device):
+        self.device = device
+        self.model = model.eval()
+        self.vocab = vocab
+        self.token_to_id = {token: i for i, token in enumerate(vocab)}
+
+
+def train_correction(brain: dict[str, Any], prompt: str, answer: str, updates: int = 8, learning_rate: float = 0.0002,
+                     device_name: str = "cpu") -> tuple[bool, str]:
+    record = normalize_record({"type": "qa", "user": prompt, "assistant": answer})
+    if not record:
+        return False, "Пустая коррекция"
+    old = copy.deepcopy(brain)
+    counts = Counter(token for token in record_tokens(record))
+    extend_vocab(brain, counts)
+    device = choose_device(device_name)
+    model = TorchBrainModel(brain["model"], device)
+    opt = _optimizer_for(brain, model, device, learning_rate)
+    examples = list(make_examples(record, {t: i for i, t in enumerate(brain["vocab"])}, int(brain["model"]["contextSize"])))
+    model.train()
+    before = None
+    x = torch.tensor([v[0] for v in examples], dtype=torch.long, device=device)
+    y = torch.tensor([v[1] for v in examples], dtype=torch.long, device=device)
+    with torch.no_grad():
+        before = float(F.cross_entropy(model(x), y).item())
+    for _ in range(max(4, min(32, int(updates)))):
+        opt.zero_grad(set_to_none=True)
+        loss = F.cross_entropy(model(x), y)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+        opt.step()
+    model.eval()
+    with torch.no_grad():
+        after = float(F.cross_entropy(model(x), y).item())
+    if not math.isfinite(after) or after > before * 1.15:
+        brain.clear()
+        brain.update(old)
+        return False, f"Коррекция отменена: loss вырос с {before:.4f} до {after:.4f}"
+    export_runtime(brain, model, opt, max(4, min(32, int(updates))), after, None, learning_rate)
+    return True, f"Коррекция применена: loss {before:.4f} → {after:.4f}"
+
+
+def preference_update(profile: dict[str, Any], message: str) -> bool:
+    low = message.lower()
+    rules = [
+        ("verbosity", "short", ("короче", "кратко", "без воды", "покороче")),
+        ("verbosity", "detailed", ("подробнее", "развернуто", "подробно")),
+        ("emoji", "none", ("без эмодзи", "без смайлов", "не используй эмодзи")),
+        ("emoji", "some", ("добавляй эмодзи", "можно эмодзи", "со смайлами")),
+    ]
+    changed = False
+    prefs = profile.setdefault("preferences", {})
+    pending = profile.setdefault("pending", {})
+    for field, value, phrases in rules:
+        if any(phrase in low for phrase in phrases):
+            key = f"{field}:{value}"
+            pending[key] = pending.get(key, 0) + 1
+            if pending[key] >= 2 and prefs.get(field) != value:
+                prefs[field] = value
+                changed = True
+    return changed
+
+
+def apply_preferences(prompt: str, profile: dict[str, Any]) -> str:
+    prefs = profile.get("preferences", {})
+    if prefs.get("verbosity") == "short":
+        prompt += "\nОтвечай кратко и без лишних пояснений."
+    elif prefs.get("verbosity") == "detailed":
+        prompt += "\nДай подробный и структурированный ответ."
+    return prompt
+
+
+def strip_emoji(text: str) -> str:
+    return "".join(ch for ch in text if not (ord(ch) >= 0x1F000 or 0x2600 <= ord(ch) <= 0x27BF))
