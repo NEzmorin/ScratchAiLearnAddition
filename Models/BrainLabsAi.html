@@ -2565,7 +2565,7 @@ exports.generate = generate;
 exports.scoreAnswer = scoreAnswer;
 exports.runCases = runCases;
 exports.FORMAT = 'ScratchAiLearnAddition.Brain';
-exports.MAX_VOCAB = 1200;
+exports.MAX_VOCAB = 120000;
 exports.MAX_HIDDEN = 512;
 exports.MAX_EMBED = 256;
 exports.MAX_CTX = 64;
@@ -2800,7 +2800,7 @@ function validateBrain(data) {
         }
     }
     if (v > exports.MAX_VOCAB || h > exports.MAX_HIDDEN || e > exports.MAX_EMBED)
-        throw new Error('Размер модели превышает лимиты этой версии: словарь 1200, hidden 512, embedding 256');
+        throw new Error('Размер модели превышает лимиты этой версии: словарь 12000, hidden 512, embedding 256');
     data.training = data.training || { steps: 0, loss: 0, trainLoss: 0, validationLoss: 0, learningRate: 0.001 };
     data.settings = data.settings || { systemPrompt: '' };
     return data;
