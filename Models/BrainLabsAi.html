@@ -4009,7 +4009,7 @@ function scoreAnswer(output, expected, keywords, threshold) {
 function runCases(b, cases, threshold, o) {
     const results = cases.map((c) => {
         const output = generate(b, c.prompt, b.settings?.systemPrompt || '', { ...o, greedy: true, maxTokens: 60 });
-        return { id: c.id, output, ...scoreAnswer(output, c.expected, c.keywords, threshold) };
+        return { id: c.id, category: c.category || 'custom', output, ...scoreAnswer(output, c.expected, c.keywords, threshold) };
     });
     const avg = results.length ? results.reduce((a, r) => a + r.score, 0) / results.length : 0;
     const passRate = results.length ? results.filter((r) => r.pass).length / results.length : 0;
@@ -4543,6 +4543,8 @@ function useLab() {
     const [cases, setCasesState] = (0, react_1.useState)(casesRef.current);
     const [caseResults, setCaseResults] = (0, react_1.useState)({});
     const [caseSummary, setCaseSummary] = (0, react_1.useState)(null);
+    const evalHistoryRef = (0, react_1.useRef)((0, storage_1.lsGetRaw)('brainlab.eval-history.v1', []));
+    const [evalHistory, setEvalHistory] = (0, react_1.useState)(evalHistoryRef.current);
     const dirtyRef = (0, react_1.useRef)(true);
     const prepRef = (0, react_1.useRef)(null);
     const [prepInfo, setPrepInfo] = (0, react_1.useState)(null);
@@ -4799,8 +4801,40 @@ function useLab() {
         r.results.forEach((x) => (map[x.id] = x));
         setCaseResults(map);
         setCaseSummary({ avg: r.avg, passRate: r.passRate });
+        const grouped = {};
+        for (const result of r.results) {
+            const key = result.category || 'custom';
+            if (!grouped[key]) grouped[key] = { count: 0, passed: 0, scoreSum: 0 };
+            grouped[key].count++;
+            grouped[key].scoreSum += result.score;
+            if (result.pass) grouped[key].passed++;
+        }
+        const categories = Object.entries(grouped).map(([name, value]) => ({
+            name, count: value.count, passed: value.passed,
+            avg: value.scoreSum / value.count, passRate: value.passed / value.count,
+        }));
+        const identity = brain.model.architecture === 'transformer-causal-1h-v1'
+            ? 'Transformer v3' : brain.model.Wmid ? 'MLP v2' : 'MLP v1';
+        const entry = {
+            id: Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+            at: Date.now(), architecture: identity,
+            parameters: (0, brain_1.paramCount)(brain.model, brain.vocab.length),
+            vocabSize: brain.vocab.length, steps: Number(brain.training.steps) || 0,
+            total: r.results.length, avg: r.avg, passRate: r.passRate, categories,
+            suiteVersion: cs.some((x) => x.category) ? 'core-v1' : 'custom',
+        };
+        const nextHistory = [...evalHistoryRef.current, entry].slice(-30);
+        evalHistoryRef.current = nextHistory;
+        setEvalHistory(nextHistory);
+        (0, storage_1.lsSet)('brainlab.eval-history.v1', nextHistory);
         log('Проверка эталонов: средний балл ' + (r.avg * 100).toFixed(0) + '%, пройдено ' + r.results.filter((x) => x.pass).length + '/' + r.results.length, r.passRate === 1 ? 'ok' : 'info');
     }, [log, notify, prepare]);
+    const clearEvalHistory = (0, react_1.useCallback)(() => {
+        evalHistoryRef.current = [];
+        setEvalHistory([]);
+        (0, storage_1.lsSet)('brainlab.eval-history.v1', []);
+        notify('История сравнений очищена', 'ok');
+    }, [notify]);
     /* ---------- обучение ---------- */
     const stop = (0, react_1.useCallback)(() => { stopRef.current = true; }, []);
     const run = (0, react_1.useCallback)(async (mode) => {
@@ -5212,7 +5246,7 @@ function useLab() {
     }, []);
     return {
         brain: brainRef.current, config, setConfig, records, cases, setCases, caseResults, caseSummary, prepInfo, bestInfo,
-        live, evals, progress, logs, setLogs, toast, hasAutosave, autosaveAt,
+        live, evals, progress, logs, setLogs, toast, hasAutosave, autosaveAt, evalHistory, clearEvalHistory,
         importFile, importText, addRecord, removeRecord, clearRecords, setRecords, loadDemoData,
         chooseDatasetFolder, folderInfo, folderScanning,
         loadBrainFile, createNew, prepare, checkNow, run, stop, downloadBrain, downloadBest, restoreBest, restoreAutosave,
