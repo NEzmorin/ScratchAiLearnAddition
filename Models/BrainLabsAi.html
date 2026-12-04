@@ -3855,6 +3855,37 @@ function generate(b, prompt, systemPrompt, o) {
 }
 exports.generateThinking = generateThinking;
 
+const QUALITY_STOP_WORDS = new Set([
+    'что', 'как', 'кто', 'где', 'когда', 'почему', 'зачем', 'это', 'есть', 'или', 'для', 'при', 'про', 'над', 'под', 'так', 'мне', 'мой', 'моя', 'мои', 'твой', 'ваш', 'ли', 'бы', 'же', 'и', 'а', 'но',
+    'the', 'and', 'how', 'what', 'why', 'who', 'where', 'when', 'is', 'are', 'of', 'to', 'in', 'on', 'a', 'an', 'for', 'with'
+]);
+function evaluateCandidateQuality(prompt, continuation) {
+    const terms = (value) => new Set((0, exports.tokenize)(value)
+        .filter((t) => /[\\p{L}\\p{N}]/u.test(t) && t.length >= 3 && !QUALITY_STOP_WORDS.has(t)));
+    const promptTerms = terms(prompt);
+    const answerTerms = terms(continuation);
+    let overlap = 0;
+    for (const t of promptTerms) if (answerTerms.has(t)) overlap++;
+    const relevance = promptTerms.size ? overlap / promptTerms.size : 0.5;
+    const isQuestion = /[?？]|^\\s*(что|кто|где|когда|почему|зачем|как|какой|какая|какие|сколько|можно ли)\\b/i.test(String(prompt || ''));
+    const directStart = /^(да|нет|верно|неверно|это|потому|сначала|во-первых|коротко)\\b/i.test(String(continuation || '').trim());
+    const directness = isQuestion ? (directStart ? 1 : relevance >= 0.25 ? 0.72 : 0.3) : (relevance >= 0.3 ? 0.85 : 0.55);
+    const answerWordCount = (0, exports.tokenize)(continuation).filter((t) => /[\\p{L}\\p{N}]/u.test(t)).length;
+    const completeness = answerWordCount < 3 ? 0.25 : answerWordCount < 6 ? 0.65 : answerWordCount <= 55 ? 1 : Math.max(0.25, 1 - (answerWordCount - 55) * 0.015);
+    const assertions = new Map();
+    const assertionPattern = /\\b([\\p{L}\\p{N}_-]{3,})\\s+(?:(?:—|–|-)\\s*)?(не\\s+)?(является|это|есть|был|была|были|будет|работает|существует|может|должен|должна|должны)\\s+([\\p{L}\\p{N}_-]{3,})\\b/giu;
+    for (const match of String(continuation || '').matchAll(assertionPattern)) {
+        const key = [match[1], match[3], match[4]].map((x) => x.toLocaleLowerCase('ru')).join(':');
+        const polarity = !!match[2];
+        if (!assertions.has(key)) assertions.set(key, new Set());
+        assertions.get(key).add(polarity);
+    }
+    let contradictions = 0;
+    for (const polarities of assertions.values()) if (polarities.size > 1) contradictions++;
+    const consistency = Math.max(0.1, 1 - contradictions * 0.6);
+    const qualityScore = (0, exports.clamp)(relevance * 0.45 + directness * 0.2 + completeness * 0.15 + consistency * 0.2, 0, 1);
+    return { qualityScore, relevance, directness, completeness, consistency, contradictions, answerWordCount };
+}
 function scoreContinuation(b, prompt, systemPrompt, continuation, plan = '') {
     const m = b.model, vocab = b.vocab, map = new Map(vocab.map((t, i) => [t, i])), ctx = m.contextSize;
     const sys = (0, exports.tokenize)(systemPrompt).filter((t) => map.has(t))
@@ -3866,20 +3897,19 @@ function scoreContinuation(b, prompt, systemPrompt, continuation, plan = '') {
     const promptCap = Math.max(1, dynCap - planCap - 2);
     let dynamic = ['<user>', ...promptIds.slice(-promptCap), ...planIds.slice(-planCap), '<assistant>']
         .map((t) => (map.has(t) ? map.get(t) : 1)).slice(-dynCap);
-    const s = makeScratch(b);
+    const scratch = makeScratch(b);
     const ids = (0, exports.tokenize)(continuation).map((t) => (map.has(t) ? map.get(t) : 1));
     if (!ids.length)
-        return { score: -Infinity, meanLogProb: -Infinity, repeatRatio: 1, tokenCount: 0 };
+        return { score: -Infinity, modelScore: -Infinity, meanLogProb: -Infinity, repeatRatio: 1, tokenCount: 0, qualityScore: 0, relevance: 0, directness: 0, contradictions: 0 };
     let logSum = 0;
     for (const target of ids) {
         const input = sys.concat(dynamic);
-        while (input.length < ctx)
-            input.unshift(0);
-        forward(m, input.slice(-ctx), s);
-        logSum += Math.log(Math.max(1e-12, s.probs[target]));
+        while (input.length < ctx) input.unshift(0);
+        forward(m, input.slice(-ctx), scratch);
+        logSum += Math.log(Math.max(1e-12, scratch.probs[target]));
         dynamic = dynamic.concat([target]).slice(-dynCap);
     }
-    const words = ids.filter((id) => /[\p{L}\p{N}]/u.test(vocab[id] || ''));
+    const words = ids.filter((id) => /[\\p{L}\\p{N}]/u.test(vocab[id] || ''));
     const unique = new Set(words);
     const repeatRatio = words.length ? 1 - unique.size / words.length : 1;
     const bigrams = new Map();
@@ -3894,9 +3924,12 @@ function scoreContinuation(b, prompt, systemPrompt, continuation, plan = '') {
     const shortPenalty = Math.max(0, 3 - words.length) * 0.35;
     const longPenalty = Math.max(0, words.length - 16) * 0.025;
     const punctuationBonus = /[.!?]$/.test(String(continuation).trim()) ? 0.04 : 0;
-    const score = meanLogProb - repeatRatio * 1.25 - repeatedBigrams * 0.45 - shortPenalty - longPenalty + punctuationBonus;
-    return { score, meanLogProb, repeatRatio, tokenCount: ids.length };
+    const modelScore = meanLogProb - repeatRatio * 1.25 - repeatedBigrams * 0.45 - shortPenalty - longPenalty + punctuationBonus;
+    const quality = evaluateCandidateQuality(prompt, continuation);
+    const score = modelScore + (quality.qualityScore - 0.5) * 1.5 - quality.contradictions * 0.6;
+    return { score, modelScore, meanLogProb, repeatRatio, tokenCount: ids.length, ...quality };
 }
+
 function generateThinking(b, prompt, systemPrompt, o = {}) {
     const requested = Math.floor(Number(o.thinkCandidates) || 3);
     const candidateCount = (0, exports.clamp)(requested, 2, 5);
@@ -3943,11 +3976,11 @@ function generateThinking(b, prompt, systemPrompt, o = {}) {
     const chosen = finals[0] || { text: selectedConcept, score: concepts[0].score };
     return {
         text: chosen.text,
-        concepts: concepts.map((x) => ({ text: x.text, score: x.score, meanLogProb: x.meanLogProb, repeatRatio: x.repeatRatio })),
+        concepts: concepts.map((x) => ({ text: x.text, score: x.score, modelScore: x.modelScore, qualityScore: x.qualityScore, relevance: x.relevance, directness: x.directness, contradictions: x.contradictions, meanLogProb: x.meanLogProb, repeatRatio: x.repeatRatio })),
         selectedConcept,
-        finalScores: finals.map((x) => ({ score: x.score, meanLogProb: x.meanLogProb, repeatRatio: x.repeatRatio })),
+        finalScores: finals.map((x) => ({ score: x.score, modelScore: x.modelScore, qualityScore: x.qualityScore, relevance: x.relevance, directness: x.directness, contradictions: x.contradictions, meanLogProb: x.meanLogProb, repeatRatio: x.repeatRatio })),
         selectedFinal: 0,
-        note: 'Отбор основан на вероятности токенов самой модели и штрафе за повторы. Это не проверка смысла или фактов.',
+        note: 'Варианты оцениваются по вероятности модели, повторам, тематическому совпадению, прямоте ответа и внутренним противоречиям. Это эвристическая оценка, не полноценная проверка смысла или фактов.',
     };
 }
 
@@ -5307,8 +5340,8 @@ function ChatTab({ lab }) {
         (0, jsx_runtime_1.jsx)("summary", { className: "cursor-pointer text-fuchsia-200", children: "Показать варианты размышления" }),
         (0, jsx_runtime_1.jsx)("div", { className: "mt-2 space-y-2", children: [
             (0, jsx_runtime_1.jsxs)("div", { children: [(0, jsx_runtime_1.jsx)("b", { children: "Выбранный концепт: " }), m.thoughts.selectedConcept || "не создан"] }),
-            ...(m.thoughts.concepts || []).map((x, i) => (0, jsx_runtime_1.jsxs)("div", { className: "rounded-md bg-black/20 p-2", children: ["Концепт ", i + 1, " · оценка ", Number(x.score).toFixed(2), (0, jsx_runtime_1.jsx)("div", { className: "mt-1 text-slate-300", children: x.text })] }, i)),
-            (0, jsx_runtime_1.jsxs)("div", { children: ["Оценки финальных черновиков: ", (m.thoughts.finalScores || []).map((x) => Number(x.score).toFixed(2)).join(" · ")] }),
+            ...(m.thoughts.concepts || []).map((x, i) => (0, jsx_runtime_1.jsxs)("div", { className: "rounded-md bg-black/20 p-2", children: ["Концепт ", i + 1, " · итог ", Number(x.score).toFixed(2), " · качество ", Math.round((x.qualityScore || 0) * 100), "% · тема ", Math.round((x.relevance || 0) * 100), "% · противоречия ", x.contradictions || 0, (0, jsx_runtime_1.jsx)("div", { className: "mt-1 text-slate-300", children: x.text })] }, i)),
+            (0, jsx_runtime_1.jsxs)("div", { children: ["Оценки финальных черновиков: ", (m.thoughts.finalScores || []).map((x) => Number(x.score).toFixed(2) + " (качество " + Math.round((x.qualityScore || 0) * 100) + "%; тема " + Math.round((x.relevance || 0) * 100) + "%; противоречия " + (x.contradictions || 0) + ")").join(" · ")] }),
             (0, jsx_runtime_1.jsx)("p", { className: "text-amber-300/80", children: m.thoughts.note })
         ] })
     ] }),
