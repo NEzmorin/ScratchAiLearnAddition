@@ -700,6 +700,10 @@ def collate_examples(batch):
 def load_adam_state(model_data: dict[str, Any], model: TorchBrainModel, optimizer: torch.optim.Optimizer, device: torch.device):
     moments, variances = model_data.get("m", {}), model_data.get("vAdam", {})
     step = max(0, int(model_data.get("t", 0) or 0))
+    # Fused CUDA Adam expects its step counter on the parameter device;
+    # regular/foreach Adam keeps the scalar counter on CPU.
+    fused = bool(optimizer.defaults.get("fused", False))
+    step_device = device if fused else torch.device("cpu")
     for key, parameter in model.params.items():
         if key not in moments or key not in variances:
             continue
@@ -707,7 +711,7 @@ def load_adam_state(model_data: dict[str, Any], model: TorchBrainModel, optimize
             avg = torch.as_tensor(moments[key], dtype=torch.float32, device=device)
             avg_sq = torch.as_tensor(variances[key], dtype=torch.float32, device=device)
             if avg.shape == parameter.shape and avg_sq.shape == parameter.shape:
-                optimizer.state[parameter] = {"step": torch.tensor(float(step)), "exp_avg": avg.clone(), "exp_avg_sq": avg_sq.clone()}
+                optimizer.state[parameter] = {"step": torch.tensor(float(step), device=step_device), "exp_avg": avg.clone(), "exp_avg_sq": avg_sq.clone()}
         except (TypeError, ValueError, RuntimeError):
             continue
 
