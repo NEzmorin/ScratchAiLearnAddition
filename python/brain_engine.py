@@ -339,7 +339,7 @@ def parameter_keys(model_data: dict[str, Any]) -> list[str]:
 class TorchBrainModel(nn.Module):
     def __init__(self, model_data: dict[str, Any], device: torch.device):
         super().__init__()
-        self.architecture = model_data["architecture"]
+        self.architecture = model_data.get("architecture", "mlp-v1" if int(model_data.get("version", 1)) == 1 else "mlp-v2")
         self.heads = int(model_data.get("heads", 1))
         self.layers = int(model_data.get("layerCount", 1))
         self.context = int(model_data["contextSize"])
@@ -689,7 +689,7 @@ def export_runtime(brain: dict[str, Any], model: TorchBrainModel, optimizer: tor
     data["m"], data["vAdam"] = m_out, v_out
     data["t"] = max(steps, default=int(data.get("t", 0) or 0))
     training = brain.setdefault("training", {})
-    training["steps"] = int(training.get("steps", 0) or 0) + updates
+    training["steps"] = max(int(training.get("steps", 0) or 0), int(data.get("t", 0) or 0))
     training["learningRate"] = learning_rate
     training["trainLoss"] = training["loss"] = train_loss
     if val_loss is not None:
@@ -1045,11 +1045,13 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                         if val_loss is not None:
                             best_val = min(best_val, val_loss)
                         no_improve = 0
-                        _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, mean_loss, val_loss, lr)
-                        save_brain(best_path, brain)
-                        save_brain(autosave_path, brain)
                     else:
                         no_improve += 1
+                    # Save a resumable current checkpoint at every evaluation, not only on improvements.
+                    _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, mean_loss, val_loss, lr)
+                    save_brain(autosave_path, brain)
+                    if improved:
+                        save_brain(best_path, brain)
                     callback({"type": "progress", "examples": examples_seen, "updates": updates, "epoch": epoch,
                               "speed": examples_seen / elapsed, "elapsed": elapsed, "train_loss": mean_loss,
                               "ema": ema_loss, "val_loss": val_loss, "lr": lr, "best_val": best_val,
@@ -1067,10 +1069,6 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                         stop_reason = "target_score"
                         break
                     since_eval = 0
-                    last_checkpoint = now
-                if now - last_checkpoint >= 60:
-                    _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, loss_sum / max(1, loss_weight), val_loss, lr)
-                    save_brain(autosave_path, brain)
                     last_checkpoint = now
             if stop_reason in {"user", "budget", "max_examples", "patience", "target_score"}:
                 break
