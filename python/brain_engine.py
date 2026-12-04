@@ -369,11 +369,10 @@ class TorchBrainModel(nn.Module):
             return F.linear(hidden, p["W2"], p["b2"])
 
         x = x + p["positionEmbeddings"].unsqueeze(0)
-        # Every valid training/generation row ends with a real token
-        # (the target follows <assistant>, and prompts end with <assistant>).
-        # Avoid .any() + Python branching here: converting a CUDA scalar to bool
-        # synchronizes the CPU and GPU on every forward pass.
+        # Keep the legacy all-padding fallback without a Python bool check:
+        # that check would synchronize CUDA on every forward pass.
         active = token_ids.ne(0)
+        active[:, -1] |= ~active.any(dim=1)
         query = x[:, -1, :]
         if self.architecture == "transformer-causal-1h-v1":
             q = query @ p["Wq"]
