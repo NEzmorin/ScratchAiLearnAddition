@@ -3309,6 +3309,24 @@ function makeScratch(b) {
             dX: new Float64Array(c * e), grad: zerosLike(m),
         };
     }
+    if (m.architecture === 'transformer-mh-v1') {
+        return {
+            x: new Float64Array(c * e), dX: new Float64Array(c * e),
+            logits: new Float64Array(v), probs: new Float64Array(v), dLogits: new Float64Array(v),
+            dLast: new Float64Array(e), activePositions: [],
+            layers: Array.from({ length: m.layerCount }, () => ({
+                queryInput: new Float64Array(e), q: new Float64Array(e),
+                k: new Float64Array(c * e), values: new Float64Array(c * e),
+                scores: new Float64Array(c * m.heads), att: new Float64Array(c * m.heads),
+                context: new Float64Array(e), attOut: new Float64Array(e),
+                hidden: new Float64Array(e), ff1: new Float64Array(h), ff2: new Float64Array(e), final: new Float64Array(e),
+                dContext: new Float64Array(e), dAttOut: new Float64Array(e),
+                dQ: new Float64Array(e), dK: new Float64Array(c * e), dV: new Float64Array(c * e),
+                dQueryInput: new Float64Array(e), dHidden: new Float64Array(e), dFF1: new Float64Array(h),
+            })),
+            grad: zerosLike(m),
+        };
+    }
     if (m.architecture === 'mlp-deep-v1') {
         return {
             x: new Float64Array(c * e),
@@ -3395,6 +3413,82 @@ function forwardTransformer(m, input, s) {
     for (let token = 0; token < v; token++) { const p = Math.exp((0, exports.clamp)(s.logits[token] - maxLogit, -40, 40)); s.probs[token] = p; sum += p; }
     for (let token = 0; token < v; token++) s.probs[token] /= sum;
 }
+function forwardTransformerMulti(m, input, s) {
+    const v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+    const heads = m.heads, headDim = e / heads, invScale = 1 / Math.sqrt(headDim), last = c - 1, lastOff = last * e;
+    s.activePositions.length = 0;
+    for (let p = 0; p < c; p++) {
+        const raw = input[p], id = raw >= 0 && raw < v ? raw : 1;
+        const row = m.embeddings[id], pos = m.positionEmbeddings[p], off = p * e;
+        for (let j = 0; j < e; j++) s.x[off + j] = row[j] + pos[j];
+        if (id !== 0) s.activePositions.push(p);
+    }
+    if (!s.activePositions.length) s.activePositions.push(last);
+    let previous = s.x.subarray(lastOff, lastOff + e);
+    for (let layer = 0; layer < m.layerCount; layer++) {
+        const cache = s.layers[layer], suffix = String(layer);
+        const Wq = m['Wq' + suffix], Wk = m['Wk' + suffix], Wv = m['Wv' + suffix], Wo = m['Wo' + suffix];
+        const Wff1 = m['Wff1_' + suffix], bff1 = m['bff1_' + suffix], Wff2 = m['Wff2_' + suffix], bff2 = m['bff2_' + suffix];
+        cache.queryInput.set(previous);
+        cache.q.fill(0); cache.k.fill(0); cache.values.fill(0);
+        cache.scores.fill(0); cache.att.fill(0); cache.context.fill(0); cache.attOut.fill(0);
+        for (let out = 0; out < e; out++) for (let j = 0; j < e; j++) cache.q[out] += cache.queryInput[j] * Wq[j][out];
+        for (const p of s.activePositions) {
+            const off = p * e;
+            for (let out = 0; out < e; out++) {
+                let key = 0, value = 0;
+                for (let j = 0; j < e; j++) { key += s.x[off + j] * Wk[j][out]; value += s.x[off + j] * Wv[j][out]; }
+                cache.k[off + out] = key; cache.values[off + out] = value;
+            }
+        }
+        for (let head = 0; head < heads; head++) {
+            const headOff = head * headDim;
+            let maxScore = -Infinity;
+            for (const p of s.activePositions) {
+                const off = p * e + headOff;
+                let score = 0;
+                for (let j = 0; j < headDim; j++) score += cache.q[headOff + j] * cache.k[off + j];
+                score *= invScale; cache.scores[head * c + p] = score;
+                if (score > maxScore) maxScore = score;
+            }
+            let denom = 0;
+            for (const p of s.activePositions) {
+                const idx = head * c + p;
+                cache.att[idx] = Math.exp((0, exports.clamp)(cache.scores[idx] - maxScore, -40, 40));
+                denom += cache.att[idx];
+            }
+            for (const p of s.activePositions) cache.att[head * c + p] /= denom;
+            for (const p of s.activePositions) {
+                const off = p * e + headOff, a = cache.att[head * c + p];
+                for (let j = 0; j < headDim; j++) cache.context[headOff + j] += a * cache.values[off + j];
+            }
+        }
+        for (let out = 0; out < e; out++) for (let j = 0; j < e; j++) cache.attOut[out] += cache.context[j] * Wo[j][out];
+        for (let j = 0; j < e; j++) cache.hidden[j] = Math.tanh(cache.queryInput[j] + cache.attOut[j]);
+        for (let out = 0; out < h; out++) {
+            let z = bff1[out];
+            for (let j = 0; j < e; j++) z += cache.hidden[j] * Wff1[j][out];
+            cache.ff1[out] = Math.tanh(z);
+        }
+        for (let out = 0; out < e; out++) {
+            let z = bff2[out];
+            for (let j = 0; j < h; j++) z += cache.ff1[j] * Wff2[j][out];
+            cache.ff2[out] = z;
+            cache.final[out] = Math.tanh(cache.hidden[out] + z);
+        }
+        previous = cache.final;
+    }
+    const final = s.layers[m.layerCount - 1].final;
+    let maxLogit = -Infinity;
+    for (let token = 0; token < v; token++) {
+        let z = m.bout[token];
+        for (let j = 0; j < e; j++) z += final[j] * m.Wout[j][token];
+        s.logits[token] = z; if (z > maxLogit) maxLogit = z;
+    }
+    let sum = 0;
+    for (let token = 0; token < v; token++) { const p = Math.exp((0, exports.clamp)(s.logits[token] - maxLogit, -40, 40)); s.probs[token] = p; sum += p; }
+    for (let token = 0; token < v; token++) s.probs[token] /= sum;
+}
 function forwardDeepMlp(m, input, s) {
     const v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     for (let p = 0; p < c; p++) {
@@ -3434,6 +3528,7 @@ function forwardDeepMlp(m, input, s) {
 }
 function forward(m, input, s) {
     if (m.architecture === 'transformer-causal-1h-v1') return forwardTransformer(m, input, s);
+    if (m.architecture === 'transformer-mh-v1') return forwardTransformerMulti(m, input, s);
     if (m.architecture === 'mlp-deep-v1') return forwardDeepMlp(m, input, s);
     const v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     const x = s.x, hidden1 = s.hidden, logits = s.logits, probs = s.probs;
