@@ -5736,8 +5736,9 @@ function useLab() {
             name, count: value.count, passed: value.passed,
             avg: value.scoreSum / value.count, passRate: value.passed / value.count,
         }));
-        const identity = brain.model.architecture === 'transformer-causal-1h-v1'
-            ? 'Transformer v3' : brain.model.architecture === 'mlp-deep-v1' ? 'MLP v3' : brain.model.Wmid ? 'MLP v2' : 'MLP v1';
+        const identity = brain.model.architecture === 'transformer-mh-v1'
+            ? 'Transformer v4' : brain.model.architecture === 'transformer-causal-1h-v1'
+                ? 'Transformer v3' : brain.model.architecture === 'mlp-deep-v1' ? 'MLP v3' : brain.model.Wmid ? 'MLP v2' : 'MLP v1';
         const entry = {
             id: Date.now() + '-' + Math.random().toString(36).slice(2, 7),
             at: Date.now(), architecture: identity,
@@ -5888,9 +5889,9 @@ function useLab() {
                     log('GPU недоступен для этой модели или браузера: ' + (gpuError?.message || String(gpuError)) + '. Переключаюсь на CPU.', 'warn');
                 }
             }
-            if (!cpuPool && brain.model.architecture === 'transformer-causal-1h-v1') {
+            if (!cpuPool && (brain.model.architecture === 'transformer-causal-1h-v1' || brain.model.architecture === 'transformer-mh-v1')) {
                 cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
-                log('Transformer v3: CPU-режим · последовательное обучение.', 'warn');
+                log((brain.model.architecture === 'transformer-mh-v1' ? 'Transformer v4 multi-head' : 'Transformer v3') + ': CPU-режим · последовательное обучение.', 'warn');
             } else if (!cpuPool && !(Number(cfg.cpuWorkers) > 0) && detectedCores === 1) {
                 cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
                 log('Обнаружено одно логическое ядро: включено щадящее последовательное CPU-обучение с передачей управления интерфейсу.', 'warn');
@@ -6439,7 +6440,7 @@ function ChatTab({ lab }) {
         (0, jsx_runtime_1.jsx)("input", { type: "checkbox", className: "mt-0.5 accent-indigo-400", checked: !!c.adaptiveLearning, onChange: (e) => lab.setConfig({ adaptiveLearning: e.target.checked }) }),
         (0, jsx_runtime_1.jsxs)("span", { children: [
             (0, jsx_runtime_1.jsx)("span", { className: "block font-medium text-slate-200", children: "Адаптивное обучение на исправлениях" }),
-            (0, jsx_runtime_1.jsx)("span", { className: "mt-1 block text-slate-500", children: "При нажатии «В датасет» модель сразу делает небольшую серию обновлений весов. Работает с MLP v1/v2/v3; Transformer v3 в этом адаптивном режиме пока не поддерживается. Не зависит от режима чата." })
+            (0, jsx_runtime_1.jsx)("span", { className: "mt-1 block text-slate-500", children: "При нажатии «В датасет» модель сразу делает небольшую серию обновлений весов. Работает с MLP v1/v2/v3 и Transformer v3/v4. Не зависит от режима чата." })
         ] })
     ] }),
     (0, jsx_runtime_1.jsxs)("div", { className: "flex items-center justify-between gap-2", children: [
