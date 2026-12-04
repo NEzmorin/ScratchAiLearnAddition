@@ -51,6 +51,20 @@ The Chat tab keeps a small user-style profile separately from the neural brain. 
 
 Only the preference state and confirmation counters are stored in browser local storage under `brainlab.user-memory.v1`. Chat messages are not written to this profile. The profile is local to the current browser and does not travel with the exported brain JSON. It does not modify model weights, vocabulary, gradients or Adam state. It influences decoding instructions and response token limits; the no-emoji preference also removes emoji from the final generated text. Use **Сбросить память** in the Chat tab to clear it.
 
+## Adaptive learning from explicit corrections
+
+The Chat tab includes an opt-in **Адаптивное обучение на исправлениях** setting (off by default). When enabled, submitting a correction with **В датасет** does more than queue another training record: Brain Lab also performs a small online update using that exact user/assistant pair. It does not train on every ordinary message or infer a target answer from an unreviewed prompt. The feature is independent of the selected chat generation mode and uses the shared `trainStep` path for legacy MLP v1, MLP v2 and Transformer v3.
+
+Each correction is limited to 4–32 optimizer updates at a reduced learning rate, with browser yields during the update. The brain vocabulary is extended when capacity allows. The trainer measures loss on the correction before and after the update; if model values become non-finite or the correction loss worsens by more than 15%, it restores the pre-update checkpoint. Successful updates invalidate the old best-validation checkpoint, mark the prepared corpus as stale, and write the new brain to the local IndexedDB autosave. If full training is already running, the correction is still added to the dataset but the immediate update is skipped.
+
+This is small supervised fine-tuning on one reviewed example, not a general human-like understanding mechanism. It can overfit a correction; continue training and evaluate on a held-out test set. The separate style-preference profile does not change neural weights.
+
+## Intelligence tests and version comparisons (Update 6)
+
+The Eval tab's **Добавить тест-пак** button adds a built-in `core-v1` suite covering dialogue, questions, a false-premise trap, negation, multi-turn context, longer context retrieval, continuation and instruction following. Cases retain their category so the result view and history can break scores down by topic. The separate preference-memory self-test runs six checks against the actual preference-detection and confirmation helpers.
+
+Each **Проверить** run stores a local snapshot with architecture, parameter count, vocabulary size, training steps, overall score/pass rate and per-category results. The history can compare consecutive runs when the suite identifier and test count match. Results are browser-local; they are not added to brain JSON or uploaded. The text-matching/keyword score is a lightweight regression signal, not a full semantic intelligence benchmark.
+
 ## Compatibility and limitations
 
 - Continuing from a loaded brain keeps its architecture, vocabulary, embeddings, dense-layer weights, and Adam state. New-brain creation defaults to MLP v2 and offers Transformer v3 as a separate experimental choice. MLP creation is capped at 330,000 parameters; its supported dimensions remain within the TurboWarp extension's limits. Legacy Brain v1/v2 files remain loadable and trainable with their original MLP architectures.
