@@ -46,6 +46,14 @@ The standalone browser trainer includes a Chat mode called **Размышлен�
 
 The browser Chat tab has a separate local preference profile. Repeated explicit requests can enable shorter or more detailed answers and emoji preferences. The profile is stored in browser local storage, is not included in brain JSON, and never changes neural weights or optimizer state. A preference requires two confirmations and can be cleared from the Chat tab.
 
+## Adaptive learning from corrections
+
+The browser trainer has an opt-in **Адаптивное обучение на исправлениях** setting in the Chat tab. When enabled, clicking **В датасет** on an explicit answer correction performs a small guarded online update of the weights (4–32 updates), then autosaves locally. It supports MLP v1/v2 and Transformer v3 and works independently of fast/thinking generation mode. Ordinary chat messages do not trigger training. The update is rolled back if values become non-finite or the correction loss deteriorates substantially. This small update can overfit one correction; use the regular dataset trainer and held-out tests as well.
+
+## Intelligence regression tests
+
+The Eval tab offers a built-in categorized test pack, a six-check self-test for preference memory, and a local comparison history across model runs. See [Models/README.md](Models/README.md) for coverage and scoring limitations.
+
 ## Brain format
 JSON format identifier: `ScratchAiLearnAddition.Brain`.
 - Version 1: legacy single-hidden-layer architecture.
