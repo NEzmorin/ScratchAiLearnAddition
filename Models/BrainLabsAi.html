@@ -4338,7 +4338,7 @@ async function createWebGpuMlpPool(brain) {
     const targetBuffer = makeBuffer(maxBatch * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     const xBuffer = makeBuffer(maxBatch * c * e * 4, GPUBufferUsage.STORAGE);
     const activationBuffer = makeBuffer(maxBatch * layers * h * 4, GPUBufferUsage.STORAGE);
-    const gradientBuffer = makeBuffer(maxBatch * layout.total * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    const gradientBuffer = makeBuffer(maxBatch * layout.total * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST);
     const lossBuffer = makeBuffer(maxBatch * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
     const parameterBuffer = makeBuffer(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
     const momentBuffer = makeBuffer(bytes, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
