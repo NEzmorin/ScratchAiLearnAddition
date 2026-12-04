@@ -1252,23 +1252,34 @@ def preference_self_test() -> dict[str, Any]:
 
 
 def preference_update(profile: dict[str, Any], message: str) -> bool:
-    low = message.lower()
-    rules = [
-        ("verbosity", "short", ("короче", "кратко", "без воды", "покороче")),
-        ("verbosity", "detailed", ("подробнее", "развернуто", "подробно")),
-        ("emoji", "none", ("без эмодзи", "без смайлов", "не используй эмодзи")),
-        ("emoji", "some", ("добавляй эмодзи", "можно эмодзи", "со смайлами")),
-    ]
+    low = message.lower().replace("ё", "е")
+    signals: dict[str, str] = {}
+    if re.search(r"(отвечай|пиши|говори|делай).{0,35}(короче|кратко|сжато)|(слишком длинно|много текста|сократи ответ|покороче)", low):
+        signals["verbosity"] = "short"
+    elif re.search(r"(отвечай|пиши|объясняй|расскажи).{0,35}(подробнее|развернуто|детальнее)|(добавь деталей|не хватает подробност)", low):
+        signals["verbosity"] = "detailed"
+    if re.search(r"(без эмодзи|без смайлик|не используй эмодзи|не ставь эмодзи)", low):
+        signals["emoji"] = "none"
+    elif re.search(r"(добавляй эмодзи|используй эмодзи|с эмодзи|со смайликами)", low):
+        signals["emoji"] = "some"
+
     changed = False
     prefs = profile.setdefault("preferences", {})
     pending = profile.setdefault("pending", {})
-    for field, value, phrases in rules:
-        if any(phrase in low for phrase in phrases):
-            key = f"{field}:{value}"
-            pending[key] = pending.get(key, 0) + 1
-            if pending[key] >= 2 and prefs.get(field) != value:
-                prefs[field] = value
-                changed = True
+    for field, desired in signals.items():
+        if prefs.get(field, "normal") == desired:
+            continue
+        item = pending.get(field, {})
+        if isinstance(item, dict) and item.get("value") == desired:
+            item["count"] = min(2, int(item.get("count", 0)) + 1)
+        else:
+            item = {"value": desired, "count": 1}
+        if item["count"] >= 2:
+            prefs[field] = desired
+            pending.pop(field, None)
+            changed = True
+        else:
+            pending[field] = item
     return changed
 
 
