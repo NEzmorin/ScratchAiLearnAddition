@@ -792,6 +792,7 @@ class BrainRuntime:
         self.model = TorchBrainModel(brain["model"], self.device).eval()
         self.vocab = brain["vocab"]
         self.token_to_id = {token: i for i, token in enumerate(self.vocab)}
+        self.system_prompt = brain.get("settings", {}).get("systemPrompt", "")
 
     @torch.no_grad()
     def logits(self, token_ids: list[int]) -> torch.Tensor:
@@ -923,7 +924,7 @@ DEFAULT_CASES = [
 def run_cases(runtime: BrainRuntime, cases: list[dict[str, Any]], threshold: float = 0.55):
     rows = []
     for case in cases:
-        output = runtime.generate(case["prompt"], max_tokens=60, greedy=True)
+        output = runtime.generate(case["prompt"], getattr(runtime, "system_prompt", ""), max_tokens=60, greedy=True)
         rows.append({"category": case.get("category", "custom"), "prompt": case["prompt"], "expected": case["expected"],
                      "output": output, **score_answer(output, case["expected"], case.get("keywords", ""), threshold)})
     avg = sum(row["score"] for row in rows) / max(1, len(rows))
@@ -981,6 +982,9 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
 
     dataset = ExampleStream(paths, memory_records, brain["vocab"], int(data["contextSize"]), int(config.get("shuffle_buffer", 1024)))
     workers = max(0, min(int(config.get("loader_workers", 0)), max(0, (os.cpu_count() or 2) - 1)))
+    if mode == "smart" and config.get("drill", False) and workers:
+        callback({"type": "log", "text": "Дотренировка эталонов: DataLoader workers отключены, чтобы новые примеры сразу попадали в следующие эпохи."})
+        workers = 0
     loader_args = {"dataset": dataset, "batch_size": max(1, min(int(config.get("batch_size", 256)), 2048)),
                    "num_workers": workers, "pin_memory": device.type == "cuda", "drop_last": False,
                    "collate_fn": collate_examples}
@@ -1009,6 +1013,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     best_fallback_loss = float("inf")
     no_improve = 0
     last_eval_rows = []
+    drilled_prompts: set[str] = set()
     stop_reason = ""
     runtime_model.train()
     callback({"type": "log", "text": f"Устройство: {device}" + (f" · {torch.cuda.get_device_name(0)}" if device.type == "cuda" else "")})
@@ -1077,8 +1082,19 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                         temporary_brain["model"] = {"architecture": data.get("architecture"), **data}
                         temporary_brain["vocab"] = old_vocab
                         runtime = RuntimeFromModel(temp_model, old_vocab, device)
+                        runtime.system_prompt = brain.get("settings", {}).get("systemPrompt", "")
                         case_result = run_cases(runtime, cases, threshold)
                         last_eval_rows = case_result["results"]
+                        if config.get("drill", False):
+                            probability = max(0.05, min(0.60, float(config.get("drill_probability", 0.20))))
+                            for row in case_result["results"]:
+                                prompt = row["prompt"]
+                                if not row["pass"] and prompt not in drilled_prompts and random.random() < probability:
+                                    drill_record = normalize_record({"type": "qa", "user": prompt, "assistant": row["expected"], "weight": 1.5})
+                                    if drill_record:
+                                        dataset.records.append(drill_record)
+                                        drilled_prompts.add(prompt)
+                                        callback({"type": "log", "text": f"SMART DRILL: эталон добавлен в дообучение: {prompt[:72]}"})
                     mean_loss = loss_sum / max(1, loss_weight)
                     metric = case_result["avg"] if case_result else (1.0 / (1.0 + val_loss) if val_loss is not None else -mean_loss)
                     improved = (
@@ -1151,6 +1167,7 @@ class RuntimeFromModel(BrainRuntime):
         self.model = model.eval()
         self.vocab = vocab
         self.token_to_id = {token: i for i, token in enumerate(vocab)}
+        self.system_prompt = ""}
 
 
 def train_correction(brain: dict[str, Any], prompt: str, answer: str, updates: int = 8, learning_rate: float = 0.0002,
@@ -1186,6 +1203,57 @@ def train_correction(brain: dict[str, Any], prompt: str, answer: str, updates: i
         return False, f"Коррекция отменена: loss вырос с {before:.4f} до {after:.4f}"
     export_runtime(brain, model, opt, max(4, min(32, int(updates))), after, None, learning_rate)
     return True, f"Коррекция применена: loss {before:.4f} → {after:.4f}"
+
+
+def analyze_text(text: str) -> dict[str, Any]:
+    tokens = tokenize(text)
+    words = [token for token in tokens if re.fullmatch(r"[a-zа-яё0-9]+", token, re.IGNORECASE)]
+    low = text.lower()
+    negations = [word for word in ("не", "ни", "нет", "никогда", "ничего", "никак", "нельзя") if re.search(r"(?<!\\w)" + re.escape(word) + r"(?!\\w)", low)]
+    intents = []
+    if "?" in text or any(x in low for x in ("что такое", "кто такой", "почему", "зачем", "как ", "сколько", "где ", "когда")):
+        intents.append("question")
+    if any(x in low for x in ("пожалуйста", "можешь", "помоги", "сделай", "расскажи", "объясни", "напиши")):
+        intents.append("request")
+    if any(x in low for x in ("привет", "здравствуй", "добрый день", "доброе утро")):
+        intents.append("greeting")
+    if any(x in low for x in ("спасибо", "благодарю")):
+        intents.append("thanks")
+    positive = ("хорош", "отлич", "люблю", "спасибо", "класс", "здорово", "рад")
+    negative = ("плох", "ужас", "ненавиж", "бесит", "туп", "ошиб", "сломал", "не работает")
+    sentiment = sum(low.count(x) for x in positive) - sum(low.count(x) for x in negative)
+    colloquial_terms = ("бля", "блин", "хз", "чё", "че", "кароч", "короч", "лол", "кек", "имхо", "изи", "жесть")
+    colloquial = [term for term in colloquial_terms if term in low]
+    sarcasm_terms = ("ага, конечно", "ну да", "как же", "прекрасно просто", "гениально")
+    sarcasm = any(term in low for term in sarcasm_terms) or ('"' in text and "!" in text)
+    stop = {"это", "как", "что", "кто", "где", "когда", "почему", "зачем", "или", "для", "при", "под", "над",
+            "так", "вот", "там", "тут", "его", "ее", "они", "она", "оно", "мы", "вы", "мне", "тебя", "меня",
+            "the", "and", "for", "with", "that", "this"}
+    salient = [(word, count) for word, count in Counter(w for w in words if len(w) > 2 and w not in stop).most_common(12)]
+    return {
+        "tokens": len(tokens), "words": len(words), "negations": negations, "intents": intents,
+        "sentiment": "positive" if sentiment > 0 else "negative" if sentiment < 0 else "neutral",
+        "sentiment_score": sentiment, "colloquial": colloquial, "possible_sarcasm": sarcasm,
+        "salient_words": salient,
+    }
+
+
+def preference_self_test() -> dict[str, Any]:
+    checks = []
+    profile = {"preferences": {}, "pending": {}}
+    preference_update(profile, "Отвечай короче")
+    checks.append(("одного сигнала недостаточно", profile["preferences"].get("verbosity") is None))
+    preference_update(profile, "И правда, короче")
+    checks.append(("два сигнала включают краткость", profile["preferences"].get("verbosity") == "short"))
+    preference_update(profile, "Теперь отвечай подробнее")
+    checks.append(("один конфликтующий сигнал не переключает профиль", profile["preferences"].get("verbosity") == "short"))
+    preference_update(profile, "Мне нужно подробнее")
+    checks.append(("два сигнала переключают подробность", profile["preferences"].get("verbosity") == "detailed"))
+    preference_update(profile, "Без эмодзи")
+    checks.append(("один сигнал об эмодзи не активирует настройку", profile["preferences"].get("emoji") is None))
+    preference_update(profile, "Не используй эмодзи")
+    checks.append(("два сигнала отключают эмодзи", profile["preferences"].get("emoji") == "none"))
+    return {"passed": sum(ok for _, ok in checks), "total": len(checks), "checks": checks}
 
 
 def preference_update(profile: dict[str, Any], message: str) -> bool:
