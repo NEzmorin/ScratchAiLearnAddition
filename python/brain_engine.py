@@ -251,10 +251,11 @@ def collect_dataset_paths(value: Path) -> list[Path]:
 
 def scan_dataset(paths: list[Path], memory_records: list[dict[str, Any]], brain: dict[str, Any], max_validation_examples: int = 4096):
     context = int(brain["model"]["contextSize"])
+    known_tokens = set(brain["vocab"])
     stats = {"records": 0, "train_records": 0, "validation_records": 0, "train_examples": 0, "validation_examples": 0,
              "tokens": 0, "unknown": 0, "malformed_lines": 0, "relevance_filtered": 0,
              "invalid_records": 0, "types": Counter(), "token_counts": Counter()}
-    validation_sample: list[tuple[list[int], int, float]] = []
+    validation_sample: list[tuple[list[str], str, float]] = []
     rng = random.Random(0x51A7C0DE)
 
     def consume(record: dict[str, Any]):
@@ -277,7 +278,7 @@ def scan_dataset(paths: list[Path], memory_records: list[dict[str, Any]], brain:
             stats["tokens"] += len(tokens)
             for token in tokens:
                 stats["token_counts"][token] += 1
-                if token not in token_to_id:
+                if token not in known_tokens:
                     stats["unknown"] += 1
             stats["train_examples"] += max(0, len(tokens) - (len(tokens) - 1 - tokens[::-1].index("<assistant>") + 1))
 
