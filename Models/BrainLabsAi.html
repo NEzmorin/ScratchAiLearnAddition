@@ -3230,6 +3230,18 @@ function makeScratch(b) {
             dX: new Float64Array(c * e), grad: zerosLike(m),
         };
     }
+    if (m.architecture === 'mlp-deep-v1') {
+        return {
+            x: new Float64Array(c * e),
+            hiddenLayers: Array.from({ length: m.layerCount }, () => new Float64Array(h)),
+            layerBackprops: Array.from({ length: m.layerCount }, () => new Float64Array(h)),
+            layerDeltas: Array.from({ length: m.layerCount }, () => new Float64Array(h)),
+            logits: new Float64Array(v), probs: new Float64Array(v),
+            dLogits: new Float64Array(v), dX: new Float64Array(c * e),
+            embGrad: new Float64Array(v * e), seen: new Uint8Array(v), touched: [],
+            grad: zerosLike(m),
+        };
+    }
     return {
         x: new Float64Array(c * e), hidden: new Float64Array(h), hidden2: new Float64Array(h),
         logits: new Float64Array(v), probs: new Float64Array(v), dLogits: new Float64Array(v),
@@ -3304,8 +3316,46 @@ function forwardTransformer(m, input, s) {
     for (let token = 0; token < v; token++) { const p = Math.exp((0, exports.clamp)(s.logits[token] - maxLogit, -40, 40)); s.probs[token] = p; sum += p; }
     for (let token = 0; token < v; token++) s.probs[token] /= sum;
 }
+function forwardDeepMlp(m, input, s) {
+    const v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+    for (let p = 0; p < c; p++) {
+        const raw = input[p], id = raw >= 0 && raw < v ? raw : 1;
+        const row = m.embeddings[id];
+        for (let k = 0; k < e; k++) s.x[p * e + k] = row[k];
+    }
+    let previous = s.x;
+    for (let layer = 0; layer < m.layerCount; layer++) {
+        const suffix = layer === 0 ? null : (layer === 1 ? '' : String(layer));
+        const wk = layer === 0 ? 'W1' : 'Wmid' + suffix;
+        const bk = layer === 0 ? 'b1' : 'bmid' + suffix;
+        const W = m[wk], bias = m[bk], activation = s.hiddenLayers[layer];
+        for (let i = 0; i < h; i++) {
+            let z = bias[i];
+            const row = W[i];
+            for (let j = 0; j < previous.length; j++) z += row[j] * previous[j];
+            activation[i] = Math.tanh(z);
+        }
+        previous = activation;
+    }
+    let maxLogit = -Infinity;
+    for (let i = 0; i < v; i++) {
+        let z = m.b2[i];
+        const row = m.W2[i];
+        for (let j = 0; j < h; j++) z += row[j] * previous[j];
+        s.logits[i] = z;
+        if (z > maxLogit) maxLogit = z;
+    }
+    let sum = 0;
+    for (let i = 0; i < v; i++) {
+        const p = Math.exp((0, exports.clamp)(s.logits[i] - maxLogit, -40, 40));
+        s.probs[i] = p;
+        sum += p;
+    }
+    for (let i = 0; i < v; i++) s.probs[i] /= sum;
+}
 function forward(m, input, s) {
     if (m.architecture === 'transformer-causal-1h-v1') return forwardTransformer(m, input, s);
+    if (m.architecture === 'mlp-deep-v1') return forwardDeepMlp(m, input, s);
     const v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     const x = s.x, hidden1 = s.hidden, logits = s.logits, probs = s.probs;
     for (let p = 0; p < c; p++) {
@@ -3474,8 +3524,97 @@ function trainTransformerStep(b, ex, lr, s) {
     }
     return loss;
 }
+function trainDeepMlpStep(b, ex, lr, s) {
+    const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
+    const g = s.grad;
+    forwardDeepMlp(m, ex.input, s);
+    const loss = -Math.log(Math.max(1e-12, s.probs[ex.target]));
+    for (let i = 0; i < v; i++) s.dLogits[i] = s.probs[i] - (i === ex.target ? 1 : 0);
+    for (const key of Object.keys(g)) {
+        const value = g[key];
+        if (Array.isArray(value[0])) for (const row of value) row.fill(0);
+        else value.fill(0);
+    }
+    for (const back of s.layerBackprops) back.fill(0);
+    s.dX.fill(0); s.embGrad.fill(0); s.seen.fill(0); s.touched.length = 0;
+    const last = m.layerCount - 1;
+    for (let token = 0; token < v; token++) {
+        const d = s.dLogits[token];
+        g.b2[token] += d;
+        for (let j = 0; j < h; j++) {
+            g.W2[token][j] += s.hiddenLayers[last][j] * d;
+            s.layerBackprops[last][j] += m.W2[token][j] * d;
+        }
+    }
+    for (let layer = last; layer >= 0; layer--) {
+        const suffix = layer === 0 ? null : (layer === 1 ? '' : String(layer));
+        const wk = layer === 0 ? 'W1' : 'Wmid' + suffix;
+        const bk = layer === 0 ? 'b1' : 'bmid' + suffix;
+        const W = m[wk], activation = s.hiddenLayers[layer];
+        const previous = layer === 0 ? s.x : s.hiddenLayers[layer - 1];
+        const delta = s.layerDeltas[layer], back = s.layerBackprops[layer];
+        for (let i = 0; i < h; i++) {
+            const d = back[i] * (1 - activation[i] * activation[i]);
+            delta[i] = d;
+            g[bk][i] += d;
+            const row = g[wk][i];
+            for (let j = 0; j < previous.length; j++) row[j] += previous[j] * d;
+        }
+        if (layer > 0) {
+            const priorBack = s.layerBackprops[layer - 1];
+            for (let i = 0; i < h; i++) {
+                const d = delta[i], row = W[i];
+                for (let j = 0; j < h; j++) priorBack[j] += row[j] * d;
+            }
+        } else {
+            for (let i = 0; i < h; i++) {
+                const d = delta[i], row = W[i];
+                for (let j = 0; j < previous.length; j++) s.dX[j] += row[j] * d;
+            }
+        }
+    }
+    m.t = (Number(m.t) || 0) + 1;
+    const c1 = 1 - Math.pow(B1, m.t), c2 = 1 - Math.pow(B2, m.t);
+    for (const key of Object.keys(g)) {
+        const params = m[key], moments = m.m[key], variances = m.vAdam[key], grads = g[key];
+        if (Array.isArray(params[0])) {
+            for (let i = 0; i < params.length; i++) for (let j = 0; j < params[i].length; j++) {
+                const grad = (0, exports.clamp)(grads[i][j], -5, 5);
+                const mom = B1 * moments[i][j] + (1 - B1) * grad;
+                const vel = B2 * variances[i][j] + (1 - B2) * grad * grad;
+                moments[i][j] = mom; variances[i][j] = vel;
+                params[i][j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
+            }
+        } else for (let j = 0; j < params.length; j++) {
+            const grad = (0, exports.clamp)(grads[j], -5, 5);
+            const mom = B1 * moments[j] + (1 - B1) * grad;
+            const vel = B2 * variances[j] + (1 - B2) * grad * grad;
+            moments[j] = mom; variances[j] = vel;
+            params[j] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
+        }
+    }
+    for (let p = 0; p < c; p++) {
+        const raw = ex.input[p], id = raw >= 0 && raw < v ? raw : 1;
+        if (!s.seen[id]) { s.seen[id] = 1; s.touched.push(id); }
+        const off = p * e;
+        for (let k = 0; k < e; k++) s.embGrad[id * e + k] += s.dX[off + k];
+    }
+    for (const id of s.touched) {
+        const row = m.embeddings[id], moments = m.m.embeddings[id], variances = m.vAdam.embeddings[id], off = id * e;
+        for (let k = 0; k < e; k++) {
+            const grad = (0, exports.clamp)(s.embGrad[off + k], -5, 5);
+            const mom = B1 * moments[k] + (1 - B1) * grad;
+            const vel = B2 * variances[k] + (1 - B2) * grad * grad;
+            moments[k] = mom; variances[k] = vel;
+            row[k] -= (lr * (mom / c1)) / (Math.sqrt(vel / c2) + EPS);
+        }
+    }
+    return loss;
+}
+
 function trainStep(b, ex, lr, s) {
     if (b.model.architecture === 'transformer-causal-1h-v1') return trainTransformerStep(b, ex, lr, s);
+    if (b.model.architecture === 'mlp-deep-v1') return trainDeepMlpStep(b, ex, lr, s);
     const m = b.model, v = m.vocabSize, e = m.embeddingSize, h = m.hiddenSize, c = m.contextSize;
     const x = s.x, hidden1 = s.hidden;
     forward(m, ex.input, s);
