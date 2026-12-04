@@ -2559,6 +2559,7 @@ exports.makeScratch = makeScratch;
 exports.forward = forward;
 exports.trainStep = trainStep;
 exports.createCpuWorkerPool = createCpuWorkerPool;
+exports.createCpuTransformerV4Pool = createCpuTransformerV4Pool;
 exports.createCpuSequentialFallback = createCpuSequentialFallback;
 exports.createWebGpuMlpPool = createWebGpuMlpPool;
 exports.cpuWorkerSource = cpuWorkerSource;
@@ -4119,8 +4120,214 @@ function cpuApplyGradients(brain, gradient, exampleCount, lr, layout) {
                 params[j] = update(params[j], gradient[index++], moments, variances, j);
         }
     };
+
     for (const key of Object.keys(layout.sizes))
         apply(m[key], m.m[key], m.vAdam[key], layout.meta.offsets[key]);
+}
+function transformerV4ParameterLayout(model) {
+    if (model.architecture !== 'transformer-mh-v1') throw new Error('Ожидался Transformer v4');
+    const keys = ['embeddings', 'positionEmbeddings'];
+    for (let layer = 0; layer < model.layerCount; layer++) {
+        const suffix = String(layer);
+        keys.push('Wq' + suffix, 'Wk' + suffix, 'Wv' + suffix, 'Wo' + suffix);
+        keys.push('Wff1_' + suffix, 'bff1_' + suffix, 'Wff2_' + suffix, 'bff2_' + suffix);
+    }
+    keys.push('Wout', 'bout');
+    const offsets = {}, sizes = {}, shapes = {};
+    let total = 0;
+    for (const key of keys) {
+        const value = model[key];
+        if (!Array.isArray(value) || !value.length) throw new Error('Нет параметра Transformer v4: ' + key);
+        const matrix = Array.isArray(value[0]);
+        const rows = value.length, cols = matrix ? value[0].length : 0;
+        if (matrix && value.some((row) => !Array.isArray(row) || row.length !== cols))
+            throw new Error('Повреждена матрица Transformer v4: ' + key);
+        offsets[key] = total;
+        shapes[key] = { rows, cols };
+        sizes[key] = rows * (cols || 1);
+        total += sizes[key];
+    }
+    return {
+        keys, sizes,
+        meta: {
+            keys, offsets, shapes, total,
+            architecture: model.architecture, heads: model.heads, layerCount: model.layerCount,
+            vocabSize: model.vocabSize, embeddingSize: model.embeddingSize,
+            hiddenSize: model.hiddenSize, contextSize: model.contextSize,
+        },
+    };
+}
+function cpuPackTransformerV4Parameters(model, layout) {
+    const packed = new Float32Array(layout.meta.total);
+    for (const key of layout.keys) {
+        const value = model[key], shape = layout.meta.shapes[key];
+        let cursor = layout.meta.offsets[key];
+        if (shape.cols) {
+            for (const row of value) for (let j = 0; j < row.length; j++) packed[cursor++] = row[j];
+        } else {
+            for (let j = 0; j < value.length; j++) packed[cursor++] = value[j];
+        }
+    }
+    return packed;
+}
+function transformerV4WorkerSource() {
+    return [
+        '"use strict";',
+        'const B1 = 0.9, B2 = 0.999, EPS = 1e-8;',
+        'const exports = { clamp: (x, a, b) => Math.max(a, Math.min(b, x)) };',
+        'const zerosLike = ' + zerosLike.toString() + ';',
+        'const makeScratch = ' + makeScratch.toString() + ';',
+        'const forwardTransformerMulti = ' + forwardTransformerMulti.toString() + ';',
+        'const clearDeepMlpGradients = ' + clearDeepMlpGradients.toString() + ';',
+        'const applyDeepMlpGradients = ' + applyDeepMlpGradients.toString() + ';',
+        'const trainTransformerMultiStep = ' + trainTransformerMultiStep.toString() + ';',
+        'let model = null, brain = null, scratch = null;',
+        'function initializeModel(meta, modelMeta) {',
+        '  const m = Object.assign({}, modelMeta);',
+        '  for (const key of meta.keys) {',
+        '    const shape = meta.shapes[key];',
+        '    m[key] = shape.cols ? Array.from({ length: shape.rows }, () => new Array(shape.cols).fill(0)) : new Array(shape.rows).fill(0);',
+        '  }',
+        '  m.t = 0; return m;',
+        '}',
+        'function loadWeights(meta, buffer) {',
+        '  const flat = new Float32Array(buffer);',
+        '  for (const key of meta.keys) {',
+        '    const shape = meta.shapes[key], offset = meta.offsets[key];',
+        '    if (shape.cols) {',
+        '      for (let i = 0; i < shape.rows; i++) {',
+        '        const row = model[key][i], base = offset + i * shape.cols;',
+        '        for (let j = 0; j < shape.cols; j++) row[j] = flat[base + j];',
+        '      }',
+        '    } else {',
+        '      const row = model[key], base = offset;',
+        '      for (let j = 0; j < shape.rows; j++) row[j] = flat[base + j];',
+        '    }',
+        '  }',
+        '}',
+        'function packGradients(meta, grad) {',
+        '  const packed = new Float32Array(meta.total);',
+        '  for (const key of meta.keys) {',
+        '    const shape = meta.shapes[key], value = grad[key]; let cursor = meta.offsets[key];',
+        '    if (shape.cols) { for (const row of value) for (let j = 0; j < row.length; j++) packed[cursor++] = row[j]; }',
+        '    else { for (let j = 0; j < value.length; j++) packed[cursor++] = value[j]; }',
+        '  }',
+        '  return packed;',
+        '}',
+        'self.onmessage = function(event) {',
+        '  const data = event.data || {}, id = data.id;',
+        '  try {',
+        '    const meta = data.meta;',
+        '    if (!model) { model = initializeModel(meta, data.modelMeta); brain = { model }; scratch = makeScratch(brain); }',
+        '    loadWeights(meta, data.weightsBuffer);',
+        '    clearDeepMlpGradients(scratch);',
+        '    const inputs = new Int32Array(data.inputsBuffer), targets = new Int32Array(data.targetsBuffer);',
+        '    let lossSum = 0; const c = meta.contextSize;',
+        '    for (let n = 0; n < targets.length; n++) {',
+        '      const input = inputs.subarray(n * c, (n + 1) * c);',
+        '      lossSum += trainTransformerMultiStep(brain, { input, target: targets[n] }, data.learningRate, scratch, true);',
+        '    }',
+        '    const gradients = packGradients(meta, scratch.grad);',
+        '    self.postMessage({ id, gradientBuffer: gradients.buffer, lossSum, count: targets.length }, [gradients.buffer]);',
+        '  } catch (error) { self.postMessage({ id, error: String(error && error.message || error) }); }',
+        '};',
+    ].join('\n');
+}
+function createCpuTransformerV4Pool(brain, requestedWorkers = 0) {
+    if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function')
+        throw new Error('Браузер не поддерживает Web Workers');
+    const logicalCores = Math.max(1, Number(typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2);
+    const safeMaximum = Math.min(4, logicalCores - 1);
+    if (safeMaximum < 1) throw new Error('Для параллельного Transformer v4 требуется минимум два логических потока CPU');
+    const count = requestedWorkers > 0
+        ? (0, exports.clamp)(Math.floor(requestedWorkers), 1, safeMaximum)
+        : safeMaximum;
+    const layout = transformerV4ParameterLayout(brain.model);
+    const modelMeta = {
+        architecture: brain.model.architecture, heads: brain.model.heads, layerCount: brain.model.layerCount,
+        vocabSize: brain.model.vocabSize, embeddingSize: brain.model.embeddingSize,
+        hiddenSize: brain.model.hiddenSize, contextSize: brain.model.contextSize,
+    };
+    const objectUrl = URL.createObjectURL(new Blob([transformerV4WorkerSource()], { type: 'text/javascript' }));
+    const workers = [];
+    let nextId = 1, closed = false;
+    try {
+        for (let i = 0; i < count; i++) {
+            const worker = new Worker(objectUrl);
+            worker.__cpuPending = null;
+            worker.onmessage = (event) => {
+                const pending = worker.__cpuPending;
+                if (!pending || event.data?.id !== pending.id) return;
+                worker.__cpuPending = null;
+                if (event.data.error) pending.reject(new Error(event.data.error));
+                else pending.resolve(event.data);
+            };
+            worker.onerror = (event) => {
+                const pending = worker.__cpuPending;
+                worker.__cpuPending = null;
+                if (pending) pending.reject(new Error(event.message || 'Ошибка Transformer v4 worker'));
+            };
+            workers.push(worker);
+        }
+    } catch (error) {
+        for (const worker of workers) worker.terminate();
+        URL.revokeObjectURL(objectUrl);
+        throw error;
+    }
+    const dispatch = (worker, payload, transfer) => new Promise((resolve, reject) => {
+        const id = nextId++;
+        worker.__cpuPending = { id, resolve, reject };
+        payload.id = id;
+        try { worker.postMessage(payload, transfer); }
+        catch (error) { worker.__cpuPending = null; reject(error); }
+    });
+    return {
+        mode: 'transformer-workers',
+        workers: count,
+        logicalCores,
+        reservedCores: Math.max(0, logicalCores - count),
+        async runBatch(examples, lr) {
+            if (closed) throw new Error('Пул Transformer v4 уже закрыт');
+            if (!examples.length) return { loss: 0, count: 0, updates: 0 };
+            const weights = cpuPackTransformerV4Parameters(brain.model, layout);
+            const active = Math.min(count, examples.length);
+            const perWorker = Math.ceil(examples.length / active);
+            const jobs = [];
+            for (let workerIndex = 0; workerIndex < active; workerIndex++) {
+                const from = workerIndex * perWorker, to = Math.min(examples.length, from + perWorker);
+                if (from >= to) break;
+                const size = to - from;
+                const inputs = new Int32Array(size * layout.meta.contextSize), targets = new Int32Array(size);
+                for (let n = 0; n < size; n++) {
+                    const example = examples[from + n];
+                    targets[n] = example.target;
+                    for (let p = 0; p < layout.meta.contextSize; p++) inputs[n * layout.meta.contextSize + p] = example.input[p] || 0;
+                }
+                const workerWeights = weights.slice();
+                jobs.push(dispatch(workers[workerIndex], {
+                    meta: layout.meta, modelMeta, weightsBuffer: workerWeights.buffer,
+                    inputsBuffer: inputs.buffer, targetsBuffer: targets.buffer, learningRate: lr,
+                }, [workerWeights.buffer, inputs.buffer, targets.buffer]));
+            }
+            const results = await Promise.all(jobs);
+            const totalCount = results.reduce((sum, result) => sum + result.count, 0);
+            const combined = new Float64Array(layout.meta.total);
+            let lossSum = 0;
+            for (const result of results) {
+                const part = new Float32Array(result.gradientBuffer);
+                for (let i = 0; i < combined.length; i++) combined[i] += part[i];
+                lossSum += result.lossSum;
+            }
+            cpuApplyGradients(brain, combined, totalCount, lr, layout);
+            return { loss: lossSum / totalCount, count: totalCount, updates: 1 };
+        },
+        close() {
+            if (closed) return;
+            closed = true;
+            for (const worker of workers) worker.terminate();
+            URL.revokeObjectURL(objectUrl);
+        },
+    };
 }
 function createCpuWorkerPool(brain, requestedWorkers = 0) {
     if (typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function')
@@ -5875,9 +6082,17 @@ function useLab() {
                     log('GPU недоступен для этой модели или браузера: ' + (gpuError?.message || String(gpuError)) + '. Переключаюсь на CPU.', 'warn');
                 }
             }
-            if (!cpuPool && (brain.model.architecture === 'transformer-causal-1h-v1' || brain.model.architecture === 'transformer-mh-v1')) {
+            if (!cpuPool && brain.model.architecture === 'transformer-mh-v1') {
+                try {
+                    cpuPool = (0, brain_1.createCpuTransformerV4Pool)(brain, cfg.cpuWorkers);
+                    log('Transformer v4: параллельное CPU-обучение · ' + cpuPool.workers + ' Web Workers из ' + cpuPool.logicalCores + ' логических потоков.', 'ok');
+                } catch (workerError) {
+                    cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
+                    log('Transformer v4: параллельные потоки недоступны (' + (workerError?.message || String(workerError)) + '). Используется пакетное последовательное CPU-обучение.', 'warn');
+                }
+            } else if (!cpuPool && brain.model.architecture === 'transformer-causal-1h-v1') {
                 cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
-                log((brain.model.architecture === 'transformer-mh-v1' ? 'Transformer v4 multi-head' : 'Transformer v3') + ': CPU-режим · последовательное обучение.', 'warn');
+                log('Transformer v3: CPU-режим · последовательное обучение.', 'warn');
             } else if (!cpuPool && !(Number(cfg.cpuWorkers) > 0) && detectedCores === 1) {
                 cpuPool = (0, brain_1.createCpuSequentialFallback)(brain);
                 log('Обнаружено одно логическое ядро: включено щадящее последовательное CPU-обучение с передачей управления интерфейсу.', 'warn');
@@ -5894,13 +6109,13 @@ function useLab() {
             const batchSize = cpuPool.workers * batchPerWorker;
             log(cpuPool.mode === 'webgpu'
                 ? 'GPU WebGPU · накопление градиентов · очередь примеров: ' + batchSize + ' · пакет GPU: до ' + cpuPool.maxBatch
-                : cpuPool.mode === 'workers'
+                : cpuPool.mode === 'workers' || cpuPool.mode === 'transformer-workers'
                     ? 'CPU · Web Workers: ' + cpuPool.workers + '/' + cpuPool.logicalCores +
                         ' логических потоков · резерв системе: ' + cpuPool.reservedCores +
                         ' · пакет: ' + batchSize + ' примеров · пауза: ' + (cfg.cpuPauseMs || 0) + ' мс'
                     : 'CPU · последовательное обучение · логических потоков: ' + cpuPool.logicalCores +
                         ' · пакет: ' + batchSize + ' примеров · пауза: ' + (cfg.cpuPauseMs || 0) + ' мс',
-                cpuPool.mode === 'workers' || cpuPool.mode === 'webgpu' ? 'ok' : 'warn');
+                cpuPool.mode === 'workers' || cpuPool.mode === 'transformer-workers' || cpuPool.mode === 'webgpu' ? 'ok' : 'warn');
             while (true) {
                 const elapsed = performance.now() - t0;
                 if (stopRef.current) {
@@ -5933,7 +6148,7 @@ function useLab() {
                     batchResult = await cpuPool.runBatch(batch, lr);
                 }
                 catch (workerError) {
-                    if (cpuPool.mode !== 'webgpu' && cpuPool.workers === 1)
+                    if (cpuPool.mode === 'sequential')
                         throw workerError;
                     const failedMode = cpuPool.mode;
                     cpuPool.close();
