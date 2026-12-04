@@ -234,25 +234,22 @@ class MainWindow(QMainWindow):
         self.log(f"Рабочая папка: {APP_DIR}")
 
     def _load_settings(self):
-        if not SETTINGS_FILE.is_file():
-            return
-        try:
-            data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-            self.profile = data.get("profile", self.profile)
-            self.case_history = data.get("case_history", [])
-            self.cases = data.get("cases", self.cases)
-            self.saved_controls = data.get("controls", {})
-            self.dataset_paths = [Path(p) for p in data.get("dataset_paths", []) if Path(p).exists()]
-        except Exception:
-            pass
+        if SETTINGS_FILE.is_file():
+            try:
+                data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+                self.profile = data.get("profile", self.profile)
+                self.case_history = data.get("case_history", [])
+                self.cases = data.get("cases", self.cases)
+                self.saved_controls = data.get("controls", {})
+                self.dataset_paths = [Path(p) for p in data.get("dataset_paths", []) if Path(p).exists()]
+            except Exception:
+                pass
         if MEMORY_RECORDS_FILE.is_file():
             try:
                 raw_records = json.loads(MEMORY_RECORDS_FILE.read_text(encoding="utf-8"))
                 self.records = [record for item in raw_records if (record := normalize_record(item))]
             except Exception:
                 self.records = []
-        except Exception:
-            pass
 
     def _apply_ui_settings(self):
         saved = self.saved_controls
@@ -1041,12 +1038,14 @@ class MainWindow(QMainWindow):
             if path.suffix.lower() in {".json", ".jsonl", ".ndjson", ".csv", ".tsv", ".txt"} and path not in existing:
                 self.dataset_paths.append(path)
         self.prepared = None
+        self._save_settings()
         self._refresh_data()
         self.log(f"Добавлено файлов: {len(files)}.")
 
     def clear_paths(self):
         self.dataset_paths.clear()
         self.prepared = None
+        self._save_settings()
         self._refresh_data()
         self.log("Список потоковых файлов очищен; записи из памяти не затронуты.")
 
@@ -1184,6 +1183,12 @@ class MainWindow(QMainWindow):
         return DEFAULT_BRAIN_FILE
 
     def start_training(self):
+        if self.train_mode.currentData() == "smart" and not self.cases:
+            QMessageBox.information(self, "Нет эталонов", "Для SMART добавь Eval-эталоны.")
+            return
+        if self.train_mode.currentData() == "auto" and self.prepared and self.prepared.get("stats", {}).get("validation_examples", 0) == 0:
+            QMessageBox.information(self, "Нет validation", "Для AUTO нужна validation-выборка. Добавь не менее пяти записей одного типа, чтобы выделить контрольные примеры.")
+            return
         if not self.brain:
             QMessageBox.information(self, "Нет мозга", "Сначала создай или загрузи Brain.")
             return
