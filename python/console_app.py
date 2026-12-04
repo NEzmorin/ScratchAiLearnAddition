@@ -309,6 +309,8 @@ class MainWindow(QMainWindow):
                 "patience": self.patience_spin, "min_delta": self.min_delta_spin,
                 "target_score": self.target_score_spin, "pass_threshold": self.pass_threshold_spin,
                 "loader_workers": self.loader_workers_spin, "drill_probability": self.drill_probability_spin,
+                "temperature": self.chat_temperature_spin, "top_k": self.chat_topk_spin,
+                "repetition_penalty": self.chat_repetition_spin, "think_candidates": self.chat_think_candidates_spin,
             }
             controls.update({key: widget.value() for key, widget in values.items()})
             checks = {
@@ -638,6 +640,17 @@ class MainWindow(QMainWindow):
         control.addWidget(button("ПРОВЕРИТЬ ПАМЯТЬ", self.test_preferences))
         control.addWidget(button("СБРОСИТЬ ПАМЯТЬ", self.reset_preferences))
         layout.addLayout(control)
+        generation = QGroupBox("GENERATION SETTINGS  /  ПАРАМЕТРЫ ГЕНЕРАЦИИ")
+        generation_form = QGridLayout(generation)
+        self.chat_temperature_spin = double_spin(0.70, 0.05, 3.0, 2, 0.05)
+        self.chat_topk_spin = spin(20, 1, 1000, 1)
+        self.chat_repetition_spin = double_spin(1.15, 1.0, 2.5, 2, 0.05)
+        self.chat_think_candidates_spin = spin(3, 2, 5, 1)
+        generation_form.addWidget(label("TEMPERATURE"), 0, 0); generation_form.addWidget(self.chat_temperature_spin, 0, 1)
+        generation_form.addWidget(label("TOP-K"), 0, 2); generation_form.addWidget(self.chat_topk_spin, 0, 3)
+        generation_form.addWidget(label("REPETITION PENALTY"), 1, 0); generation_form.addWidget(self.chat_repetition_spin, 1, 1)
+        generation_form.addWidget(label("THINK CANDIDATES"), 1, 2); generation_form.addWidget(self.chat_think_candidates_spin, 1, 3)
+        layout.addWidget(generation)
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
         self.chat_view.setStyleSheet("QTextBrowser { background:#050906; border:1px solid #294333; padding:10px; }")
@@ -1340,10 +1353,19 @@ class MainWindow(QMainWindow):
         def generate(emit):
             emit("Генерация ответа...")
             adapted = apply_preferences(context, self.profile)
+            verbosity = self.profile.get("preferences", {}).get("verbosity", "normal")
+            max_tokens = 32 if verbosity == "short" else 100 if verbosity == "detailed" else 80
+            temperature = self.chat_temperature_spin.value()
+            top_k = self.chat_topk_spin.value()
+            repetition_penalty = self.chat_repetition_spin.value()
             if mode == "think":
-                text, thoughts = __import__("brain_engine").generate_thinking(runtime, adapted, system, 80)
+                text, thoughts = __import__("brain_engine").generate_thinking(
+                    runtime, adapted, system, max_tokens, self.chat_think_candidates_spin.value(),
+                    temperature, top_k, repetition_penalty
+                )
             else:
-                text = runtime.generate(adapted, system, max_tokens=80)
+                text = runtime.generate(adapted, system, max_tokens=max_tokens, temperature=temperature,
+                                        top_k=top_k, repetition_penalty=repetition_penalty)
                 thoughts = None
             if self.profile.get("preferences", {}).get("emoji") == "none" and self.chat_emoji_check.isChecked():
                 text = strip_emoji(text)
