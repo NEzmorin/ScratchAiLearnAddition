@@ -3,7 +3,7 @@
 Universal trainable language-model extension for TurboWarp.
 
 ## Current version
-**AI Trainer extension v1.2.0** — Brain v4 deep-MLP support with Brain v1/v2 loading compatibility. The browser trainer also supports experimental Transformer Brain v3 and optional WebGPU training for MLP v3.
+**AI Trainer extension v1.2.1** — Brain v4 deep-MLP support with Brain v1/v2 loading compatibility, model-size guard and reusable MLP v3 inference buffers. The browser trainer also supports experimental Transformer Brain v3 and optional WebGPU training for MLP v3.
 
 ## Files
 - `extensions/ai-trainer.js` — standalone TurboWarp custom extension.
