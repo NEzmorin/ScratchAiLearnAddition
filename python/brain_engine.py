@@ -368,11 +368,11 @@ class TorchBrainModel(nn.Module):
             return F.linear(hidden, p["W2"], p["b2"])
 
         x = x + p["positionEmbeddings"].unsqueeze(0)
+        # Every valid training/generation row ends with a real token
+        # (the target follows <assistant>, and prompts end with <assistant>).
+        # Avoid .any() + Python branching here: converting a CUDA scalar to bool
+        # synchronizes the CPU and GPU on every forward pass.
         active = token_ids.ne(0)
-        no_active = ~active.any(dim=1)
-        if no_active.any():
-            active = active.clone()
-            active[no_active, -1] = True
         query = x[:, -1, :]
         if self.architecture == "transformer-causal-1h-v1":
             q = query @ p["Wq"]
@@ -771,17 +771,18 @@ def evaluate_model(model: TorchBrainModel, examples: list[tuple[list[int], int, 
     if not examples:
         return None
     model.eval()
-    total, count = 0.0, 0
+    total = torch.zeros((), dtype=torch.float32, device=device)
+    count = torch.zeros((), dtype=torch.float32, device=device)
     for start in range(0, len(examples), batch_size):
         part = examples[start:start + batch_size]
         x = torch.tensor([v[0] for v in part], dtype=torch.long, device=device)
         y = torch.tensor([v[1] for v in part], dtype=torch.long, device=device)
         weights = torch.tensor([v[2] for v in part], dtype=torch.float32, device=device)
         losses = F.cross_entropy(model(x), y, reduction="none")
-        total += float((losses * weights).sum().item())
-        count += float(weights.sum().item())
+        total.add_((losses * weights).sum())
+        count.add_(weights.sum())
     model.train()
-    return total / max(1e-8, count)
+    return float((total / count.clamp_min(1e-8)).item())
 
 
 class BrainRuntime:
@@ -1088,7 +1089,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                     scaler.unscale_(optimizer)
                 else:
                     loss.backward()
-                torch.nn.utils.clip_grad_norm_(runtime_model.parameters(), 5.0)
+                torch.nn.utils.clip_grad_norm_(runtime_model.parameters(), 5.0, foreach=True)
                 if scaler:
                     scaler.step(optimizer)
                     scaler.update()
@@ -1246,7 +1247,7 @@ def train_correction(brain: dict[str, Any], prompt: str, answer: str, updates: i
         opt.zero_grad(set_to_none=True)
         loss = F.cross_entropy(model(x), y)
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0, foreach=True)
         opt.step()
     model.eval()
     with torch.no_grad():
