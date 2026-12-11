@@ -122,7 +122,7 @@ class BrainEngineSmokeTests(unittest.TestCase):
             ]
             with dataset.open("w", encoding="utf-8") as stream:
                 for record in records:
-                    stream.write(json.dumps(record, ensure_ascii=False) + "\\n")
+                    stream.write(json.dumps(record, ensure_ascii=False) + "\n")
             brain = create_brain("transformer-v4", [], embedding=8, hidden=16, context=4, heads=2, blocks=1)
             stats, _ = scan_dataset([dataset], [], brain)
             extend_vocab(brain, stats["token_counts"])
