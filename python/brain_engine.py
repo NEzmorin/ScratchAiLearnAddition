@@ -1181,7 +1181,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                        "num_workers": 0, "pin_memory": device.type == "cuda", "drop_last": False,
                        "collate_fn": collate_examples}
     else:
-        cache_root = Path(config.get("cache_dir") or (checkpoint_path.parent / ".brainlab-cache"))
+        cache_root = Path(config.get("cache_dir") or (Path(config.get("output", "brainlab-current.json")).parent / ".brainlab-cache"))
         dataset = build_cached_dataset(
             paths, memory_records, brain["vocab"], int(data["contextSize"]),
             int(stats["train_examples"]), cache_root,
