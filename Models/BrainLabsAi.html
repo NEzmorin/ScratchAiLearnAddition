@@ -5980,9 +5980,9 @@ function useLab() {
             notify(
                 'Папка подготовлена: ' + scan.records.toLocaleString('ru-RU') +
                 ' записей, relevance=0 пропущено ' + scan.relevanceFiltered.toLocaleString('ru-RU') +
-                cachedTraining
+                (cachedTraining
                     ? '. Токенизированные примеры сохранены в локальном кэше браузера.'
-                    : '. Будет использоваться потоковое чтение исходных файлов.',
+                    : '. Будет использоваться потоковое чтение исходных файлов.'),
                 'ok'
             );
             bump();
