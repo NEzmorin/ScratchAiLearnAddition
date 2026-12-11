@@ -5608,6 +5608,157 @@ function createFolderTrainingCursor(brain, files, memoryRecords) {
     };
 }
 
+
+const TRAINING_CACHE_DB = 'brain-lab-training-cache-v1';
+const TRAINING_CACHE_CHUNK = 2048;
+const TRAINING_CACHE_MAX_BYTES = 1024 * 1024 * 1024;
+
+function openTrainingCacheDb() {
+    return new Promise((resolve, reject) => {
+        if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB недоступен'));
+        const request = indexedDB.open(TRAINING_CACHE_DB, 1);
+        request.onupgradeneeded = () => {
+            const db = request.result;
+            if (!db.objectStoreNames.contains('chunks')) db.createObjectStore('chunks', { keyPath: 'id' });
+            if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error('Не удалось открыть кэш обучения'));
+    });
+}
+function trainingCacheKey(files, memoryRecords, brain) {
+    const source = JSON.stringify({
+        files: files.map((file) => [file.name, file.size, file.lastModified || 0]),
+        memoryRecords,
+        vocab: brain.vocab,
+        context: brain.model.contextSize,
+        version: 1,
+    });
+    let hash = 2166136261;
+    for (let i = 0; i < source.length; i++) hash = Math.imul(hash ^ source.charCodeAt(i), 16777619);
+    return 'v1-' + (hash >>> 0).toString(16);
+}
+function trainingCacheGet(db, storeName, id) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const request = tx.objectStore(storeName).get(id);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error || new Error('Ошибка чтения кэша'));
+        tx.onerror = () => reject(tx.error || new Error('Ошибка транзакции кэша'));
+    });
+}
+function trainingCachePut(db, storeName, value) {
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).put(value);
+        tx.oncomplete = () => resolve();
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error('Ошибка записи кэша'));
+    });
+}
+async function clearTrainingCacheChunks(db, key, count) {
+    if (!count) return;
+    await new Promise((resolve, reject) => {
+        const tx = db.transaction('chunks', 'readwrite');
+        const store = tx.objectStore('chunks');
+        for (let i = 0; i < count; i++) store.delete(key + ':' + i);
+        tx.oncomplete = () => resolve();
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error('Не удалось очистить временный кэш'));
+    });
+}
+async function buildFolderTrainingCache(brain, files, memoryRecords, onProgress) {
+    const key = trainingCacheKey(files, memoryRecords, brain);
+    const db = await openTrainingCacheDb();
+    try {
+        const existing = await trainingCacheGet(db, 'meta', key);
+        if (existing && existing.version === 1 && existing.chunks > 0) {
+            return { key, chunks: existing.chunks, count: existing.count, context: existing.context };
+        }
+        const context = brain.model.contextSize, stride = context + 1;
+        let packed = new Uint16Array(TRAINING_CACHE_CHUNK * stride);
+        let fill = 0, chunks = 0, count = 0, bytesWritten = 0, recordsSeen = 0;
+        const flush = async () => {
+            if (!fill) return;
+            const data = packed.slice(0, fill * stride);
+            await trainingCachePut(db, 'chunks', {
+                id: key + ':' + chunks, key, index: chunks, count: fill, data: data.buffer,
+            });
+            count += fill;
+            chunks++;
+            bytesWritten += data.byteLength;
+            fill = 0;
+            if (onProgress) onProgress({ records: recordsSeen, examples: count, bytes: bytesWritten });
+            if (bytesWritten > TRAINING_CACHE_MAX_BYTES) throw new Error('Кэш превышает безопасный лимит 1 ГиБ');
+        };
+        const addRecord = async (record) => {
+            if (!record || isFolderValidationRecord(record)) return;
+            recordsSeen++;
+            const examples = brain_1.makeExamples(brain, [record]).examples;
+            for (const example of examples) {
+                for (let i = 0; i < context; i++) packed[fill * stride + i] = example.input[i] || 0;
+                packed[fill * stride + context] = example.target || 0;
+                fill++;
+                if (fill >= TRAINING_CACHE_CHUNK) await flush();
+            }
+        };
+        try {
+            for (const record of memoryRecords || []) await addRecord(record);
+            const parserStats = { malformedLines: 0, invalidRecords: 0, relevanceFiltered: 0 };
+            for (const file of files) {
+                for await (const record of readDatasetFile(file, parserStats)) await addRecord(record);
+            }
+            await flush();
+            if (!count) throw new Error('В кэше нет обучающих примеров');
+            await trainingCachePut(db, 'meta', {
+                id: key, version: 1, chunks, count, context, createdAt: Date.now(),
+            });
+            return { key, chunks, count, context };
+        }
+        catch (error) {
+            await clearTrainingCacheChunks(db, key, chunks).catch(() => {});
+            throw error;
+        }
+    }
+    finally {
+        db.close();
+    }
+}
+async function createCachedTrainingCursor(cache) {
+    const db = await openTrainingCacheDb();
+    const context = cache.context, stride = context + 1;
+    let order = Array.from({ length: cache.chunks }, (_, i) => i);
+    let orderPos = 0, completed = 0, data = null, indices = [], indexPos = 0;
+    const shuffle = (array) => {
+        for (let i = array.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [array[i], array[j]] = [array[j], array[i]];
+        }
+        return array;
+    };
+    shuffle(order);
+    const loadNextChunk = async () => {
+        if (orderPos >= order.length) {
+            completed++;
+            orderPos = 0;
+            shuffle(order);
+        }
+        const row = await trainingCacheGet(db, 'chunks', cache.key + ':' + order[orderPos++]);
+        if (!row || !row.data) throw new Error('Не найден блок кэша обучения. Повторно подготовь датасет.');
+        data = new Uint16Array(row.data);
+        indices = shuffle(Array.from({ length: row.count }, (_, i) => i));
+        indexPos = 0;
+    };
+    return {
+        get completed() { return completed; },
+        async next() {
+            if (!cache.count) return null;
+            if (!data || indexPos >= indices.length) await loadNextChunk();
+            const offset = indices[indexPos++] * stride;
+            return { input: data.subarray(offset, offset + context), target: data[offset + context], type: 'text' };
+        },
+        close() { db.close(); },
+    };
+}
+
 function useLab() {
     const brainRef = (0, react_1.useRef)(null);
     const [, setVer] = (0, react_1.useState)(0);
@@ -5780,7 +5931,20 @@ function useLab() {
             const va = brain_1.makeExamples(brain, scan.valRecords);
             const trainExamples = tr.examples.slice(0, 1800), valExamples = va.examples.slice(0, 1800);
             if (!trainExamples.length) throw new Error('Нет учебных примеров в выбранных файлах');
-            prepRef.current = { trainGroups: [], trainExamples, valExamples, streamFiles: files, memoryRecords };
+            let cachedTraining = null;
+            try {
+                log('Создаю или проверяю дисковый кэш токенизированных примеров…', 'info');
+                cachedTraining = await buildFolderTrainingCache(brain, files, memoryRecords, (info) => {
+                    if (info.examples && info.examples % 20000 < TRAINING_CACHE_CHUNK) {
+                        log('Кэш датасета: ' + info.examples.toLocaleString('ru-RU') + ' примеров · ' + (info.bytes / 1048576).toFixed(0) + ' МБ.', 'info');
+                    }
+                });
+                log('Кэш готов: ' + cachedTraining.count.toLocaleString('ru-RU') + ' примеров в ' + cachedTraining.chunks.toLocaleString('ru-RU') + ' блоках. Следующие эпохи не будут повторно читать исходный датасет.', 'ok');
+            }
+            catch (cacheError) {
+                log('Дисковый кэш недоступен: ' + (cacheError?.message || String(cacheError)) + '. Оставляю безопасное потоковое чтение.', 'warn');
+            }
+            prepRef.current = { trainGroups: [], trainExamples, valExamples, streamFiles: files, memoryRecords, cachedTraining };
             const totalTokens = tr.totalTokens + va.totalTokens, unknown = tr.unknown + va.unknown;
             brain.training.loss = brain_1.evaluate(brain, trainExamples, 400);
             brain.training.validationLoss = valExamples.length ? brain_1.evaluate(brain, valExamples, 800) : 0;
@@ -5809,13 +5973,16 @@ function useLab() {
                 ' · relevance=0 пропущено ' + scan.relevanceFiltered.toLocaleString('ru-RU') +
                 ' · битых JSONL-строк ' + scan.malformedLines.toLocaleString('ru-RU') +
                 ' · некорректных записей ' + scan.invalidRecords.toLocaleString('ru-RU') +
-                '. В памяти остаются словарь и контрольная выборка. Словарь +' + vocab.added + '.',
+                '. В памяти остаются словарь и контрольная выборка. Словарь +' + vocab.added +
+                (cachedTraining ? '. Дисковый кэш: ' + cachedTraining.count.toLocaleString('ru-RU') + ' примеров.' : '. Используется потоковое чтение без кэша.'),
                 scan.malformedLines ? 'warn' : 'ok'
             );
             notify(
                 'Папка подготовлена: ' + scan.records.toLocaleString('ru-RU') +
                 ' записей, relevance=0 пропущено ' + scan.relevanceFiltered.toLocaleString('ru-RU') +
-                '. При обучении файл будет читаться с диска.',
+                cachedTraining
+                    ? '. Токенизированные примеры сохранены в локальном кэше браузера.'
+                    : '. Будет использоваться потоковое чтение исходных файлов.',
                 'ok'
             );
             bump();
@@ -5991,9 +6158,11 @@ function useLab() {
         const maxSteps = (0, brain_1.clamp)(Math.floor(cfg.maxSteps) || 1, 1, 1e8);
         const evalEvery = (0, brain_1.clamp)(Math.floor(cfg.evalEvery) || 500, 50, 1e6);
         const scratch = (0, brain_1.makeScratch)(brain);
-        const cursor = prep.streamFiles
-            ? createFolderTrainingCursor(brain, prep.streamFiles, prep.memoryRecords || [])
-            : (0, brain_1.makeCursor)(prep.trainGroups);
+        const cursor = prep.cachedTraining
+            ? await createCachedTrainingCursor(prep.cachedTraining)
+            : prep.streamFiles
+                ? createFolderTrainingCursor(brain, prep.streamFiles, prep.memoryRecords || [])
+                : (0, brain_1.makeCursor)(prep.trainGroups);
         const dr = { cur: null };
         let lr = (0, brain_1.clamp)(cfg.lr, 1e-6, 0.1);
         let done = 0, ema = 0, emaN = 0, staleChecks = 0, checks = 0, lastEvalDone = 0, lrStale = 0, reason = '', lastScoreAvg = null;
