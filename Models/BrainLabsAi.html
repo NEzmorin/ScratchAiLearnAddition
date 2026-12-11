@@ -6158,11 +6158,21 @@ function useLab() {
         const maxSteps = (0, brain_1.clamp)(Math.floor(cfg.maxSteps) || 1, 1, 1e8);
         const evalEvery = (0, brain_1.clamp)(Math.floor(cfg.evalEvery) || 500, 50, 1e6);
         const scratch = (0, brain_1.makeScratch)(brain);
-        const cursor = prep.cachedTraining
-            ? await createCachedTrainingCursor(prep.cachedTraining)
-            : prep.streamFiles
+        let cursor;
+        if (prep.cachedTraining) {
+            try {
+                cursor = await createCachedTrainingCursor(prep.cachedTraining);
+            }
+            catch (cacheReadError) {
+                log('Не удалось открыть кэш обучения: ' + (cacheReadError?.message || String(cacheReadError)) + '. Перехожу на потоковое чтение.', 'warn');
+                cursor = createFolderTrainingCursor(brain, prep.streamFiles, prep.memoryRecords || []);
+            }
+        }
+        else {
+            cursor = prep.streamFiles
                 ? createFolderTrainingCursor(brain, prep.streamFiles, prep.memoryRecords || [])
                 : (0, brain_1.makeCursor)(prep.trainGroups);
+        }
         const dr = { cur: null };
         let lr = (0, brain_1.clamp)(cfg.lr, 1e-6, 0.1);
         let done = 0, ema = 0, emaN = 0, staleChecks = 0, checks = 0, lastEvalDone = 0, lrStale = 0, reason = '', lastScoreAvg = null;
