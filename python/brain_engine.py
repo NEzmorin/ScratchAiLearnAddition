@@ -20,7 +20,7 @@ import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.data import DataLoader, IterableDataset, TensorDataset, get_worker_info
+from torch.utils.data import DataLoader, IterableDataset, Sampler, TensorDataset, get_worker_info
 
 try:
     import ijson
@@ -818,6 +818,30 @@ def build_cached_dataset(paths: list[Path], memory_records: list[dict[str, Any]]
     return _open_cached_dataset(x_path, y_path, w_path)
 
 
+class ChunkShuffleSampler(Sampler[int]):
+    """Shuffle cached examples in bounded chunks instead of allocating randperm(N)."""
+    def __init__(self, data_source, chunk_size: int = 65536):
+        self.length = len(data_source)
+        self.chunk_size = max(1024, int(chunk_size))
+        self.epoch = 0
+
+    def __len__(self):
+        return self.length
+
+    def __iter__(self):
+        seed = (torch.initial_seed() + self.epoch * 104729) & 0xFFFFFFFF
+        self.epoch += 1
+        rng = random.Random(seed)
+        chunks = list(range((self.length + self.chunk_size - 1) // self.chunk_size))
+        rng.shuffle(chunks)
+        for chunk in chunks:
+            start = chunk * self.chunk_size
+            stop = min(self.length, start + self.chunk_size)
+            indices = list(range(start, stop))
+            rng.shuffle(indices)
+            yield from indices
+
+
 def _open_cached_dataset(x_path: Path, y_path: Path, w_path: Path) -> TensorDataset:
     # r+ avoids read-only NumPy warnings; training never mutates these tensors.
     x = torch.from_numpy(np.load(x_path, mmap_mode="r+"))
@@ -1189,7 +1213,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
         )
         loader_args = {"dataset": dataset, "batch_size": max(1, min(int(config.get("batch_size", 256)), 2048)),
                        "num_workers": workers, "pin_memory": device.type == "cuda", "drop_last": False,
-                       "shuffle": True}
+                       "sampler": ChunkShuffleSampler(dataset)}
     if workers:
         loader_args.update({"persistent_workers": True, "prefetch_factor": 4})
     loader = DataLoader(**loader_args)
