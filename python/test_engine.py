@@ -151,6 +151,12 @@ class BrainEngineSmokeTests(unittest.TestCase):
                                            cache_root, second_messages.append)
             self.assertEqual(len(second), len(first))
             self.assertTrue(any("Кэш датасета найден" in message for message in second_messages))
+            from torch.utils.data import DataLoader
+            spawned_loader = DataLoader(second, batch_size=8, num_workers=2,
+                                         multiprocessing_context="spawn")
+            spawned_batch = next(iter(spawned_loader))
+            self.assertEqual(tuple(spawned_batch[0].shape), (8, 4))
+            self.assertEqual(tuple(spawned_batch[1].shape), (8,))
             for index, expected in enumerate(first_rows):
                 actual = second[index]
                 torch.testing.assert_close(actual[0], expected[0])
