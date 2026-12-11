@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "python/**"
+      - "Models/BrainLabsAi.html"
       - ".github/workflows/python-desktop-check.yml"
       - "README.md"
   pull_request:
@@ -30,6 +31,38 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -r python/requirements.txt
+      - name: Check single-file browser trainer JavaScript syntax
+        run: |
+          python - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+
+          class Scripts(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.current = None
+                  self.scripts = []
+              def handle_starttag(self, tag, attrs):
+                  if tag == "script":
+                      attrs = dict(attrs)
+                      self.current = [] if attrs.get("type") == "module" or not attrs.get("type") else None
+              def handle_data(self, data):
+                  if self.current is not None:
+                      self.current.append(data)
+              def handle_endtag(self, tag):
+                  if tag == "script" and self.current is not None:
+                      self.scripts.append("".join(self.current))
+                      self.current = None
+
+          parser = Scripts()
+          parser.feed(Path("Models/BrainLabsAi.html").read_text(encoding="utf-8"))
+          if not parser.scripts:
+              raise SystemExit("No inline JavaScript found")
+          for index, source in enumerate(parser.scripts):
+              Path(f"/tmp/brainlab-inline-{index}.mjs").write_text(source, encoding="utf-8")
+          print(f"Extracted {len(parser.scripts)} inline JavaScript block(s)")
+          PY
+          for file in /tmp/brainlab-inline-*.mjs; do node --check "$file"; done
       - name: Compile Python sources
         run: python -m compileall -q python
       - name: Run engine smoke tests
