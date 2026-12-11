@@ -6402,6 +6402,7 @@ function useLab() {
         }
         finally {
             if (cpuPool) cpuPool.close();
+            if (cursor && typeof cursor.close === 'function') cursor.close();
             runningRef.current = false;
             bump();
         }
