@@ -1,3 +1,4 @@
 # PyTorch install separately from the official selector to keep the chosen CUDA/CPU build.
 PySide6>=6.7,<7
 ijson>=3.3.0
+numpy>=1.26,<3

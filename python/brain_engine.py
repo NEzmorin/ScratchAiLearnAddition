@@ -16,10 +16,11 @@ from collections import Counter, deque
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Optional
 
+import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
-from torch.utils.data import DataLoader, IterableDataset, get_worker_info
+from torch.utils.data import DataLoader, IterableDataset, Sampler, TensorDataset, get_worker_info
 
 try:
     import ijson
@@ -706,6 +707,149 @@ def collate_examples(batch):
     )
 
 
+def _cache_fingerprint(paths: list[Path], memory_records: list[dict[str, Any]],
+                       vocab: list[str], context: int) -> str:
+    sources = []
+    for path in paths:
+        stat = path.stat()
+        sources.append((str(path.resolve()), stat.st_size, stat.st_mtime_ns))
+    payload = {
+        "version": 1,
+        "sources": sources,
+        "memory_records": memory_records,
+        "vocab_sha256": hashlib.sha256("\\0".join(vocab).encode("utf-8")).hexdigest(),
+        "context": int(context),
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_cached_dataset(paths: list[Path], memory_records: list[dict[str, Any]],
+                         vocab: list[str], context: int, example_count: int,
+                         cache_root: Path, progress: Optional[Callable[[str], None]] = None) -> TensorDataset:
+    """Tokenize the corpus once and keep compact examples in disk-backed NumPy arrays."""
+    cache_root = Path(cache_root)
+    cache_root.mkdir(parents=True, exist_ok=True)
+    key = _cache_fingerprint(paths, memory_records, vocab, context)
+    final_dir = cache_root / key
+    x_path, y_path, w_path = final_dir / "x.npy", final_dir / "y.npy", final_dir / "w.npy"
+    manifest_path = final_dir / "manifest.json"
+    if all(path.is_file() for path in (x_path, y_path, w_path, manifest_path)):
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if manifest.get("key") == key and int(manifest.get("count", -1)) == int(example_count):
+                if progress:
+                    progress(f"Кэш датасета найден: {example_count:,} примеров.")
+                return _open_cached_dataset(x_path, y_path, w_path)
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            pass
+
+    temporary_dir = cache_root / (key + ".tmp")
+    if temporary_dir.exists():
+        shutil.rmtree(temporary_dir, ignore_errors=True)
+    temporary_dir.mkdir(parents=True, exist_ok=True)
+    if progress:
+        progress(f"Создаю кэш обучающих примеров: {example_count:,} строк...")
+    x_map = np.lib.format.open_memmap(temporary_dir / "x.npy", mode="w+", dtype=np.uint16,
+                                      shape=(example_count, context))
+    y_map = np.lib.format.open_memmap(temporary_dir / "y.npy", mode="w+", dtype=np.uint16,
+                                      shape=(example_count,))
+    w_map = np.lib.format.open_memmap(temporary_dir / "w.npy", mode="w+", dtype=np.float32,
+                                      shape=(example_count,))
+    token_to_id = {token: index for index, token in enumerate(vocab)}
+    written = 0
+    chunk: list[tuple[list[int], int, float]] = []
+
+    def flush_chunk():
+        nonlocal written, chunk
+        if not chunk:
+            return
+        end = written + len(chunk)
+        if end > example_count:
+            raise RuntimeError("Число примеров при построении кэша превысило результат сканирования датасета.")
+        x_map[written:end] = np.asarray([item[0] for item in chunk], dtype=np.uint16)
+        y_map[written:end] = np.asarray([item[1] for item in chunk], dtype=np.uint16)
+        w_map[written:end] = np.asarray([item[2] for item in chunk], dtype=np.float32)
+        written = end
+        chunk = []
+
+    def consume(record):
+        nonlocal chunk
+        if validation_record(record):
+            return
+        for example in make_examples(record, token_to_id, context):
+            chunk.append(example)
+            if len(chunk) >= 8192:
+                flush_chunk()
+
+    try:
+        for record in memory_records:
+            consume(record)
+        for path in paths:
+            if progress:
+                progress(f"Кэширование: {path.name}")
+            for record in iter_records(path):
+                consume(record)
+        flush_chunk()
+        if written != example_count:
+            raise RuntimeError(
+                f"Число примеров не совпало: сканирование ожидало {example_count:,}, кэш построил {written:,}."
+            )
+        for array in (x_map, y_map, w_map):
+            array.flush()
+        del x_map, y_map, w_map
+        (temporary_dir / "manifest.json").write_text(
+            json.dumps({"key": key, "count": written, "context": context, "dtype": "uint16"},
+                       ensure_ascii=False),
+            encoding="utf-8",
+        )
+        if final_dir.exists():
+            shutil.rmtree(final_dir, ignore_errors=True)
+        temporary_dir.replace(final_dir)
+    except Exception:
+        try:
+            del x_map, y_map, w_map
+        except UnboundLocalError:
+            pass
+        shutil.rmtree(temporary_dir, ignore_errors=True)
+        raise
+    if progress:
+        progress(f"Кэш готов: {written:,} примеров.")
+    return _open_cached_dataset(x_path, y_path, w_path)
+
+
+class ChunkShuffleSampler(Sampler[int]):
+    """Shuffle cached examples in bounded chunks instead of allocating randperm(N)."""
+    def __init__(self, data_source, chunk_size: int = 65536):
+        self.length = len(data_source)
+        self.chunk_size = max(1024, int(chunk_size))
+        self.epoch = 0
+
+    def __len__(self):
+        return self.length
+
+    def __iter__(self):
+        seed = (torch.initial_seed() + self.epoch * 104729) & 0xFFFFFFFF
+        self.epoch += 1
+        rng = random.Random(seed)
+        chunks = list(range((self.length + self.chunk_size - 1) // self.chunk_size))
+        rng.shuffle(chunks)
+        for chunk in chunks:
+            start = chunk * self.chunk_size
+            stop = min(self.length, start + self.chunk_size)
+            indices = list(range(start, stop))
+            rng.shuffle(indices)
+            yield from indices
+
+
+def _open_cached_dataset(x_path: Path, y_path: Path, w_path: Path) -> TensorDataset:
+    # r+ avoids read-only NumPy warnings; training never mutates these tensors.
+    x = torch.from_numpy(np.load(x_path, mmap_mode="r+"))
+    y = torch.from_numpy(np.load(y_path, mmap_mode="r+"))
+    weights = torch.from_numpy(np.load(w_path, mmap_mode="r+"))
+    return TensorDataset(x, y, weights)
+
+
 def load_adam_state(model_data: dict[str, Any], model: TorchBrainModel, optimizer: torch.optim.Optimizer, device: torch.device):
     moments, variances = model_data.get("m", {}), model_data.get("vAdam", {})
     step = max(0, int(model_data.get("t", 0) or 0))
@@ -1052,14 +1196,24 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
         if amp_dtype == torch.float16:
             scaler = torch.amp.GradScaler("cuda")
 
-    dataset = ExampleStream(paths, memory_records, brain["vocab"], int(data["contextSize"]), int(config.get("shuffle_buffer", 1024)))
     workers = max(0, min(int(config.get("loader_workers", 0)), max(0, (os.cpu_count() or 2) - 1)))
-    if mode == "smart" and config.get("drill", False) and workers:
-        callback({"type": "log", "text": "Дотренировка эталонов: DataLoader workers отключены, чтобы новые примеры сразу попадали в следующие эпохи."})
-        workers = 0
-    loader_args = {"dataset": dataset, "batch_size": max(1, min(int(config.get("batch_size", 256)), 2048)),
-                   "num_workers": workers, "pin_memory": device.type == "cuda", "drop_last": False,
-                   "collate_fn": collate_examples}
+    use_dynamic_stream = mode == "smart" and config.get("drill", False)
+    if use_dynamic_stream:
+        callback({"type": "log", "text": "SMART DRILL использует потоковый режим, чтобы новые эталоны попадали в следующие эпохи."})
+        dataset = ExampleStream(paths, memory_records, brain["vocab"], int(data["contextSize"]), int(config.get("shuffle_buffer", 1024)))
+        loader_args = {"dataset": dataset, "batch_size": max(1, min(int(config.get("batch_size", 256)), 2048)),
+                       "num_workers": 0, "pin_memory": device.type == "cuda", "drop_last": False,
+                       "collate_fn": collate_examples}
+    else:
+        cache_root = Path(config.get("cache_dir") or (Path(config.get("output", "brainlab-current.json")).parent / ".brainlab-cache"))
+        dataset = build_cached_dataset(
+            paths, memory_records, brain["vocab"], int(data["contextSize"]),
+            int(stats["train_examples"]), cache_root,
+            progress=lambda message: callback({"type": "log", "text": message}),
+        )
+        loader_args = {"dataset": dataset, "batch_size": max(1, min(int(config.get("batch_size", 256)), 2048)),
+                       "num_workers": workers, "pin_memory": device.type == "cuda", "drop_last": False,
+                       "sampler": ChunkShuffleSampler(dataset)}
     if workers:
         loader_args.update({"persistent_workers": True, "prefetch_factor": 4})
     loader = DataLoader(**loader_args)
@@ -1113,9 +1267,9 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                 if max_examples and examples_seen + len(targets) > max_examples:
                     keep = max_examples - examples_seen
                     inputs, targets, weights = inputs[:keep], targets[:keep], weights[:keep]
-                inputs = inputs.to(device, non_blocking=True)
-                targets = targets.to(device, non_blocking=True)
-                weights = weights.to(device, non_blocking=True)
+                inputs = inputs.to(device=device, dtype=torch.long, non_blocking=True)
+                targets = targets.to(device=device, dtype=torch.long, non_blocking=True)
+                weights = weights.to(device=device, dtype=torch.float32, non_blocking=True)
                 optimizer.zero_grad(set_to_none=True)
                 if amp_dtype:
                     with torch.autocast(device_type="cuda", dtype=amp_dtype):

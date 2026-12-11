@@ -112,6 +112,57 @@ class BrainEngineSmokeTests(unittest.TestCase):
             [(tuple(row), target) for row, target, _ in second],
         )
 
+    def test_chunk_shuffle_sampler_preserves_examples_and_changes_order(self):
+        from brain_engine import ChunkShuffleSampler
+        dataset = list(range(12000))
+        sampler = ChunkShuffleSampler(dataset, chunk_size=2048)
+        first = list(sampler)
+        second = list(sampler)
+        self.assertEqual(len(first), len(dataset))
+        self.assertEqual(set(first), set(dataset))
+        self.assertEqual(set(second), set(dataset))
+        self.assertNotEqual(first, second)
+
+    def test_disk_cache_build_and_reuse(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dataset = root / "cache-test.jsonl"
+            records = [
+                {"type": "qa", "user": f"вопрос номер {index}", "assistant": f"ответ номер {index}"}
+                for index in range(100)
+            ]
+            with dataset.open("w", encoding="utf-8") as stream:
+                for record in records:
+                    stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+            brain = create_brain("transformer-v4", [], embedding=8, hidden=16, context=4, heads=2, blocks=1)
+            stats, _ = scan_dataset([dataset], [], brain)
+            extend_vocab(brain, stats["token_counts"])
+            from brain_engine import build_cached_dataset
+            cache_root = root / "cache"
+            messages = []
+            first = build_cached_dataset([dataset], [], brain["vocab"], 4, stats["train_examples"],
+                                          cache_root, messages.append)
+            first_rows = [(first[i][0].clone(), first[i][1].clone(), first[i][2].clone())
+                          for i in range(min(10, len(first)))]
+            self.assertEqual(len(first), stats["train_examples"])
+            self.assertTrue(any("Кэш готов" in message for message in messages))
+            second_messages = []
+            second = build_cached_dataset([dataset], [], brain["vocab"], 4, stats["train_examples"],
+                                           cache_root, second_messages.append)
+            self.assertEqual(len(second), len(first))
+            self.assertTrue(any("Кэш датасета найден" in message for message in second_messages))
+            from torch.utils.data import DataLoader
+            spawned_loader = DataLoader(second, batch_size=8, num_workers=2,
+                                         multiprocessing_context="spawn")
+            spawned_batch = next(iter(spawned_loader))
+            self.assertEqual(tuple(spawned_batch[0].shape), (8, 4))
+            self.assertEqual(tuple(spawned_batch[1].shape), (8,))
+            for index, expected in enumerate(first_rows):
+                actual = second[index]
+                torch.testing.assert_close(actual[0], expected[0])
+                torch.testing.assert_close(actual[1], expected[1])
+                torch.testing.assert_close(actual[2], expected[2])
+
     def test_validation_samples_map_after_vocab_extension(self):
         records = [
             {
