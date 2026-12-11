@@ -112,6 +112,17 @@ class BrainEngineSmokeTests(unittest.TestCase):
             [(tuple(row), target) for row, target, _ in second],
         )
 
+    def test_chunk_shuffle_sampler_preserves_examples_and_changes_order(self):
+        from brain_engine import ChunkShuffleSampler
+        dataset = list(range(12000))
+        sampler = ChunkShuffleSampler(dataset, chunk_size=2048)
+        first = list(sampler)
+        second = list(sampler)
+        self.assertEqual(len(first), len(dataset))
+        self.assertEqual(set(first), set(dataset))
+        self.assertEqual(set(second), set(dataset))
+        self.assertNotEqual(first, second)
+
     def test_disk_cache_build_and_reuse(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
