@@ -23,14 +23,17 @@ def record_fingerprint(record: dict) -> bytes:
 
 
 def _line_issues(path: Path) -> tuple[int, int, int]:
-    """Count blank, malformed JSONL and structurally invalid JSONL lines."""
-    if path.suffix.lower() not in {".jsonl", ".ndjson"}:
+    """Count blank text lines, malformed JSONL and structurally invalid JSONL lines."""
+    suffix = path.suffix.lower()
+    if suffix not in {".jsonl", ".ndjson", ".txt"}:
         return 0, 0, 0
     empty = malformed = invalid = 0
     with path.open("r", encoding="utf-8-sig", errors="replace") as stream:
         for line in stream:
             if not line.strip():
                 empty += 1
+                continue
+            if suffix == ".txt":
                 continue
             try:
                 raw = json.loads(line)
