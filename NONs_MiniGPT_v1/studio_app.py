@@ -653,6 +653,12 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Нужна проверка", "Сначала дождись проверки датасета на вкладке «Данные».")
             self.tabs.setCurrentIndex(1)
             return
+        if self.dataset_report.get("context_size") != self.context_spin.value():
+            self.dataset_report = None
+            self._scan_dataset()
+            QMessageBox.information(self, "Нужна повторная проверка", "Размер контекста изменился. Проверка датасета запущена заново.")
+            self.tabs.setCurrentIndex(1)
+            return
         try:
             collect_dataset_paths(Path(path))
         except Exception as exc:
