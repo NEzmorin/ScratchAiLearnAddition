@@ -229,6 +229,37 @@ class NonMiniGPT(nn.Module):
         return asdict(self.config)
 
 
+def expand_context(model: NonMiniGPT, new_context_size: int) -> NonMiniGPT:
+    """Create a larger-context model while preserving learned weights.
+
+    Learned positional embeddings are linearly interpolated along the sequence
+    axis. All other parameters are copied exactly.
+    """
+    old_context_size = model.config.context_size
+    if new_context_size < old_context_size:
+        raise ValueError("expand_context only supports keeping or increasing the context window.")
+    if new_context_size == old_context_size:
+        return model
+    config_values = asdict(model.config)
+    config_values["context_size"] = int(new_context_size)
+    expanded = NonMiniGPT(MiniGPTConfig(**config_values)).to(
+        next(model.parameters()).device
+    )
+    old_state = model.state_dict()
+    new_state = expanded.state_dict()
+    for name, value in old_state.items():
+        if name == "position_embedding.weight":
+            positions = value.transpose(0, 1).unsqueeze(0)
+            resized = F.interpolate(
+                positions, size=new_context_size, mode="linear", align_corners=True
+            ).squeeze(0).transpose(0, 1)
+            new_state[name] = resized
+        else:
+            new_state[name] = value
+    expanded.load_state_dict(new_state, strict=True)
+    return expanded
+
+
 def next_token_loss(logits: torch.Tensor, targets: torch.Tensor,
                     weights: torch.Tensor | None = None, ignore_index: int = -100) -> torch.Tensor:
     if logits.ndim != 3 or targets.shape != logits.shape[:2]:
