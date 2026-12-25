@@ -366,6 +366,17 @@ class MainWindow(QMainWindow):
         self.batch_spin.setRange(1, 1024)
         self.batch_spin.setValue(256)
         form.addRow("Размер пакета (batch)", self.batch_spin)
+        self.embedding_spin = QSpinBox()
+        self.embedding_spin.setRange(16, 128)
+        self.embedding_spin.setSingleStep(16)
+        self.embedding_spin.setValue(64)
+        form.addRow("Размер скрытого слоя", self.embedding_spin)
+        self.ff_spin = QSpinBox()
+        self.ff_spin.setRange(64, 512)
+        self.ff_spin.setSingleStep(32)
+        self.ff_spin.setValue(128)
+        form.addRow("Размер FFN", self.ff_spin)
+        form.addRow("", muted("Новая архитектура: 4 головы, 2 слоя. При продолжении LAST архитектура берётся из контрольной точки."))
         self.device_combo = QComboBox()
         self.device_combo.addItem("Автоматически", "auto")
         self.device_combo.addItem("CUDA (видеокарта)", "cuda")
@@ -539,6 +550,10 @@ class MainWindow(QMainWindow):
             "mixed_precision": self.amp_check.isChecked(),
             "context_size": 64,
             "vocab_size": 12000,
+            "embedding_size": self.embedding_spin.value(),
+            "heads": 4,
+            "layers": 2,
+            "ff_size": self.ff_spin.value(),
         }
 
     def _start_training(self, resume: bool):
