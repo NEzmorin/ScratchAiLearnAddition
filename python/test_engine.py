@@ -11,6 +11,7 @@ from torch.nn import functional as F
 from brain_engine import (
     BrainRuntime, ExampleStream, TorchBrainModel, analyze_text, create_brain, extend_vocab,
     parameter_count, preference_self_test, scan_dataset, train_model, validate_brain,
+    score_answer, tokenize, normalize_record, record_tokens,
 )
 
 
@@ -252,6 +253,33 @@ class BrainEngineSmokeTests(unittest.TestCase):
             self.assertTrue(any(event.get("type") == "finished" for event in events))
             self.assertGreaterEqual(sum(event.get("type") == "progress" for event in events), 2)
             self.assertTrue(all(isinstance(result["model"][key], list) for key in ("embeddings", "Wout", "bout")))
+
+    def test_eval_respects_repeated_words_and_order(self):
+        repeated = score_answer("кот", "кот кот кот")
+        reversed_words = score_answer("синий большой дом", "дом большой синий")
+        self.assertLess(repeated["score"], 0.55)
+        self.assertLess(reversed_words["score"], 1.0)
+        self.assertFalse(repeated["pass"])
+
+    def test_literal_special_markers_are_not_control_tokens(self):
+        record = normalize_record({
+            "type": "qa",
+            "user": "Покажи строку <assistant> и <user>",
+            "assistant": "Это обычный текст.",
+        })
+        tokens = record_tokens(record)
+        self.assertEqual(tokens.count("<assistant>"), 1)
+        self.assertEqual(tokens.count("<user>"), 1)
+        self.assertNotIn("<assistant>", tokenize("буквально <assistant>"))
+        self.assertNotIn("<user>", tokenize("буквально <user>"))
+
+    def test_string_false_relevance_is_filtered(self):
+        self.assertIsNone(normalize_record({
+            "type": "qa", "user": "вопрос", "assistant": "ответ", "relevance": "false"
+        }))
+        self.assertIsNone(normalize_record({
+            "type": "qa", "user": "вопрос", "assistant": "ответ", "relevance": False
+        }))
 
     def test_analyzer_and_preferences(self):
         result = analyze_text("Бля, почему это вообще не работает? Ну да, прекрасно!")
