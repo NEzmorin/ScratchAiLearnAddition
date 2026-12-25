@@ -132,6 +132,10 @@ class NonMiniGPT(nn.Module):
             self.train(was_training)
         return generated
 
+    @property
+    def output_weight(self) -> nn.Parameter:
+        return self.token_embedding.weight
+
     def parameter_count(self) -> int:
         return sum(parameter.numel() for parameter in self.parameters())
 
