@@ -11,7 +11,7 @@ from torch.nn import functional as F
 @dataclass(frozen=True)
 class MiniGPTConfig:
     vocab_size: int = 12_000
-    context_size: int = 64
+    context_size: int = 128
     embedding_size: int = 32
     heads: int = 4
     layers: int = 2
