@@ -182,14 +182,17 @@ class GenerateWorker(QThread):
     done = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, checkpoint: str, prompt: str):
+    def __init__(self, checkpoint: str, prompt: str, generation_settings: dict | None = None):
         super().__init__()
         self.checkpoint = checkpoint
         self.prompt = prompt
+        self.generation_settings = generation_settings or {}
 
     def run(self):
         try:
-            answer, _model, _payload = generate_reply(self.checkpoint, self.prompt)
+            answer, _model, _payload = generate_reply(
+                self.checkpoint, self.prompt, **self.generation_settings
+            )
             self.done.emit(answer.strip() or "Модель не сгенерировала текст.")
         except Exception as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
@@ -450,6 +453,33 @@ class MainWindow(QMainWindow):
         self.prompt_edit.setPlaceholderText("Напиши сообщение для NON'S MiniGPT…")
         self.prompt_edit.setMaximumHeight(120)
         b.addWidget(self.prompt_edit)
+
+        generation_form = QFormLayout()
+        self.repeat_penalty_spin = QDoubleSpinBox()
+        self.repeat_penalty_spin.setDecimals(2)
+        self.repeat_penalty_spin.setRange(1.00, 2.00)
+        self.repeat_penalty_spin.setSingleStep(0.02)
+        self.repeat_penalty_spin.setValue(1.12)
+        generation_form.addRow("Штраф повторов", self.repeat_penalty_spin)
+
+        self.repeat_window_spin = QSpinBox()
+        self.repeat_window_spin.setRange(8, 128)
+        self.repeat_window_spin.setValue(32)
+        generation_form.addRow("Окно повторов (токены)", self.repeat_window_spin)
+
+        self.ngram_spin = QSpinBox()
+        self.ngram_spin.setRange(0, 5)
+        self.ngram_spin.setValue(3)
+        generation_form.addRow("Блокировка n-грамм (0 = выкл.)", self.ngram_spin)
+
+        self.top_p_spin = QDoubleSpinBox()
+        self.top_p_spin.setDecimals(2)
+        self.top_p_spin.setRange(0.50, 1.00)
+        self.top_p_spin.setSingleStep(0.02)
+        self.top_p_spin.setValue(0.92)
+        generation_form.addRow("Top-p", self.top_p_spin)
+        b.addLayout(generation_form)
+
         self.generate_button = QPushButton("Сгенерировать ответ")
         self.generate_button.setObjectName("primary")
         self.generate_button.clicked.connect(self._generate)
@@ -668,7 +698,13 @@ class MainWindow(QMainWindow):
             return
         self.generate_button.setEnabled(False)
         self.answer_box.setPlainText("Генерация…")
-        self.generator = GenerateWorker(str(checkpoint), prompt)
+        generation_settings = {
+            "repetition_penalty": self.repeat_penalty_spin.value(),
+            "repetition_window": self.repeat_window_spin.value(),
+            "no_repeat_ngram_size": self.ngram_spin.value(),
+            "top_p": self.top_p_spin.value(),
+        }
+        self.generator = GenerateWorker(str(checkpoint), prompt, generation_settings)
         self.generator.done.connect(self._generation_done)
         self.generator.failed.connect(self._generation_failed)
         self.generator.start()
