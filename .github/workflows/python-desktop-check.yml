@@ -4,12 +4,14 @@ on:
   push:
     paths:
       - "python/**"
+      - "NONs_MiniGPT_v1/**"
       - "Models/BrainLabsAi.html"
       - ".github/workflows/python-desktop-check.yml"
       - "README.md"
   pull_request:
     paths:
       - "python/**"
+      - "NONs_MiniGPT_v1/**"
       - ".github/workflows/python-desktop-check.yml"
       - "README.md"
 
@@ -64,7 +66,7 @@ jobs:
           PY
           for file in /tmp/brainlab-inline-*.mjs; do node --check "$file"; done
       - name: Compile Python sources
-        run: python -m compileall -q python
+        run: python -m compileall -q python NONs_MiniGPT_v1
       - name: Run engine smoke tests
         working-directory: python
         run: python -m unittest -v test_engine
@@ -74,6 +76,10 @@ jobs:
       - name: Run MiniGPT training engine tests
         working-directory: python
         run: python -m unittest -v test_mini_gpt_engine
+      - name: Run NON'S MiniGPT v1.2 dataset preprocessing tests
+        working-directory: NONs_MiniGPT_v1
+        run: python -m unittest -v test_dataset_preprocessor
+
       - name: Run Brain Labs Studio UI smoke test offscreen
         working-directory: python
         env:
@@ -99,7 +105,7 @@ jobs:
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -r python/requirements.txt
       - name: Compile Python sources
-        run: python -m compileall -q python
+        run: python -m compileall -q python NONs_MiniGPT_v1
       - name: Run MiniGPT and engine tests
         working-directory: python
         run: |
