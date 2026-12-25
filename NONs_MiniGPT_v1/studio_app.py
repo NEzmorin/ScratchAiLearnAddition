@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from mini_gpt_engine import train_minigpt, load_checkpoint, generate_reply
 from brain_engine import collect_dataset_paths
+from dataset_preprocessor import inspect_dataset
 
 APP_DIR = Path(os.getenv("LOCALAPPDATA", Path.home())) / "NONsBrainLabs"
 MODEL_DIR = APP_DIR / "models"
@@ -178,6 +179,26 @@ class TrainWorker(QThread):
             self.failed.emit(f"{type(exc).__name__}: {exc}")
 
 
+class DatasetScanWorker(QThread):
+    done = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, dataset: str, context_size: int = 128):
+        super().__init__()
+        self.dataset = dataset
+        self.context_size = context_size
+
+    def run(self):
+        try:
+            paths = collect_dataset_paths(Path(self.dataset))
+            report = inspect_dataset(paths, context_size=self.context_size)
+            report["file_count"] = len(paths)
+            report["total_bytes"] = sum(path.stat().st_size for path in paths)
+            self.done.emit(report)
+        except Exception as exc:
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
 class GenerateWorker(QThread):
     done = Signal(str)
     failed = Signal(str)
@@ -208,6 +229,8 @@ class MainWindow(QMainWindow):
         self.resize(1240, 850)
         self.dataset_path = ""
         self.worker = None
+        self.scan_worker = None
+        self.dataset_report = None
         self.generator = None
         self.started_at = None
         self.elapsed = 0.0
@@ -304,7 +327,7 @@ class MainWindow(QMainWindow):
         title = QLabel("Данные обучения")
         title.setObjectName("heading")
         layout.addWidget(title)
-        layout.addWidget(muted("Поддерживаются JSONL, NDJSON, JSON, CSV, TSV и TXT. Большие файлы читаются потоком, а не загружаются целиком в память."))
+        layout.addWidget(muted("Поддерживаются JSONL, NDJSON, JSON, CSV, TSV и TXT. После выбора запускается потоковая проверка токенов, длины контекста, неизвестных слов, повторов и повреждённых строк."))
         box, box_layout = card("Набор данных")
         row = QHBoxLayout()
         self.dataset_edit = QLineEdit()
@@ -370,6 +393,11 @@ class MainWindow(QMainWindow):
         self.batch_spin.setRange(1, 1024)
         self.batch_spin.setValue(256)
         form.addRow("Размер пакета (batch)", self.batch_spin)
+        self.context_spin = QSpinBox()
+        self.context_spin.setRange(64, 512)
+        self.context_spin.setSingleStep(64)
+        self.context_spin.setValue(128)
+        form.addRow("Контекстное окно (токены)", self.context_spin)
         self.embedding_spin = QSpinBox()
         self.embedding_spin.setRange(16, 128)
         self.embedding_spin.setSingleStep(16)
@@ -539,29 +567,58 @@ class MainWindow(QMainWindow):
 
     def _set_dataset(self, path: str):
         self.dataset_path = path
+        self.dataset_report = None
         self.dataset_edit.setText(path)
         self.dataset_label.setText(Path(path).name)
-        self.dataset_summary.setText(f"Выбран источник: {path}")
-        self.alert_label.setText("Датасет выбран. Можно запускать обучение.")
-        self.alert_label.setStyleSheet("background:#202534;border:1px solid #3a4050;border-radius:7px;padding:10px;color:#91d9a8;")
+        self.dataset_summary.setText(f"Выбран источник: {path}\nЗапускаю автоматическую проверку…")
+        self.alert_label.setText("Идёт проверка датасета. Запуск обучения станет доступен после проверки.")
+        self.alert_label.setStyleSheet("background:#202534;border:1px solid #3a4050;border-radius:7px;padding:10px;color:#d4b66d;")
         self._log(f"Выбран датасет: {path}")
+        self._scan_dataset()
 
     def _scan_dataset(self):
         path = self.dataset_edit.text().strip()
         if not path:
             QMessageBox.information(self, "Датасет не выбран", "Сначала укажи файл или папку с данными.")
             return
-        try:
-            paths = collect_dataset_paths(Path(path))
-            size = sum(item.stat().st_size for item in paths)
-            self.dataset_path = path
-            self.dataset_label.setText(f"{len(paths)} файл(ов) • {size / (1024**2):.1f} MiB")
-            self.dataset_summary.setText("\n".join(f"{p.name}  ·  {p.stat().st_size / (1024**2):.1f} MiB" for p in paths[:12]))
-            self.alert_label.setText("Датасет выбран. Можно запускать обучение.")
-            self.alert_label.setStyleSheet("background:#202534;border:1px solid #3a4050;border-radius:7px;padding:10px;color:#91d9a8;")
-            self._log(f"Найдено файлов: {len(paths)}; общий размер: {size / (1024**2):.1f} MiB")
-        except Exception as exc:
-            QMessageBox.warning(self, "Ошибка датасета", str(exc))
+        if self.scan_worker and self.scan_worker.isRunning():
+            return
+        self.scan_button.setEnabled(False)
+        self.dataset_summary.setText("Проверка датасета: токенизация, статистика, повторы и длинные записи…")
+        self.scan_worker = DatasetScanWorker(path, self.context_spin.value())
+        self.scan_worker.done.connect(self._dataset_scan_done)
+        self.scan_worker.failed.connect(self._dataset_scan_failed)
+        self.scan_worker.start()
+
+    def _dataset_scan_done(self, report: dict):
+        self.scan_button.setEnabled(True)
+        self.dataset_report = report
+        total_mb = report.get("total_bytes", 0) / (1024 ** 2)
+        types = ", ".join(f"{key}: {value:,}" for key, value in report.get("types", {}).items()) or "—"
+        lines = [
+            f"Файлов: {report.get('file_count', 0)}  •  Размер: {total_mb:.1f} MiB",
+            f"Записей: {report['records']:,}  •  train: {report['train_records']:,}  •  validation: {report['validation_records']:,}",
+            f"Словарь: {report['vocab_size']:,}  •  токенов: {report['tokens']:,}  •  неизвестные: {report['unknown_tokens']:,} ({report['unknown_ratio']:.1%})",
+            f"Длина в токенах: min {report['min_tokens']}  •  median {report['median_tokens']}  •  p90 {report['p90_tokens']}  •  p95 {report['p95_tokens']}  •  max {report['max_tokens']}",
+            f"Длиннее контекста {report['context_size']}: {report['over_context']:,}  •  обычный текст: {report['long_text_records']:,}  •  Q&A: {report['long_qa_records']:,}",
+            f"Точные повторы: {report['duplicates']:,}  •  пустые строки: {report['empty_lines']:,}  •  битый JSONL: {report['malformed_lines']:,}  •  некорректные записи: {report['invalid_lines']:,}",
+            f"Типы: {types}",
+        ]
+        lines.extend("Примечание: " + note for note in report.get("notes", []))
+        self.dataset_summary.setText("\n".join(lines))
+        self.dataset_label.setText(f"{report['records']:,} записей • {report['vocab_size']:,} токенов словаря")
+        self.alert_label.setText("Проверка завершена. Датасет готов к обучению; подробная статистика показана во вкладке «Данные».")
+        self.alert_label.setStyleSheet("background:#202534;border:1px solid #3a4050;border-radius:7px;padding:10px;color:#91d9a8;")
+        self._log(f"Проверка завершена: {report['records']:,} записей; {report['over_context']:,} длиннее контекста; {report['duplicates']:,} повторов; unknown {report['unknown_ratio']:.1%}.")
+
+    def _dataset_scan_failed(self, message: str):
+        self.scan_button.setEnabled(True)
+        self.dataset_report = None
+        self.dataset_summary.setText("Проверка не завершена: " + message)
+        self.alert_label.setText("Ошибка проверки датасета. Исправь источник или формат данных.")
+        self.alert_label.setStyleSheet("background:#3b3021;border:1px solid #80653b;border-radius:7px;padding:10px;color:#e5c27c;")
+        self._log("Ошибка проверки датасета: " + message)
+        QMessageBox.warning(self, "Ошибка проверки датасета", message)
 
     def _settings(self):
         return {
@@ -572,7 +629,7 @@ class MainWindow(QMainWindow):
             "batch_size": self.batch_spin.value(),
             "device": self.device_combo.currentData(),
             "mixed_precision": self.amp_check.isChecked(),
-            "context_size": 64,
+            "context_size": self.context_spin.value(),
             "vocab_size": 12000,
             "embedding_size": self.embedding_spin.value(),
             "heads": 4,
@@ -586,6 +643,14 @@ class MainWindow(QMainWindow):
         path = self.dataset_edit.text().strip()
         if not path:
             QMessageBox.information(self, "Нужен датасет", "Сначала выбери файл или папку с датасетом на вкладке «Данные».")
+            self.tabs.setCurrentIndex(1)
+            return
+        if self.scan_worker and self.scan_worker.isRunning():
+            QMessageBox.information(self, "Проверка выполняется", "Дождись завершения проверки датасета.")
+            self.tabs.setCurrentIndex(1)
+            return
+        if self.dataset_report is None:
+            QMessageBox.information(self, "Нужна проверка", "Сначала дождись проверки датасета на вкладке «Данные».")
             self.tabs.setCurrentIndex(1)
             return
         try:
