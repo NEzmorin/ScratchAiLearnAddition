@@ -15,6 +15,14 @@ class NonMiniGPTTests(unittest.TestCase):
         model = NonMiniGPT(MiniGPTConfig(vocab_size=128, context_size=16))
         self.assertIs(model.token_embedding.weight, model.output_weight)
 
+    def test_forward_last_matches_last_full_position(self):
+        model = NonMiniGPT(MiniGPTConfig(vocab_size=128, context_size=16)).eval()
+        inputs = torch.randint(0, 128, (2, 9))
+        with torch.no_grad():
+            full = model(inputs)[:, -1, :]
+            efficient = model.forward_last(inputs)
+        torch.testing.assert_close(efficient, full)
+
     def test_causal_attention(self):
         torch.manual_seed(7)
         model = NonMiniGPT(MiniGPTConfig(vocab_size=64, context_size=8)).eval()
