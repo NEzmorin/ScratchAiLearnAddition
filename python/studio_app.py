@@ -523,6 +523,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Датасет недоступен", str(exc))
             return
         self.dataset_path = path
+        self.loaded_model = None
+        self.loaded_checkpoint_path = None
         self.budget = self.minutes_spin.value() * 60
         self.elapsed = 0.0
         self.started_at = time.monotonic()
@@ -608,9 +610,11 @@ class MainWindow(QMainWindow):
         self.time_status.setText(f"Завершено: {status}  •  {self._clock(result.get('elapsed', 0))}")
         self.stat_examples.setText(f"{result.get('examples_seen', 0):,}")
         self._log(f"Обучение завершено: {status}; примеров: {result.get('examples_seen', 0):,}; параметров: {result.get('parameters', 0):,}")
+        best_value = result.get("best_val_loss", float("nan"))
+        best_text = f"{best_value:.5f}" if math.isfinite(float(best_value)) else "нет отдельной validation-выборки"
         QMessageBox.information(self, "Обучение завершено",
                                 f"Статус: {status}\nОбработано примеров: {result.get('examples_seen', 0):,}\n"
-                                f"Параметров: {result.get('parameters', 0):,}\nBEST validation loss: {result.get('best_val_loss', float('nan')):.5f}")
+                                f"Параметров: {result.get('parameters', 0):,}\nBEST validation loss: {best_text}")
 
     def _refresh_checkpoint_state(self):
         last_path = MODEL_DIR / "LAST.pt"
