@@ -2,6 +2,7 @@ import json
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from collections import Counter
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from torch.nn import functional as F
 from brain_engine import (
     BrainRuntime, ExampleStream, TorchBrainModel, analyze_text, create_brain, extend_vocab,
     parameter_count, preference_self_test, scan_dataset, train_model, validate_brain,
-    score_answer, tokenize, normalize_record, record_tokens,
+    score_answer, tokenize, normalize_record, record_tokens, iter_records,
 )
 
 
@@ -280,6 +281,37 @@ class BrainEngineSmokeTests(unittest.TestCase):
         self.assertIsNone(normalize_record({
             "type": "qa", "user": "вопрос", "assistant": "ответ", "relevance": False
         }))
+
+    def test_brain_validation_rejects_non_finite_weights(self):
+        brain = create_brain("transformer-v4", [], embedding=8, hidden=16, context=4, heads=2, blocks=1)
+        brain["model"]["embeddings"][0][0] = float("nan")
+        with self.assertRaisesRegex(ValueError, "не конечное"):
+            validate_brain(brain)
+
+    def test_ambiguous_csv_rows_are_not_silently_relabelled_as_text(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "ambiguous.csv"
+            path.write_text("left,right\\na short field,a much longer field\\n", encoding="utf-8")
+            self.assertEqual(list(iter_records(path)), [])
+
+    def test_preparation_failure_keeps_original_brain_weights(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dataset = root / "prep-failure.jsonl"
+            with dataset.open("w", encoding="utf-8") as stream:
+                for index in range(120):
+                    stream.write(json.dumps({
+                        "type": "qa", "user": f"вопрос {index}", "assistant": f"ответ {index}"
+                    }, ensure_ascii=False) + "\\n")
+            brain = create_brain("transformer-v4", [], embedding=8, hidden=16, context=4, heads=2, blocks=1)
+            with patch("brain_engine.build_cached_dataset", side_effect=RuntimeError("simulated cache failure")):
+                with self.assertRaisesRegex(RuntimeError, "simulated cache failure"):
+                    train_model(
+                        brain, [dataset], [], {"mode": "manual", "device": "cpu", "extend_vocab": True,
+                        "output": str(root / "out.json")}, threading.Event(), lambda event: None,
+                    )
+            self.assertIsInstance(brain["model"]["embeddings"], list)
+            self.assertIsInstance(brain["model"]["Wout"], list)
 
     def test_analyzer_and_preferences(self):
         result = analyze_text("Бля, почему это вообще не работает? Ну да, прекрасно!")
