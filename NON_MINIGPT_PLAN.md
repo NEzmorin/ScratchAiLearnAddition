@@ -54,11 +54,19 @@ A true causal decoder: all positions are represented at every layer, each attent
 - Unexpected training exceptions attempt an emergency checkpoint.
 - Preparation and training times are reported separately.
 
-### Still to build
-- A dedicated MiniGPT training/checkpoint engine and a clean import/export format.
-- Integration into the existing desktop UI.
-- Validation/Eval and old-model-vs-MiniGPT comparison on identical held-out examples.
-- Real GPU benchmarks on the user's RTX 5060; no local GPU performance claims have been made.
+### Implemented in the Python desktop branch
+- `python/mini_gpt_engine.py`: streamed corpus scan and training examples, deterministic content-hash validation split, small-corpus all-train fallback, bounded shuffle buffer, weighted next-token loss, time/example/epoch limits, CUDA AMP option, gradient clipping, train/validation loss, and atomic BEST/LAST checkpoints.
+- Resume restores model, optimizer moments, epoch, counters, vocabulary and dataset fingerprint. The selected learning rate is applied after optimizer restore.
+- `python/studio_app.py` and `python/main.py`: native PySide6 desktop studio with Brain, Data, Training and Test tabs, empty time ring with adjacent time text, CUDA/CPU selector, live metrics, loss chart, checkpoint inspection, generation and safe stop.
+- `python/test_mini_gpt_engine.py` and `python/test_studio_app.py`: CPU training/checkpoint and GUI smoke coverage.
+- CI workflow now compiles the Python project and runs legacy engine tests, MiniGPT model tests, trainer tests, and both desktop UI smoke tests.
+
+### Still to verify or build
+- Run the full CI suite against the final latest branch head after the most recent padding-mask and UI-chart changes.
+- Install the selected CUDA-enabled PyTorch build and run a real smoke training on the user's RTX 5060; CI is CPU-only.
+- Benchmark batch sizes and AMP modes on the target GPU, reporting preprocessing and training separately.
+- Compare MiniGPT with the old model on the same held-out records and token budget; no quality win is claimed yet.
+- Design and implement an explicit MiniGPT-to-Scratch/TurboWarp inference/export format. The existing extension does not currently execute this GPT architecture.
 
 ## Remaining audit items
 - Dataset cache fingerprints still rely on path/size/mtime plus metadata rather than a full content digest. A file changed while preserving both size and mtime could theoretically reuse stale cache; a content-hash strategy must be designed without adding an excessive extra pass over multi-gigabyte corpora.
