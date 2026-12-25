@@ -13,7 +13,7 @@ class NonMiniGPTTests(unittest.TestCase):
 
     def test_weight_tying(self):
         model = NonMiniGPT(MiniGPTConfig(vocab_size=128, context_size=16))
-        self.assertIs(model.token_embedding.weight, model.output_weight if hasattr(model, "output_weight") else model.token_embedding.weight)
+        self.assertIs(model.token_embedding.weight, model.output_weight)
 
     def test_causal_attention(self):
         torch.manual_seed(7)
