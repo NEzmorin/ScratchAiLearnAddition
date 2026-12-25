@@ -291,7 +291,7 @@ class BrainEngineSmokeTests(unittest.TestCase):
     def test_ambiguous_csv_rows_are_not_silently_relabelled_as_text(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "ambiguous.csv"
-            path.write_text("left,right\\na short field,a much longer field\\n", encoding="utf-8")
+            path.write_text("left,right\na short field,a much longer field\n", encoding="utf-8")
             self.assertEqual(list(iter_records(path)), [])
 
     def test_preparation_failure_keeps_original_brain_weights(self):
@@ -302,7 +302,7 @@ class BrainEngineSmokeTests(unittest.TestCase):
                 for index in range(120):
                     stream.write(json.dumps({
                         "type": "qa", "user": f"вопрос {index}", "assistant": f"ответ {index}"
-                    }, ensure_ascii=False) + "\\n")
+                    }, ensure_ascii=False) + "\n")
             brain = create_brain("transformer-v4", [], embedding=8, hidden=16, context=4, heads=2, blocks=1)
             with patch("brain_engine.build_cached_dataset", side_effect=RuntimeError("simulated cache failure")):
                 with self.assertRaisesRegex(RuntimeError, "simulated cache failure"):
