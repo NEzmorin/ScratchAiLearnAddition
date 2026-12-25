@@ -10,13 +10,13 @@ import threading
 from pathlib import Path
 
 import torch
-from PySide6.QtCore import Qt, QThread, Signal, QTimer, QRectF
+from PySide6.QtCore import Qt, QThread, Signal, QTimer, QRectF, QSettings
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
-    QProgressBar, QGroupBox, QSettings,
+    QProgressBar, QGroupBox,
 )
 
 from mini_gpt_engine import train_minigpt, load_checkpoint, generate_reply
