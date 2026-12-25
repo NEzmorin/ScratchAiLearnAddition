@@ -12,7 +12,6 @@ import os
 import random
 import tempfile
 import time
-from collections import Counter
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -21,13 +20,14 @@ from torch.utils.data import IterableDataset, DataLoader
 
 from brain_engine import SPECIAL, collect_dataset_paths, detokenize, iter_records, record_tokens, validation_record, tokenize
 from non_mini_gpt import MiniGPTConfig, NonMiniGPT, next_token_loss
+from dataset_preprocessor import prepare_dataset, record_fingerprint
 
 Progress = Callable[[dict], None]
 
 
 def _dataset_fingerprint(paths: list[Path], context: int, vocab_limit: int) -> str:
     digest = hashlib.sha256()
-    digest.update(f"v1|{context}|{vocab_limit}".encode())
+    digest.update(f"v2|{context}|{vocab_limit}|dedupe=1|qa-prefix=1".encode())
     for path in paths:
         stat = path.stat()
         digest.update(str(path.resolve()).encode("utf-8", "surrogatepass"))
@@ -45,38 +45,48 @@ def _record_tokens(record: dict) -> list[str]:
     return record_tokens(record)
 
 
-def _build_vocab(paths: list[Path], vocab_limit: int, progress: Progress | None = None):
-    counts: Counter[str] = Counter()
-    total = 0
-    validation_records = 0
-    train_records = 0
-    for path in paths:
-        for record in iter_records(path):
-            total += 1
-            if validation_record(record):
-                validation_records += 1
-            else:
-                train_records += 1
-                counts.update(_record_tokens(record))
-        if progress:
-            progress({"phase": "Подготовка датасета", "records_scanned": total, "file": path.name})
-    # Tiny corpora can hash entirely into validation. Re-scan only in this
-    # exceptional case instead of keeping a second full vocabulary Counter.
-    fallback_all_train = total > 0 and train_records == 0
-    if fallback_all_train:
-        validation_records = 0
-        for path in paths:
-            for record in iter_records(path):
-                counts.update(_record_tokens(record))
-        validation_records = 0
-    tokens = list(SPECIAL)
-    tokens.extend(token for token, _ in counts.most_common(max(0, vocab_limit - len(tokens)))
-                  if token not in SPECIAL)
-    if len(tokens) < len(SPECIAL) + 1:
-        raise ValueError("В датасете слишком мало уникальных токенов для обучения.")
-    return tokens, {"records": total, "validation_records": validation_records,
-                    "train_records": total - validation_records, "vocab_size": len(tokens),
-                    "fallback_all_train": fallback_all_train}
+def _build_vocab(paths: list[Path], vocab_limit: int, context: int = 128,
+                progress: Progress | None = None):
+    return prepare_dataset(paths, vocab_limit, context, progress)
+
+
+def _record_examples(record: dict, token_to_id: dict[str, int], context: int):
+    """Yield fixed-width next-token examples without losing a fitting Q&A question.
+
+    Plain text uses the ordinary rolling context. For Q&A, every answer target
+    keeps the complete question prefix whenever that prefix fits; only older
+    answer tokens roll out of the window.
+    """
+    weight = float(record.get("weight", 1.0))
+    if record.get("type") == "text":
+        ids = [token_to_id.get(token, 1) for token in record_tokens(record)]
+        # Text records begin with <assistant>; predict the first content token onward.
+        for target_pos in range(1, len(ids)):
+            history = ids[max(0, target_pos - context):target_pos]
+            row = [0] * (context - len(history)) + history
+            yield (torch.tensor(row, dtype=torch.long),
+                   torch.tensor(ids[target_pos], dtype=torch.long),
+                   torch.tensor(weight, dtype=torch.float32))
+        return
+
+    user_id = token_to_id.get("<user>", 3)
+    assistant_id = token_to_id.get("<assistant>", 4)
+    eos_id = token_to_id.get("<eos>", 2)
+    question = [token_to_id.get(token, 1) for token in tokenize(record.get("user", ""))]
+    answer = [token_to_id.get(token, 1) for token in tokenize(record.get("assistant", ""))]
+    prefix = [user_id, *question, assistant_id]
+    targets = [*answer, eos_id]
+    for target_pos, target_id in enumerate(targets):
+        if len(prefix) >= context:
+            history = prefix[-context:]
+        else:
+            answer_history_size = context - len(prefix)
+            previous_answer = targets[:target_pos]
+            history = prefix + (previous_answer[-answer_history_size:] if answer_history_size else [])
+        row = [0] * (context - len(history)) + history
+        yield (torch.tensor(row, dtype=torch.long),
+               torch.tensor(target_id, dtype=torch.long),
+               torch.tensor(weight, dtype=torch.float32))
 
 
 class _TokenExampleStream(IterableDataset):
@@ -94,6 +104,7 @@ class _TokenExampleStream(IterableDataset):
         emitted = 0
         rng = random.Random(self.seed)
         buffer = []
+        seen_records: set[bytes] = set()
         # Shuffle files and small example windows without loading corpus files into RAM.
         paths = list(self.paths)
         if not self.validation:
@@ -102,28 +113,26 @@ class _TokenExampleStream(IterableDataset):
             for record in iter_records(path):
                 if self.validation is not None and validation_record(record) != self.validation:
                     continue
-                tokens = _record_tokens(record)
-                assistant_pos = len(tokens) - 1 - tokens[::-1].index("<assistant>") + 1
-                ids = [self.token_to_id.get(token, 1) for token in tokens]
-                weight = float(record.get("weight", 1.0))
-                for target_pos in range(assistant_pos, len(ids)):
-                    history = ids[max(0, target_pos - self.context):target_pos]
-                    row = [0] * (self.context - len(history)) + history
-                    buffer.append((torch.tensor(row, dtype=torch.long),
-                                   torch.tensor(ids[target_pos], dtype=torch.long),
-                                   torch.tensor(weight, dtype=torch.float32)))
+                fingerprint = record_fingerprint(record)
+                if len(seen_records) < 1_000_000:
+                    if fingerprint in seen_records:
+                        continue
+                    seen_records.add(fingerprint)
+
+                for example in _record_examples(record, self.token_to_id, self.context):
+                    buffer.append(example)
                     if len(buffer) >= 4096:
                         rng.shuffle(buffer)
-                        for example in buffer:
-                            yield example
+                        for item in buffer:
+                            yield item
                             emitted += 1
                             if self.max_examples and emitted >= self.max_examples:
                                 return
                         buffer.clear()
         if buffer:
             rng.shuffle(buffer)
-            for example in buffer:
-                yield example
+            for item in buffer:
+                yield item
                 emitted += 1
                 if self.max_examples and emitted >= self.max_examples:
                     return
@@ -209,7 +218,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                   stop_event, emit: Progress, resume: bool = False):
     started = time.monotonic()
     paths = collect_dataset_paths(Path(dataset))
-    context = int(settings.get("context_size", 64))
+    context = int(settings.get("context_size", 128))
     vocab_limit = int(settings.get("vocab_size", 12000))
     batch_size = int(settings.get("batch_size", 256))
     minutes = max(0.1, float(settings.get("minutes", 40)))
@@ -254,7 +263,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         config = model.config
         state = dict(payload.get("state", {}))
     else:
-        vocab, corpus_stats = _build_vocab(paths, vocab_limit, emit)
+        vocab, corpus_stats = _build_vocab(paths, vocab_limit, context, emit)
         embedding_size = int(settings.get("embedding_size", 64))
         heads = int(settings.get("heads", 4))
         layers = int(settings.get("layers", 2))
