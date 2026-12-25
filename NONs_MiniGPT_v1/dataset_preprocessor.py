@@ -71,6 +71,7 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
     duplicates = 0
     dedup_capped = False
     total_records = 0
+    unique_records = 0
     validation_records = 0
     total_tokens = 0
     over_context = 0
@@ -89,10 +90,11 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
             if len(seen) < DEDUP_FINGERPRINT_LIMIT:
                 if fingerprint in seen:
                     duplicates += 1
-                else:
-                    seen.add(fingerprint)
+                    continue
+                seen.add(fingerprint)
             else:
                 dedup_capped = True
+            unique_records += 1
 
             tokens = record_tokens(record)
             length = len(tokens)
@@ -119,7 +121,7 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
     if total_records == 0:
         raise ValueError("В выбранных файлах не найдено ни одной корректной записи.")
 
-    fallback_all_train = validation_records == total_records
+    fallback_all_train = validation_records == unique_records
     if fallback_all_train:
         train_counts = all_counts.copy()
         validation_records = 0
@@ -136,7 +138,8 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
     sorted_lengths = sorted(lengths)
     report = {
         "records": total_records,
-        "train_records": total_records - validation_records,
+        "train_records": unique_records - validation_records,
+        "unique_records": unique_records,
         "validation_records": validation_records,
         "vocab_size": len(vocab),
         "tokens": total_tokens,
