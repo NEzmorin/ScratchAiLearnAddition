@@ -230,14 +230,14 @@ class NonMiniGPT(nn.Module):
 
 
 def expand_context(model: NonMiniGPT, new_context_size: int) -> NonMiniGPT:
-    """Create a larger-context model while preserving learned weights.
+    """Resize a model context while preserving learned weights.
 
     Learned positional embeddings are linearly interpolated along the sequence
     axis. All other parameters are copied exactly.
     """
     old_context_size = model.config.context_size
-    if new_context_size < old_context_size:
-        raise ValueError("expand_context only supports keeping or increasing the context window.")
+    if new_context_size < 1:
+        raise ValueError("new_context_size must be positive.")
     if new_context_size == old_context_size:
         return model
     config_values = asdict(model.config)
