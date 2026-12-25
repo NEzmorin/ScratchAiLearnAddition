@@ -1,6 +1,8 @@
 import json
 import tempfile
+import threading
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import torch
@@ -41,6 +43,26 @@ class MiniGPTEngineTests(unittest.TestCase):
             after = _dataset_fingerprint([path], 64, 12000)
             self.assertNotEqual(before, after)
 
+    def test_training_exception_writes_finite_emergency_last(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dataset = self._dataset(root, 24)
+            output = root / "models"
+            with patch("mini_gpt_engine.NonMiniGPT.forward_last",
+                       side_effect=RuntimeError("simulated batch failure")):
+                with self.assertRaisesRegex(RuntimeError, "simulated batch failure"):
+                    train_minigpt(
+                        dataset, output,
+                        {"context_size": 8, "vocab_size": 128, "batch_size": 4,
+                         "minutes": 1, "epochs": 1, "max_examples": 8,
+                         "learning_rate": 0.001, "device": "cpu", "mixed_precision": False},
+                        stop_event=threading.Event(), emit=lambda _event: None,
+                    )
+            self.assertTrue((output / "LAST.pt").is_file())
+            model, payload = load_checkpoint(output / "LAST.pt", torch.device("cpu"))
+            self.assertGreater(model.parameter_count(), 0)
+            self.assertEqual(payload["state"]["epoch"], 0)
+
     def test_cpu_training_writes_loadable_atomic_checkpoints(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -54,7 +76,7 @@ class MiniGPTEngineTests(unittest.TestCase):
                 {"context_size": 8, "vocab_size": 128, "batch_size": 4,
                  "minutes": 1, "epochs": 1, "max_examples": 12,
                  "learning_rate": 0.001, "device": "cpu", "mixed_precision": False},
-                stop_event=__import__("threading").Event(), emit=lambda _event: None,
+                stop_event=threading.Event(), emit=lambda _event: None,
             )
             self.assertTrue((output / "LAST.pt").is_file())
             self.assertTrue(list(output.glob("BEST.previous.*.pt")))
