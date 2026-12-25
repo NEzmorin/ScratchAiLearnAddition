@@ -21,6 +21,10 @@ class StudioAppTests(unittest.TestCase):
         self.assertEqual(window.time_percent.text(), "0% времени")
         self.assertIn("Готов к запуску", window.time_status.text())
         self.assertEqual(window.ring.percent, 0.0)
+        self.assertFalse(window.ring.grab().isNull())
+        window.loss_chart.set_series([1.2, 0.8, 0.5], [1.3, 0.9, 0.7])
+        window.loss_chart.resize(480, 160)
+        self.assertFalse(window.loss_chart.grab().isNull())
         window.close()
 
 
