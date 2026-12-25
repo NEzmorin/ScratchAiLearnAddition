@@ -469,8 +469,12 @@ def validate_brain(brain: dict[str, Any]) -> None:
             raise ValueError(f"Неверная длина {key}: ожидается {size}")
 
     for key in parameter_keys(m):
-        if not isinstance(m.get(key), list):
+        value = m.get(key)
+        if not isinstance(value, list):
             raise ValueError(f"В модели отсутствует массив {key}")
+        flat_values = (item for row in value for item in row) if value and isinstance(value[0], list) else iter(value)
+        if any(not isinstance(number, (int, float)) or not math.isfinite(float(number)) for number in flat_values):
+            raise ValueError(f"Параметр {key} содержит нечисловое или не конечное значение")
     check_matrix("embeddings", v, e)
     if arch.startswith("transformer-"):
         check_matrix("positionEmbeddings", c, e)
@@ -1258,6 +1262,16 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     callback({"type": "log", "text": f"Архитектура: {data['architecture']} · параметры {trainable_parameters:,} · batch {loader_args['batch_size']} · лимит {config.get('minutes',20)} мин."})
     callback({"type": "log", "text": f"Датасет: {stats['records']:,} записей · train {stats['train_records']:,} · val {stats['validation_records']:,} · examples ≈ {stats['train_examples']:,} · OOV до расширения {oov_before:.1%} · битых строк {stats['malformed_lines']:,}"})
     try:
+        # Keep an older best checkpoint safe but prevent it from being mistaken for
+        # the best result of this new run.
+        if best_path.exists():
+            backup_path = best_path.with_name(best_path.stem + "-previous" + best_path.suffix)
+            suffix_index = 1
+            while backup_path.exists():
+                backup_path = best_path.with_name(best_path.stem + f"-previous-{suffix_index}" + best_path.suffix)
+                suffix_index += 1
+            best_path.replace(backup_path)
+            callback({"type": "log", "text": f"Предыдущий BEST сохранён отдельно: {backup_path.name}"})
         # Keep the Python-list checkpoint intact until every preparation step succeeds.
         for key in runtime_model.keys:
             data[key] = None
