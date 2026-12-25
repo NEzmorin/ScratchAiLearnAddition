@@ -90,10 +90,12 @@ class _TokenExampleStream(IterableDataset):
 
     def __iter__(self):
         emitted = 0
-        # Shuffle file order per epoch without loading file contents into memory.
+        rng = random.Random(self.seed)
+        buffer = []
+        # Shuffle files and small example windows without loading corpus files into RAM.
         paths = list(self.paths)
         if not self.validation:
-            random.Random(self.seed).shuffle(paths)
+            rng.shuffle(paths)
         for path in paths:
             for record in iter_records(path):
                 if self.validation is not None and validation_record(record) != self.validation:
@@ -105,12 +107,24 @@ class _TokenExampleStream(IterableDataset):
                 for target_pos in range(assistant_pos, len(ids)):
                     history = ids[max(0, target_pos - self.context):target_pos]
                     row = [0] * (self.context - len(history)) + history
-                    yield (torch.tensor(row, dtype=torch.long),
-                           torch.tensor(ids[target_pos], dtype=torch.long),
-                           torch.tensor(weight, dtype=torch.float32))
-                    emitted += 1
-                    if self.max_examples and emitted >= self.max_examples:
-                        return
+                    buffer.append((torch.tensor(row, dtype=torch.long),
+                                   torch.tensor(ids[target_pos], dtype=torch.long),
+                                   torch.tensor(weight, dtype=torch.float32)))
+                    if len(buffer) >= 4096:
+                        rng.shuffle(buffer)
+                        for example in buffer:
+                            yield example
+                            emitted += 1
+                            if self.max_examples and emitted >= self.max_examples:
+                                return
+                        buffer.clear()
+        if buffer:
+            rng.shuffle(buffer)
+            for example in buffer:
+                yield example
+                emitted += 1
+                if self.max_examples and emitted >= self.max_examples:
+                    return
 
 
 def _atomic_torch_save(payload: dict, destination: Path):
@@ -264,6 +278,10 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
 
     for epoch in range(int(state.get("epoch", 0)), epochs):
         train_stream.seed = epoch
+        train_stream.max_examples = max(0, max_examples - total_examples) if max_examples else 0
+        if max_examples and train_stream.max_examples == 0:
+            stop_reason = "example_limit"
+            break
         if stop_event.is_set():
             stop_reason = "stopped"
             break
