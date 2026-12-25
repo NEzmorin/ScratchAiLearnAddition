@@ -68,6 +68,9 @@ jobs:
       - name: Run engine smoke tests
         working-directory: python
         run: python -m unittest -v test_engine
+      - name: Run NON MiniGPT tests
+        working-directory: python
+        run: python -m unittest -v test_non_mini_gpt
       - name: Run desktop UI smoke test offscreen
         working-directory: python
         env:
