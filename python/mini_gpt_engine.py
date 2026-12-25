@@ -47,25 +47,27 @@ def _record_tokens(record: dict) -> list[str]:
 
 def _build_vocab(paths: list[Path], vocab_limit: int, progress: Progress | None = None):
     counts: Counter[str] = Counter()
-    all_counts: Counter[str] = Counter()
     total = 0
     validation_records = 0
+    train_records = 0
     for path in paths:
         for record in iter_records(path):
             total += 1
-            record_count = Counter(_record_tokens(record))
-            all_counts.update(record_count)
             if validation_record(record):
                 validation_records += 1
             else:
-                counts.update(record_count)
+                train_records += 1
+                counts.update(_record_tokens(record))
         if progress:
             progress({"phase": "Подготовка датасета", "records_scanned": total, "file": path.name})
-    # Tiny corpora can hash entirely into validation. In that case train on all
-    # records and explicitly disable validation rather than failing mysteriously.
-    fallback_all_train = total > 0 and validation_records == total
+    # Tiny corpora can hash entirely into validation. Re-scan only in this
+    # exceptional case instead of keeping a second full vocabulary Counter.
+    fallback_all_train = total > 0 and train_records == 0
     if fallback_all_train:
-        counts = all_counts
+        validation_records = 0
+        for path in paths:
+            for record in iter_records(path):
+                counts.update(_record_tokens(record))
         validation_records = 0
     tokens = list(SPECIAL)
     tokens.extend(token for token, _ in counts.most_common(max(0, vocab_limit - len(tokens)))
