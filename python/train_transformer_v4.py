@@ -753,6 +753,17 @@ def main():
 
     except KeyboardInterrupt:
         print("\nОстановка по Ctrl+C — сохраняю текущее состояние…", flush=True)
+    except Exception:
+        try:
+            if pending_weight_sum.item() > 0:
+                loss_sum += float(pending_loss_sum.item())
+                loss_count += float(pending_weight_sum.item())
+            emergency_loss = loss_sum / max(1, loss_count)
+            export_model_to_brain(brain, model, optimizer, updates, emergency_loss, None, learning_rate)
+            save_brain(output_path, brain)
+        except Exception as checkpoint_error:
+            print(f"[checkpoint error] Не удалось сохранить аварийный checkpoint: {checkpoint_error}", flush=True)
+        raise
 
     if pending_weight_sum.item() > 0:
         loss_sum += float(pending_loss_sum.item())
