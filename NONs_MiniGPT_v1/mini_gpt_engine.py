@@ -255,8 +255,19 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         state = dict(payload.get("state", {}))
     else:
         vocab, corpus_stats = _build_vocab(paths, vocab_limit, emit)
+        embedding_size = int(settings.get("embedding_size", 64))
+        heads = int(settings.get("heads", 4))
+        layers = int(settings.get("layers", 2))
+        ff_size = int(settings.get("ff_size", 128))
+        if not 16 <= embedding_size <= 128 or embedding_size % heads:
+            raise ValueError("Размер скрытого слоя должен быть от 16 до 128 и делиться на число голов.")
+        if not 1 <= heads <= 8 or not 1 <= layers <= 8:
+            raise ValueError("Число голов и слоёв должно быть от 1 до 8.")
+        if not embedding_size <= ff_size <= 512:
+            raise ValueError("Размер FFN должен быть не меньше hidden size и не больше 512.")
         config = MiniGPTConfig(vocab_size=len(vocab), context_size=context,
-                               embedding_size=32, heads=4, layers=2, ff_size=64)
+                               embedding_size=embedding_size, heads=heads,
+                               layers=layers, ff_size=ff_size)
         model = NonMiniGPT(config).to(device)
         state = {"epoch": 0, "examples_seen": 0, "best_val_loss": math.inf,
                  "train_losses": [], "val_losses": [], "elapsed_before": 0.0,
