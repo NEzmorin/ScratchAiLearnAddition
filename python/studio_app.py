@@ -2,6 +2,7 @@
 """Native PySide6 desktop studio for NON'S MiniGPT / Brain Labs."""
 from __future__ import annotations
 
+import math
 import os
 import sys
 import time
