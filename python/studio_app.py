@@ -477,6 +477,8 @@ class MainWindow(QMainWindow):
         self.dataset_edit.setText(path)
         self.dataset_label.setText(Path(path).name)
         self.dataset_summary.setText(f"Выбран источник: {path}")
+        self.alert_label.setText("Датасет выбран. Можно запускать обучение.")
+        self.alert_label.setStyleSheet("background:#202534;border:1px solid #3a4050;border-radius:7px;padding:10px;color:#91d9a8;")
         self._log(f"Выбран датасет: {path}")
 
     def _scan_dataset(self):
