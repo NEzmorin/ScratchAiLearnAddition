@@ -60,6 +60,11 @@ A true causal decoder: all positions are represented at every layer, each attent
 - Validation/Eval and old-model-vs-MiniGPT comparison on identical held-out examples.
 - Real GPU benchmarks on the user's RTX 5060; no local GPU performance claims have been made.
 
+## Remaining audit items
+- Dataset cache fingerprints still rely on path/size/mtime plus metadata rather than a full content digest. A file changed while preserving both size and mtime could theoretically reuse stale cache; a content-hash strategy must be designed without adding an excessive extra pass over multi-gigabyte corpora.
+- Very small datasets can still hash entirely into the training or validation split. A fallback split must preserve duplicate-record isolation; this needs a deliberate rule rather than randomly moving one duplicate.
+- The old shared engine and legacy v4 CLI still have separate data-loading implementations. The next integration stage should consolidate them or formally retire the old CLI path to prevent future drift.
+
 ## Audit ledger
 Historical findings are rechecked against current code before being called defects. Some observations from the earlier audit were already fixed before this branch (for example, weighted validation loss and reduced CUDA synchronization in the shared engine). The current implementation deliberately keeps the old model as a baseline.
 
