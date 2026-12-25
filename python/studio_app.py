@@ -360,7 +360,7 @@ class MainWindow(QMainWindow):
         self.examples_spin.setSpecialValueText("Без лимита")
         form.addRow("Лимит примеров", self.examples_spin)
         self.batch_spin = QSpinBox()
-        self.batch_spin.setRange(1, 4096)
+        self.batch_spin.setRange(1, 1024)
         self.batch_spin.setValue(256)
         form.addRow("Размер пакета (batch)", self.batch_spin)
         self.device_combo = QComboBox()
