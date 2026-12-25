@@ -21,6 +21,7 @@ from typing import Any, Iterable, Iterator, Optional
 
 import torch
 from torch import nn
+from brain_engine import validate_brain as validate_shared_brain
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, IterableDataset, get_worker_info
 
@@ -191,10 +192,9 @@ def _dictreader_records(path: Path) -> Iterator[Any]:
                     "weight": normalized.get("weight", normalized.get("priority", 1)),
                     "relevance": normalized.get("relevance"),
                 }
-            else:
-                fallback = sorted((str(v).strip() for v in normalized.values() if v), key=len, reverse=True)
-                if fallback:
-                    yield {"type": "text", "text": fallback[0]}
+            elif len([v for v in normalized.values() if v and str(v).strip()]) == 1:
+                value = next(str(v).strip() for v in normalized.values() if v and str(v).strip())
+                yield {"type": "text", "text": value}
 
 
 def iter_records(path: Path, byte_range: Optional[tuple[int, int]] = None) -> Iterator[dict[str, Any]]:
@@ -498,6 +498,7 @@ def evaluate(model, examples, device, batch_size=256):
 
 
 def validate_brain(brain):
+    validate_shared_brain(brain)
     if brain.get("format") != "ScratchAiLearnAddition.Brain" or brain.get("formatVersion") != 5:
         raise ValueError("Нужен Brain v5 (Transformer v4), экспортированный из Brain Lab")
     model = brain.get("model")
