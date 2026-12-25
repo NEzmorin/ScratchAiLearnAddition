@@ -19,15 +19,18 @@ import torch
 from torch.utils.data import IterableDataset, DataLoader
 
 from brain_engine import SPECIAL, collect_dataset_paths, detokenize, iter_records, record_tokens, validation_record, tokenize
-from non_mini_gpt import MiniGPTConfig, NonMiniGPT, next_token_loss
+from non_mini_gpt import MiniGPTConfig, NonMiniGPT, expand_context, next_token_loss
 from dataset_preprocessor import prepare_dataset, record_fingerprint
 
 Progress = Callable[[dict], None]
 
 
-def _dataset_fingerprint(paths: list[Path], context: int, vocab_limit: int) -> str:
+def _dataset_fingerprint(paths: list[Path], context: int, vocab_limit: int, version: int = 2) -> str:
     digest = hashlib.sha256()
-    digest.update(f"v2|{context}|{vocab_limit}|dedupe=1|qa-prefix=1".encode())
+    if version == 1:
+        digest.update(f"v1|{context}|{vocab_limit}".encode())
+    else:
+        digest.update(f"v2|{context}|{vocab_limit}|dedupe=1|qa-prefix=1".encode())
     for path in paths:
         stat = path.stat()
         digest.update(str(path.resolve()).encode("utf-8", "surrogatepass"))
@@ -240,6 +243,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     output.mkdir(parents=True, exist_ok=True)
     last_path, best_path = output / "LAST.pt", output / "BEST.pt"
     fingerprint = _dataset_fingerprint(paths, context, vocab_limit)
+    context_migrated_from = None
 
     if not resume:
         # A fresh run must never present an old BEST/LAST as its own result.
@@ -257,11 +261,35 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         if not last_path.is_file():
             raise FileNotFoundError("Не найден LAST.pt для продолжения обучения.")
         model, payload = load_checkpoint(last_path, device)
-        if payload.get("dataset_fingerprint") != fingerprint:
+        old_context = model.config.context_size
+        stored_fingerprint = payload.get("dataset_fingerprint")
+        accepted_fingerprints = {
+            fingerprint,
+            _dataset_fingerprint(paths, old_context, vocab_limit, version=1),
+            _dataset_fingerprint(paths, old_context, vocab_limit, version=2),
+        }
+        if stored_fingerprint not in accepted_fingerprints:
             raise ValueError("Датасет или настройки словаря изменились. Продолжение с этой контрольной точкой отменено.")
         vocab = payload["vocab"]
-        config = model.config
         state = dict(payload.get("state", {}))
+        if old_context != context:
+            # Preserve learned token/transformer weights and interpolate only
+            # the positional table. Optimizer moments are reset because that
+            # parameter changed shape; fine-tuning restarts at epoch zero.
+            model = expand_context(model, context).to(device)
+            context_migrated_from = old_context
+            state = {
+                "epoch": 0,
+                "examples_seen": 0,
+                "best_val_loss": math.inf,
+                "train_losses": [],
+                "val_losses": [],
+                "elapsed_before": 0.0,
+                "elapsed_total": 0.0,
+                "fallback_all_train": bool(state.get("fallback_all_train", False)),
+                "context_migrated_from": old_context,
+            }
+        config = model.config
     else:
         vocab, corpus_stats = _build_vocab(paths, vocab_limit, context, emit)
         embedding_size = int(settings.get("embedding_size", 64))
@@ -285,7 +313,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
               "parameters": model.parameter_count(), "device": str(device)})
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.01)
-    if resume and payload.get("optimizer"):
+    if resume and context_migrated_from is None and payload.get("optimizer"):
         optimizer.load_state_dict(payload["optimizer"])
         # The optimizer moments are restored, but the learning-rate field remains
         # an explicit control in the UI and can be changed for the resumed run.
@@ -316,7 +344,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     training_started = time.monotonic()
     emit({"phase": "Подготовка завершена", "preparation_seconds": preparation_seconds,
           "device": str(device), "parameters": model.parameter_count(),
-          "vocab_size": len(vocab)})
+          "vocab_size": len(vocab), "context_migrated_from": context_migrated_from})
     stop_reason = "completed"
     best_val = float(state.get("best_val_loss", math.inf))
     total_examples = int(state.get("examples_seen", 0))
