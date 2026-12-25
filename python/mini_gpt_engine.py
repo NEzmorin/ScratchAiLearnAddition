@@ -19,7 +19,7 @@ from typing import Callable, Iterable
 import torch
 from torch.utils.data import IterableDataset, DataLoader
 
-from brain_engine import SPECIAL, collect_dataset_paths, iter_records, record_tokens, validation_record, tokenize
+from brain_engine import SPECIAL, collect_dataset_paths, detokenize, iter_records, record_tokens, validation_record, tokenize
 from non_mini_gpt import MiniGPTConfig, NonMiniGPT, next_token_loss
 
 Progress = Callable[[dict], None]
@@ -439,4 +439,5 @@ def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64
                             temperature=temperature, top_k=top_k)
     inverse = vocab
     generated = [inverse[int(i)] for i in output[0].tolist()[prompt_length:]]
-    return " ".join(token for token in generated if token not in SPECIAL), model, payload
+    generated = [token for token in generated if token not in SPECIAL]
+    return detokenize(generated), model, payload
