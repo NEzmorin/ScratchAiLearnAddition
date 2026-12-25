@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from dataset_preprocessor import prepare_dataset
+from mini_gpt_engine import _record_examples
+
+
+class DatasetPreprocessorTests(unittest.TestCase):
+    def _write_jsonl(self, rows):
+        folder = tempfile.TemporaryDirectory()
+        path = Path(folder.name) / "sample.jsonl"
+        path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        self.addCleanup(folder.cleanup)
+        return path
+
+    def test_report_counts_duplicates_unknowns_and_long_records(self):
+        record = {"type": "qa", "user": "alpha beta", "assistant": "gamma delta epsilon"}
+        rows = [json.dumps(record), json.dumps(record),
+                json.dumps({"type": "text", "text": "one two three four five six"})]
+        path = self._write_jsonl(rows)
+        vocab, report = prepare_dataset([path], vocab_limit=6, context_size=5)
+        self.assertGreaterEqual(len(vocab), 6)
+        self.assertEqual(report["records"], 3)
+        self.assertEqual(report["duplicates"], 1)
+        self.assertEqual(report["over_context"], 3)
+        self.assertGreater(report["unknown_ratio"], 0.0)
+        self.assertEqual(report["context_size"], 5)
+
+    def test_report_counts_empty_malformed_and_invalid_jsonl_lines(self):
+        valid = json.dumps({"type": "text", "text": "hello world"})
+        path = self._write_jsonl(["", "{broken json", json.dumps({"question": "missing answer"}), valid])
+        _vocab, report = prepare_dataset([path], context_size=128)
+        self.assertEqual(report["empty_lines"], 1)
+        self.assertEqual(report["malformed_lines"], 1)
+        self.assertEqual(report["invalid_lines"], 1)
+        self.assertEqual(report["records"], 1)
+
+    def test_qa_question_prefix_is_kept_when_it_fits(self):
+        record = {"type": "qa", "user": "alpha beta",
+                  "assistant": "gamma delta epsilon zeta"}
+        token_to_id = {
+            "<pad>": 0, "<unk>": 1, "<eos>": 2, "<user>": 3,
+            "<assistant>": 4, "alpha": 5, "beta": 6, "gamma": 7,
+            "delta": 8, "epsilon": 9, "zeta": 10,
+        }
+        examples = list(_record_examples(record, token_to_id, context=6))
+        self.assertEqual(len(examples), 5)  # four answer tokens plus EOS
+        expected_prefix = [3, 5, 6, 4]
+        for inputs, _target, _weight in examples:
+            values = [value for value in inputs.tolist() if value != 0]
+            self.assertEqual(values[:4], expected_prefix)
+
+    def test_plain_text_uses_fixed_context_rows(self):
+        record = {"type": "text", "text": "one two three four five"}
+        token_to_id = {
+            "<pad>": 0, "<unk>": 1, "<eos>": 2, "<user>": 3,
+            "<assistant>": 4, "one": 5, "two": 6, "three": 7,
+            "four": 8, "five": 9,
+        }
+        examples = list(_record_examples(record, token_to_id, context=3))
+        self.assertEqual(len(examples), 6)  # five words plus EOS
+        self.assertTrue(all(inputs.numel() == 3 for inputs, _target, _weight in examples))
+
+
+if __name__ == "__main__":
+    unittest.main()
