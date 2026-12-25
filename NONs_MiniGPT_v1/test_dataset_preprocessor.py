@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from dataset_preprocessor import prepare_dataset
+from brain_engine import validation_record
 from mini_gpt_engine import _record_examples
 
 
@@ -39,6 +40,20 @@ class DatasetPreprocessorTests(unittest.TestCase):
         self.assertEqual(report["malformed_lines"], 1)
         self.assertEqual(report["invalid_lines"], 1)
         self.assertEqual(report["records"], 1)
+
+    def test_tiny_all_validation_corpus_falls_back_to_train_without_validation(self):
+        record = None
+        for index in range(1000):
+            candidate = {"type": "text", "text": f"tiny validation sample {index}"}
+            if validation_record(candidate):
+                record = candidate
+                break
+        self.assertIsNotNone(record)
+        path = self._write_jsonl([json.dumps(record)])
+        _vocab, report = prepare_dataset([path], context_size=128)
+        self.assertTrue(report["fallback_all_train"])
+        self.assertEqual(report["validation_records"], 0)
+        self.assertEqual(report["train_records"], 1)
 
     def test_qa_question_prefix_is_kept_when_it_fits(self):
         record = {"type": "qa", "user": "alpha beta",
