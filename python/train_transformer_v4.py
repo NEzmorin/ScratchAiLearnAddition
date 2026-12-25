@@ -610,6 +610,7 @@ def main():
     print(f"Модель: {model_data['vocabSize']:,} токенов · emb {model_data['embeddingSize']} · hidden {model_data['hiddenSize']} · heads {model_data['heads']} · blocks {model_data['layerCount']} · context {context}", flush=True)
     print(f"Файлов датасета: {len(paths)} · общий размер: {sum(p.stat().st_size for p in paths) / (1024**3):.2f} GiB", flush=True)
 
+    preparation_started = time.monotonic()
     stats, validation_sample = scan_dataset(paths, token_to_id, context)
     oov = stats["unknown"] / max(1, stats["tokens"])
     print(
@@ -623,11 +624,6 @@ def main():
     learning_rate = float(args.learning_rate or brain.get("training", {}).get("learningRate", 0.001) or 0.001)
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate, betas=(0.9, 0.999), eps=1e-8, foreach=True)
     load_optimizer_state(model_data, model, optimizer, device)
-    # Tensors now own the weights and Adam state; release the large JSON-side copies.
-    for key in model.parameter_keys:
-        model_data[key] = None
-    model_data["m"], model_data["vAdam"] = {}, {}
-
     amp_dtype, scaler = None, None
     if device.type == "cuda" and not args.no_amp:
         amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
@@ -649,6 +645,7 @@ def main():
         loader_kwargs["persistent_workers"] = True
         loader_kwargs["prefetch_factor"] = 2
     loader = DataLoader(**loader_kwargs)
+    preparation_elapsed = max(0.0, time.monotonic() - preparation_started)
 
     initial_updates = int(model_data.get("t", 0) or 0)
     start = time.monotonic()
@@ -656,12 +653,19 @@ def main():
     last_report = last_checkpoint = start
     updates = examples_seen = loss_count = epoch = 0
     loss_sum = ema_loss = 0.0
+    pending_loss_sum = torch.zeros((), device=device, dtype=torch.float32)
+    pending_weight_sum = torch.zeros((), device=device, dtype=torch.float32)
+    ema_loss_tensor = None
     best_val = math.inf
     best_path = output_path.with_name(output_path.stem + "-best" + output_path.suffix)
     model.train()
 
     print(f"Старт обучения: пакет {loader_kwargs['batch_size']} · лимит {args.minutes:g} мин · сохраняю в {output_path}", flush=True)
     try:
+        # Preserve the exported weights until preparation is complete.
+        for key in model.parameter_keys:
+            model_data[key] = None
+        model_data["m"], model_data["vAdam"] = {}, {}
         while time.monotonic() < deadline:
             epoch += 1
             epoch_examples = 0
@@ -701,13 +705,23 @@ def main():
                 examples_seen += batch_count
                 epoch_examples += batch_count
                 updates += 1
-                value = float(loss.detach().item())
-                loss_sum += value * batch_count
-                loss_count += batch_count
-                ema_loss = value if updates == 1 else ema_loss + (value - ema_loss) * min(1.0, batch_count / max(1, examples_seen))
+                detached_loss = loss.detach()
+                batch_weight = weights.sum()
+                pending_loss_sum.add_(detached_loss * batch_weight)
+                pending_weight_sum.add_(batch_weight)
+                if ema_loss_tensor is None:
+                    ema_loss_tensor = detached_loss
+                else:
+                    ema_loss_tensor = ema_loss_tensor + (detached_loss - ema_loss_tensor) * min(1.0, batch_count / max(1, examples_seen))
 
                 now = time.monotonic()
                 if now - last_report >= 5.0:
+                    if pending_weight_sum.item() > 0:
+                        loss_sum += float(pending_loss_sum.item())
+                        loss_count += float(pending_weight_sum.item())
+                        pending_loss_sum.zero_()
+                        pending_weight_sum.zero_()
+                    ema_loss = float(ema_loss_tensor.item()) if ema_loss_tensor is not None else 0.0
                     elapsed = max(1e-6, now - start)
                     print(
                         f"{examples_seen:,} examples · {examples_seen / elapsed:.1f} прим/с · update {initial_updates + updates:,} · "
@@ -717,6 +731,11 @@ def main():
                     last_report = now
 
                 if now - last_checkpoint >= 60.0:
+                    if pending_weight_sum.item() > 0:
+                        loss_sum += float(pending_loss_sum.item())
+                        loss_count += float(pending_weight_sum.item())
+                        pending_loss_sum.zero_()
+                        pending_weight_sum.zero_()
                     mean_loss = loss_sum / max(1, loss_count)
                     val_loss = evaluate(model, validation_sample, device)
                     export_model_to_brain(brain, model, optimizer, updates, mean_loss, val_loss, learning_rate)
@@ -735,6 +754,11 @@ def main():
     except KeyboardInterrupt:
         print("\nОстановка по Ctrl+C — сохраняю текущее состояние…", flush=True)
 
+    if pending_weight_sum.item() > 0:
+        loss_sum += float(pending_loss_sum.item())
+        loss_count += float(pending_weight_sum.item())
+        pending_loss_sum.zero_()
+        pending_weight_sum.zero_()
     mean_loss = loss_sum / max(1, loss_count)
     val_loss = evaluate(model, validation_sample, device)
     export_model_to_brain(brain, model, optimizer, updates, mean_loss, val_loss, learning_rate)
@@ -751,6 +775,9 @@ def main():
     print(f"Обновлений Adam: {updates:,}", flush=True)
     print(f"Скорость: {examples_seen / elapsed:.1f} прим/с", flush=True)
     print(f"Train loss: {mean_loss:.5f}" + (f" · validation loss: {val_loss:.5f}" if val_loss is not None else ""), flush=True)
+    print(f"Время подготовки: {preparation_elapsed:.2f} с", flush=True)
+    print(f"Время обучения: {elapsed:.2f} с", flush=True)
+    print(f"Общее время: {preparation_elapsed + elapsed:.2f} с", flush=True)
     print(f"Файл мозга: {output_path}", flush=True)
 
 
