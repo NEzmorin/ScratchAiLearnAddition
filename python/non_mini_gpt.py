@@ -97,7 +97,7 @@ class NonMiniGPT(nn.Module):
             if isinstance(module, nn.Linear) and module.bias is not None:
                 nn.init.zeros_(module.bias)
 
-    def forward(self, token_ids: torch.Tensor) -> torch.Tensor:
+    def _encode(self, token_ids: torch.Tensor) -> torch.Tensor:
         if token_ids.ndim != 2:
             raise ValueError("token_ids must have shape [batch, sequence]")
         batch, length = token_ids.shape
@@ -107,8 +107,17 @@ class NonMiniGPT(nn.Module):
         x = self.token_embedding(token_ids) + self.position_embedding(positions)[None, :, :]
         for block in self.blocks:
             x = block(x)
-        x = self.final_norm(x)
-        return F.linear(x, self.token_embedding.weight, self.output_bias)
+        return self.final_norm(x)
+
+    def forward(self, token_ids: torch.Tensor) -> torch.Tensor:
+        """Return vocabulary logits for every position (useful for diagnostics)."""
+        hidden = self._encode(token_ids)
+        return F.linear(hidden, self.token_embedding.weight, self.output_bias)
+
+    def forward_last(self, token_ids: torch.Tensor) -> torch.Tensor:
+        """Return logits only for the final position to reduce training VRAM."""
+        hidden = self._encode(token_ids)
+        return F.linear(hidden[:, -1, :], self.token_embedding.weight, self.output_bias)
 
     @torch.no_grad()
     def generate(self, input_ids: torch.Tensor, max_new_tokens: int = 64,
