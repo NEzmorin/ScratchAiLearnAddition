@@ -116,7 +116,10 @@ It uses Python, PySide6 and PyTorch; it does not use HTML or a browser UI.
    `python -m pip install -r requirements.txt`
 5. Install the PyTorch build suitable for your CUDA driver from the official PyTorch installation selector. Then verify CUDA:
    `python -c "import torch; print(torch.__version__); print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"`
-6. Launch Brain Labs:
+6. Run the local CUDA/FP16 smoke test:
+   `python check_cuda.py`
+   If CUDA is unavailable, the script reports it and exits with code 2; CPU mode in Brain Labs remains available.
+7. Launch Brain Labs:
    `python main.py`
 
 The app stores MiniGPT checkpoints under `%LOCALAPPDATA%\NONsBrainLabs\models`.
