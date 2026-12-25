@@ -318,12 +318,12 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                      "best_val_loss": best_val, "train_losses": train_history,
                      "val_losses": val_history, "elapsed_total": elapsed_total,
                      "fallback_all_train": train_validation_filter is None}
-            payload = _make_payload(model, optimizer, config.config_dict(), vocab, state, fingerprint)
+            payload = _make_payload(model, optimizer, model.config_dict(), vocab, state, fingerprint)
             _atomic_torch_save(payload, last_path)
             if math.isfinite(val_loss) and val_loss < best_val:
                 best_val = val_loss
                 state["best_val_loss"] = best_val
-                _atomic_torch_save(_make_payload(model, optimizer, config.config_dict(),
+                _atomic_torch_save(_make_payload(model, optimizer, model.config_dict(),
                                                   vocab, state, fingerprint), best_path)
             emit({"phase": "Эпоха завершена", "epoch": epoch + 1, "epochs": epochs,
                   "examples_seen": total_examples, "train_loss": train_loss,
@@ -343,7 +343,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     # Always persist LAST, including a deliberate stop between epochs.
     elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - started
     state.update({"examples_seen": total_examples, "elapsed_total": elapsed_total})
-    _atomic_torch_save(_make_payload(model, optimizer, config.config_dict(), vocab, state, fingerprint), last_path)
+    _atomic_torch_save(_make_payload(model, optimizer, model.config_dict(), vocab, state, fingerprint), last_path)
     return {"status": stop_reason, "device": str(device), "examples_seen": total_examples,
             "elapsed": elapsed_total, "best_val_loss": best_val, "last_checkpoint": str(last_path),
             "best_checkpoint": str(best_path) if best_path.exists() else None,
