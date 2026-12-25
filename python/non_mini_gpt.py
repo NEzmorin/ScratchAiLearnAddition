@@ -42,15 +42,22 @@ class CausalSelfAttention(nn.Module):
         self.proj = nn.Linear(dim, dim, bias=False)
         self.dropout = config.dropout
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, token_ids: torch.Tensor) -> torch.Tensor:
         batch, length, dim = x.shape
         q, k, v = self.qkv(x).chunk(3, dim=-1)
         shape = (batch, length, self.heads, self.head_dim)
         q = q.view(shape).transpose(1, 2)
         k = k.view(shape).transpose(1, 2)
         v = v.view(shape).transpose(1, 2)
+        # Exclude left-padding positions as keys. Pad queries that have no
+        # earlier real token may attend to themselves, preventing all-masked NaNs.
+        causal = torch.ones((length, length), dtype=torch.bool, device=x.device).tril()
+        valid_keys = token_ids.ne(0)
+        allowed = causal[None, None, :, :] & valid_keys[:, None, None, :]
+        diagonal = torch.eye(length, dtype=torch.bool, device=x.device)[None, None, :, :]
+        allowed = allowed | (diagonal & (~valid_keys)[:, None, :, None])
         y = F.scaled_dot_product_attention(
-            q, k, v, is_causal=True,
+            q, k, v, attn_mask=allowed, is_causal=False,
             dropout_p=self.dropout if self.training else 0.0,
         )
         y = y.transpose(1, 2).contiguous().view(batch, length, dim)
@@ -68,8 +75,8 @@ class DecoderBlock(nn.Module):
                                 nn.Linear(config.ff_size, dim))
         self.dropout = nn.Dropout(config.dropout)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = x + self.dropout(self.attn(self.ln1(x)))
+    def forward(self, x: torch.Tensor, token_ids: torch.Tensor) -> torch.Tensor:
+        x = x + self.dropout(self.attn(self.ln1(x), token_ids))
         return x + self.dropout(self.ff(self.ln2(x)))
 
 
@@ -106,7 +113,7 @@ class NonMiniGPT(nn.Module):
         positions = torch.arange(length, device=token_ids.device)
         x = self.token_embedding(token_ids) + self.position_embedding(positions)[None, :, :]
         for block in self.blocks:
-            x = block(x)
+            x = block(x, token_ids)
         return self.final_norm(x)
 
     def forward(self, token_ids: torch.Tensor) -> torch.Tensor:
@@ -117,7 +124,9 @@ class NonMiniGPT(nn.Module):
     def forward_last(self, token_ids: torch.Tensor) -> torch.Tensor:
         """Return logits only for the final position to reduce training VRAM."""
         hidden = self._encode(token_ids)
-        return F.linear(hidden[:, -1, :], self.token_embedding.weight, self.output_bias)
+        logits = F.linear(hidden[:, -1, :], self.token_embedding.weight, self.output_bias)
+        pad_mask = torch.arange(self.config.vocab_size, device=logits.device).eq(self.config.pad_id)
+        return logits.masked_fill(pad_mask.unsqueeze(0), torch.finfo(logits.dtype).min)
 
     @torch.no_grad()
     def generate(self, input_ids: torch.Tensor, max_new_tokens: int = 64,
