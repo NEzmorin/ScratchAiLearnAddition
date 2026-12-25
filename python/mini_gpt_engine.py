@@ -168,7 +168,7 @@ def _evaluate(model, loader, device, max_batches: int = 128):
         inputs = inputs.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
         weights = weights.to(device, non_blocking=True)
-        logits = model(inputs)[:, -1, :]
+        logits = model.forward_last(inputs)
         losses = torch.nn.functional.cross_entropy(logits, targets, reduction="none")
         total_loss += float((losses * weights).sum().item())
         total_weight += float(weights.sum().item())
@@ -276,7 +276,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device_type=device.type, dtype=amp_dtype,
                                 enabled=use_amp):
-                logits = model(inputs)[:, -1, :]
+                logits = model.forward_last(inputs)
                 losses = torch.nn.functional.cross_entropy(logits, targets, reduction="none")
                 loss = (losses * weights).sum() / weights.sum().clamp_min(1e-8)
             if not torch.isfinite(loss):
