@@ -26,7 +26,8 @@ class DatasetPreprocessorTests(unittest.TestCase):
         self.assertGreaterEqual(len(vocab), 6)
         self.assertEqual(report["records"], 3)
         self.assertEqual(report["duplicates"], 1)
-        self.assertEqual(report["over_context"], 3)
+        self.assertEqual(report["unique_records"], 2)
+        self.assertEqual(report["over_context"], 2)
         self.assertGreater(report["unknown_ratio"], 0.0)
         self.assertEqual(report["context_size"], 5)
 
