@@ -120,7 +120,7 @@ def _atomic_torch_save(payload: dict, destination: Path):
     os.close(fd)
     try:
         torch.save(payload, temporary)
-        with open(temporary, "rb") as stream:
+        with open(temporary, "rb+") as stream:
             os.fsync(stream.fileno())
         os.replace(temporary, destination)
     except Exception:
