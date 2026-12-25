@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
     QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
-    QProgressBar, QGroupBox,
+    QProgressBar, QGroupBox, QSettings,
 )
 
 from mini_gpt_engine import train_minigpt, load_checkpoint, generate_reply
@@ -182,16 +182,19 @@ class GenerateWorker(QThread):
     done = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, checkpoint: str, prompt: str, generation_settings: dict | None = None):
+    def __init__(self, checkpoint: str, prompt: str, system_prompt: str = "",
+                 generation_settings: dict | None = None):
         super().__init__()
         self.checkpoint = checkpoint
         self.prompt = prompt
+        self.system_prompt = system_prompt
         self.generation_settings = generation_settings or {}
 
     def run(self):
         try:
             answer, _model, _payload = generate_reply(
-                self.checkpoint, self.prompt, **self.generation_settings
+                self.checkpoint, self.prompt, system_prompt=self.system_prompt,
+                **self.generation_settings
             )
             self.done.emit(answer.strip() or "Модель не сгенерировала текст.")
         except Exception as exc:
@@ -214,6 +217,7 @@ class MainWindow(QMainWindow):
         self.last_progress = {}
         self.loaded_model = None
         self.loaded_checkpoint_path = None
+        self.settings_store = QSettings("Non's", "MiniGPT-Brain-Labs")
         self._build()
 
     def _build(self):
@@ -274,7 +278,7 @@ class MainWindow(QMainWindow):
         title = QLabel("Мозг модели")
         title.setObjectName("heading")
         layout.addWidget(title)
-        layout.addWidget(muted("Управление контрольными точками NON'S MiniGPT v1.0. Старые Brain JSON остаются нетронутыми."))
+        layout.addWidget(muted("Управление контрольными точками Non's MiniGPT v1.1. Старые Brain JSON остаются нетронутыми."))
         info, info_layout = card("Состояние модели")
         self.checkpoint_info = muted("Контрольные точки ещё не созданы.")
         info_layout.addWidget(self.checkpoint_info)
@@ -464,6 +468,26 @@ class MainWindow(QMainWindow):
         self.prompt_edit.setPlaceholderText("Напиши сообщение для NON'S MiniGPT…")
         self.prompt_edit.setMaximumHeight(120)
         b.addWidget(self.prompt_edit)
+
+        b.addWidget(QLabel("Базовый промпт (инструкция модели)"))
+        self.system_prompt_edit = QPlainTextEdit()
+        self.system_prompt_edit.setPlaceholderText(
+            "Например: Ты — Non's MiniGPT, дружелюбный русскоговорящий ИИ. "
+            "Отвечай по существу. Если не знаешь ответа или не уверен, честно скажи об этом."
+        )
+        self.system_prompt_edit.setMaximumHeight(135)
+        self.system_prompt_edit.setPlainText(self.settings_store.value(
+            "generation/system_prompt",
+            "Ты — Non's MiniGPT, дружелюбный русскоговорящий ИИ. "
+            "Отвечай понятно и по существу. Не выдумывай факты. "
+            "Если не знаешь ответа или не уверен, честно скажи об этом."
+        ))
+        b.addWidget(self.system_prompt_edit)
+        prompt_note = muted(
+            "Инструкция добавляется к контексту перед вопросом. Длинный промпт может "
+            "обрезаться из-за ограничения контекста модели; лучше писать кратко."
+        )
+        b.addWidget(prompt_note)
 
         generation_form = QFormLayout()
         self.repeat_penalty_spin = QDoubleSpinBox()
@@ -713,13 +737,17 @@ class MainWindow(QMainWindow):
             return
         self.generate_button.setEnabled(False)
         self.answer_box.setPlainText("Генерация…")
+        system_prompt = self.system_prompt_edit.toPlainText().strip()
+        self.settings_store.setValue("generation/system_prompt", system_prompt)
         generation_settings = {
             "repetition_penalty": self.repeat_penalty_spin.value(),
             "repetition_window": self.repeat_window_spin.value(),
             "no_repeat_ngram_size": self.ngram_spin.value(),
             "top_p": self.top_p_spin.value(),
         }
-        self.generator = GenerateWorker(str(checkpoint), prompt, generation_settings)
+        self.generator = GenerateWorker(
+            str(checkpoint), prompt, system_prompt, generation_settings
+        )
         self.generator.done.connect(self._generation_done)
         self.generator.failed.connect(self._generation_failed)
         self.generator.start()
