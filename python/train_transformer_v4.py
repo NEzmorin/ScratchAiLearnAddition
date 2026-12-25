@@ -663,6 +663,15 @@ def main():
 
     print(f"Старт обучения: пакет {loader_kwargs['batch_size']} · лимит {args.minutes:g} мин · сохраняю в {output_path}", flush=True)
     try:
+        # Do not let a previous run's best checkpoint masquerade as this run's result.
+        if best_path.exists():
+            backup_path = best_path.with_name(best_path.stem + "-previous" + best_path.suffix)
+            suffix_index = 1
+            while backup_path.exists():
+                backup_path = best_path.with_name(best_path.stem + f"-previous-{suffix_index}" + best_path.suffix)
+                suffix_index += 1
+            best_path.replace(backup_path)
+            print(f"[checkpoint] предыдущий BEST сохранён отдельно: {backup_path.name}", flush=True)
         # Preserve the exported weights until preparation is complete.
         for key in model.parameter_keys:
             model_data[key] = None
