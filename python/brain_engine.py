@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import difflib
 import hashlib
 import json
 import math
@@ -39,7 +40,10 @@ ANSWER_HEADERS = {"a", "answer", "assistant", "response", "output", "completion"
 
 
 def tokenize(text: Any) -> list[str]:
-    return TOKEN_RE.findall(str(text or "").lower())
+    # Literal special-token spellings in user data must never become control tokens.
+    raw = str(text or "").lower()
+    raw = re.sub(r"<(pad|unk|eos|user|assistant)>", lambda match: "‹" + match.group(1) + "›", raw)
+    return TOKEN_RE.findall(raw)
 
 
 def detokenize(tokens: Iterable[str]) -> str:
@@ -76,11 +80,11 @@ def normalize_record(item: Any) -> Optional[dict[str, Any]]:
     relevance = item.get("relevance", item.get("is_relevant", item.get("relevant")))
     if relevance is not None and not (isinstance(relevance, str) and not relevance.strip()):
         try:
-            if float(relevance) <= 0:
-                return None
+            numeric_relevance = float(relevance)
         except (TypeError, ValueError):
-            if relevance is False:
-                return None
+            return None
+        if not math.isfinite(numeric_relevance) or numeric_relevance <= 0:
+            return None
 
     raw_type = str(item.get("type", item.get("kind", "")) or "").strip().lower()
     category = str(item.get("category", raw_type) or "").strip().lower()
@@ -185,10 +189,11 @@ def _csv_records(path: Path) -> Iterator[Any]:
                 yield {"type": norm.get("type", "text"), "text": norm.get(text_key), "category": norm.get("category", "text"), "weight": norm.get("weight", norm.get("priority", 1)), "relevance": norm.get("relevance")}
             elif q_key and a_key:
                 yield {"type": norm.get("type", "qa"), "user": norm.get(q_key), "assistant": norm.get(a_key), "category": norm.get("category", "qa"), "weight": norm.get("weight", norm.get("priority", 1)), "relevance": norm.get("relevance")}
-            else:
-                values = [str(v).strip() for v in norm.values() if v and str(v).strip()]
-                if values:
-                    yield {"type": "text", "text": max(values, key=len)}
+            elif len([v for v in norm.values() if v and str(v).strip()]) == 1:
+                # A single-column text file is safe to infer; ambiguous multi-column
+                # rows are skipped rather than silently converted into unrelated text.
+                value = next(str(v).strip() for v in norm.values() if v and str(v).strip())
+                yield {"type": "text", "text": value}
 
 
 def iter_records(path: Path, byte_range: Optional[tuple[int, int]] = None) -> Iterator[dict[str, Any]]:
@@ -1079,17 +1084,20 @@ def generate_thinking(runtime: BrainRuntime, prompt: str, system_prompt: str = "
 def score_answer(output: str, expected: str, keywords: str = "", threshold: float = 0.55) -> dict[str, Any]:
     actual = [x for x in tokenize(output) if x not in SPECIAL]
     wanted = [x for x in tokenize(expected) if x not in SPECIAL]
-    aset, bset = set(actual), set(wanted)
-    common = len(aset & bset)
-    precision = common / max(1, len(aset))
-    recall = common / max(1, len(bset))
+    actual_counts, wanted_counts = Counter(actual), Counter(wanted)
+    common = sum((actual_counts & wanted_counts).values())
+    precision = common / max(1, len(actual))
+    recall = common / max(1, len(wanted))
     f1 = 2 * precision * recall / max(1e-8, precision + recall)
+    order_similarity = difflib.SequenceMatcher(None, actual, wanted, autojunk=False).ratio()
+    lexical_score = 0.65 * f1 + 0.35 * order_similarity
     kws = [x for x in (v.strip().lower() for v in keywords.split(",")) if x]
     missing = [word for word in kws if word not in output.lower()]
     coverage = (len(kws) - len(missing)) / max(1, len(kws))
     exact = bool(wanted) and actual == wanted
-    score = 1.0 if exact else (0.5 * f1 + 0.5 * coverage if kws else f1)
-    return {"score": score, "f1": f1, "pass": score >= threshold and not missing, "missing": missing}
+    score = 1.0 if exact else (0.7 * lexical_score + 0.3 * coverage if kws else lexical_score)
+    return {"score": score, "f1": f1, "order_similarity": order_similarity,
+            "pass": score >= threshold and not missing, "missing": missing}
 
 
 DEFAULT_CASES = [
@@ -1156,6 +1164,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     mode = config.get("mode", "auto")
     if mode == "smart" and not cases:
         raise ValueError("Для SMART-режима нужен хотя бы один Eval-эталон.")
+    preparation_started = time.monotonic()
     callback({"type": "log", "text": "Сканирую данные и считаю частоты токенов..."})
     stats, val_sample = scan_dataset(paths, memory_records, brain)
     if mode == "auto" and not val_sample:
@@ -1185,10 +1194,6 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     runtime_model = TorchBrainModel(data, device)
     lr = float(config.get("learning_rate", brain.get("training", {}).get("learningRate", 0.001)) or 0.001)
     optimizer = _optimizer_for(brain, runtime_model, device, lr)
-    for key in runtime_model.keys:
-        data[key] = None
-    data["m"], data["vAdam"] = {}, {}
-
     amp_dtype = None
     scaler = None
     if device.type == "cuda" and config.get("mixed_precision", True):
@@ -1217,6 +1222,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     if workers:
         loader_args.update({"persistent_workers": True, "prefetch_factor": 4})
     loader = DataLoader(**loader_args)
+    preparation_elapsed = max(0.0, time.monotonic() - preparation_started)
 
     time_budget = max(0.1, float(config.get("minutes", 20)) * 60)
     max_examples = max(0, int(config.get("max_examples", 1000000)))
@@ -1236,6 +1242,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     # Keep per-step loss statistics on the GPU; calling .item() every batch
     # forces a CUDA synchronization and leaves the GPU idle between steps.
     pending_loss_sum = torch.zeros((), device=device, dtype=torch.float32)
+    pending_weight_sum = torch.zeros((), device=device, dtype=torch.float32)
     pending_examples = 0
     ema_loss_tensor = None
     best_val = float("inf")
@@ -1251,6 +1258,10 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     callback({"type": "log", "text": f"Архитектура: {data['architecture']} · параметры {trainable_parameters:,} · batch {loader_args['batch_size']} · лимит {config.get('minutes',20)} мин."})
     callback({"type": "log", "text": f"Датасет: {stats['records']:,} записей · train {stats['train_records']:,} · val {stats['validation_records']:,} · examples ≈ {stats['train_examples']:,} · OOV до расширения {oov_before:.1%} · битых строк {stats['malformed_lines']:,}"})
     try:
+        # Keep the Python-list checkpoint intact until every preparation step succeeds.
+        for key in runtime_model.keys:
+            data[key] = None
+        data["m"], data["vAdam"] = {}, {}
         while not stop_event.is_set() and time.monotonic() - started < time_budget and (not max_examples or examples_seen < max_examples):
             epoch += 1
             epoch_count = 0
@@ -1297,7 +1308,9 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                 since_eval += n
                 updates += 1
                 detached_loss = loss.detach()
-                pending_loss_sum.add_(detached_loss * n)
+                batch_weight = weights.sum()
+                pending_loss_sum.add_(detached_loss * batch_weight)
+                pending_weight_sum.add_(batch_weight)
                 pending_examples += n
                 if ema_loss_tensor is None:
                     ema_loss_tensor = detached_loss
@@ -1307,8 +1320,9 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
                 if since_eval >= eval_every or now - last_checkpoint >= 60:
                     if pending_examples:
                         loss_sum += float(pending_loss_sum.item())
-                        loss_weight += pending_examples
+                        loss_weight += float(pending_weight_sum.item())
                         pending_loss_sum.zero_()
+                        pending_weight_sum.zero_()
                         pending_examples = 0
                     ema_loss = float(ema_loss_tensor.item()) if ema_loss_tensor is not None else 0.0
                     val_loss = evaluate_model(runtime_model, val_sample, device)
@@ -1381,8 +1395,9 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
         # Restore Python-list weights and optimizer moments before the GUI receives the error.
         if pending_examples:
             loss_sum += float(pending_loss_sum.item())
-            loss_weight += pending_examples
+            loss_weight += float(pending_weight_sum.item())
             pending_loss_sum.zero_()
+            pending_weight_sum.zero_()
             pending_examples = 0
         current_loss = loss_sum / max(1, loss_weight)
         _save_checkpoint(brain, runtime_model, optimizer, checkpoint_path, updates, current_loss, None, lr)
@@ -1398,8 +1413,9 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
             stop_reason = "budget"
     if pending_examples:
         loss_sum += float(pending_loss_sum.item())
-        loss_weight += pending_examples
+        loss_weight += float(pending_weight_sum.item())
         pending_loss_sum.zero_()
+        pending_weight_sum.zero_()
         pending_examples = 0
     mean_loss = loss_sum / max(1, loss_weight)
     val_loss = evaluate_model(runtime_model, val_sample, device)
@@ -1409,6 +1425,7 @@ def train_model(brain: dict[str, Any], paths: list[Path], memory_records: list[d
     callback({"type": "finished", "reason": stop_reason, "examples": examples_seen, "updates": updates,
               "epoch": epoch, "speed": examples_seen / elapsed, "elapsed": elapsed,
               "train_loss": mean_loss, "val_loss": val_loss, "best_val": best_val,
+              "preparation_elapsed": preparation_elapsed, "total_elapsed": max(1e-6, time.monotonic() - preparation_started),
               "best_score": best_score, "output": str(checkpoint_path), "best_output": str(best_path)})
     return brain
 
