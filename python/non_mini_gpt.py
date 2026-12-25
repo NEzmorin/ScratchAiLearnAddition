@@ -1,0 +1,177 @@
+"""NON'S MiniGPT v1.0: compact causal GPT-style decoder."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+
+@dataclass(frozen=True)
+class MiniGPTConfig:
+    vocab_size: int = 12_000
+    context_size: int = 64
+    embedding_size: int = 32
+    heads: int = 4
+    layers: int = 2
+    ff_size: int = 64
+    dropout: float = 0.0
+    pad_id: int = 0
+
+    def validate(self) -> None:
+        if self.vocab_size < 5:
+            raise ValueError("vocab_size must be at least 5")
+        if not (1 <= self.context_size <= 1024):
+            raise ValueError("context_size must be in [1, 1024]")
+        if self.heads < 1 or self.heads > 8 or self.embedding_size < 8 or self.embedding_size % self.heads:
+            raise ValueError("embedding_size must be >= 8 and divisible by heads")
+        if not (1 <= self.layers <= 8) or self.ff_size < self.embedding_size:
+            raise ValueError("invalid layers or ff_size")
+        if not (0.0 <= self.dropout < 1.0):
+            raise ValueError("dropout must be in [0, 1)")
+
+
+class CausalSelfAttention(nn.Module):
+    def __init__(self, config: MiniGPTConfig):
+        super().__init__()
+        dim = config.embedding_size
+        self.heads = config.heads
+        self.head_dim = dim // config.heads
+        self.qkv = nn.Linear(dim, 3 * dim, bias=False)
+        self.proj = nn.Linear(dim, dim, bias=False)
+        self.dropout = config.dropout
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        batch, length, dim = x.shape
+        q, k, v = self.qkv(x).chunk(3, dim=-1)
+        shape = (batch, length, self.heads, self.head_dim)
+        q = q.view(shape).transpose(1, 2)
+        k = k.view(shape).transpose(1, 2)
+        v = v.view(shape).transpose(1, 2)
+        y = F.scaled_dot_product_attention(
+            q, k, v, is_causal=True,
+            dropout_p=self.dropout if self.training else 0.0,
+        )
+        y = y.transpose(1, 2).contiguous().view(batch, length, dim)
+        return self.proj(y)
+
+
+class DecoderBlock(nn.Module):
+    def __init__(self, config: MiniGPTConfig):
+        super().__init__()
+        dim = config.embedding_size
+        self.ln1 = nn.LayerNorm(dim)
+        self.attn = CausalSelfAttention(config)
+        self.ln2 = nn.LayerNorm(dim)
+        self.ff = nn.Sequential(nn.Linear(dim, config.ff_size), nn.GELU(),
+                                nn.Linear(config.ff_size, dim))
+        self.dropout = nn.Dropout(config.dropout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x + self.dropout(self.attn(self.ln1(x)))
+        return x + self.dropout(self.ff(self.ln2(x)))
+
+
+class NonMiniGPT(nn.Module):
+    """Small GPT decoder; input embedding and output projection share one weight."""
+
+    def __init__(self, config: MiniGPTConfig | None = None):
+        super().__init__()
+        self.config = config or MiniGPTConfig()
+        self.config.validate()
+        cfg = self.config
+        self.token_embedding = nn.Embedding(cfg.vocab_size, cfg.embedding_size, padding_idx=cfg.pad_id)
+        self.position_embedding = nn.Embedding(cfg.context_size, cfg.embedding_size)
+        self.blocks = nn.ModuleList([DecoderBlock(cfg) for _ in range(cfg.layers)])
+        self.final_norm = nn.LayerNorm(cfg.embedding_size)
+        self.output_bias = nn.Parameter(torch.zeros(cfg.vocab_size))
+        self.apply(self._init_weights)
+
+    @staticmethod
+    def _init_weights(module: nn.Module) -> None:
+        if isinstance(module, (nn.Linear, nn.Embedding)):
+            nn.init.normal_(module.weight, mean=0.0, std=0.02)
+            if isinstance(module, nn.Linear) and module.bias is not None:
+                nn.init.zeros_(module.bias)
+
+    def forward(self, token_ids: torch.Tensor) -> torch.Tensor:
+        if token_ids.ndim != 2:
+            raise ValueError("token_ids must have shape [batch, sequence]")
+        batch, length = token_ids.shape
+        if length < 1 or length > self.config.context_size:
+            raise ValueError(f"sequence length must be in [1, {self.config.context_size}]")
+        positions = torch.arange(length, device=token_ids.device)
+        x = self.token_embedding(token_ids) + self.position_embedding(positions)[None, :, :]
+        for block in self.blocks:
+            x = block(x)
+        x = self.final_norm(x)
+        return F.linear(x, self.token_embedding.weight, self.output_bias)
+
+    @torch.no_grad()
+    def generate(self, input_ids: torch.Tensor, max_new_tokens: int = 64,
+                 temperature: float = 0.8, top_k: int = 40, eos_id: int = 2) -> torch.Tensor:
+        if input_ids.ndim != 2 or input_ids.shape[0] != 1 or input_ids.shape[1] < 1:
+            raise ValueError("generate expects one non-empty sequence with shape [1, length]")
+        was_training = self.training
+        self.eval()
+        generated = input_ids
+        temperature = max(0.05, float(temperature))
+        try:
+            for _ in range(max(0, int(max_new_tokens))):
+                context = generated[:, -self.config.context_size:]
+                logits = self(context)[:, -1, :] / temperature
+                logits[:, self.config.pad_id] = -torch.inf
+                k = max(1, min(int(top_k), logits.shape[-1]))
+                values, indices = torch.topk(logits, k=k, dim=-1)
+                next_id = indices.gather(-1, torch.multinomial(torch.softmax(values, dim=-1), 1))
+                generated = torch.cat((generated, next_id), dim=1)
+                if int(next_id.item()) == eos_id:
+                    break
+        finally:
+            self.train(was_training)
+        return generated
+
+    def parameter_count(self) -> int:
+        return sum(parameter.numel() for parameter in self.parameters())
+
+    def config_dict(self) -> dict:
+        return asdict(self.config)
+
+
+def next_token_loss(logits: torch.Tensor, targets: torch.Tensor,
+                    weights: torch.Tensor | None = None, ignore_index: int = -100) -> torch.Tensor:
+    if logits.ndim != 3 or targets.shape != logits.shape[:2]:
+        raise ValueError("logits must be [B,T,V] and targets must be [B,T]")
+    losses = F.cross_entropy(logits.reshape(-1, logits.shape[-1]), targets.reshape(-1),
+                             reduction="none", ignore_index=ignore_index).view_as(targets)
+    valid = targets.ne(ignore_index)
+    effective = valid.to(losses.dtype) if weights is None else weights.to(losses.dtype) * valid
+    if weights is not None and weights.shape != targets.shape:
+        raise ValueError("weights must have the same [B,T] shape as targets")
+    return (losses * effective).sum() / effective.sum().clamp_min(1e-8)
+
+
+def pack_token_sequences(sequences: list[list[int]], context_size: int,
+                         eos_id: int = 2) -> tuple[torch.Tensor, torch.Tensor]:
+    """Create independent next-token rows; no target crosses a record boundary."""
+    if context_size < 2:
+        raise ValueError("context_size must be at least 2")
+    rows: list[list[int]] = []
+    targets: list[list[int]] = []
+    for sequence in sequences:
+        clean = [int(token) for token in sequence]
+        if not clean:
+            continue
+        if clean[-1] != eos_id:
+            clean.append(eos_id)
+        for offset in range(0, len(clean) - 1, context_size):
+            chunk = clean[offset:offset + context_size + 1]
+            if len(chunk) < 2:
+                continue
+            x, y = chunk[:-1], chunk[1:]
+            rows.append(x + [0] * (context_size - len(x)))
+            targets.append(y + [-100] * (context_size - len(y)))
+    if not rows:
+        return torch.empty((0, context_size), dtype=torch.long), torch.empty((0, context_size), dtype=torch.long)
+    return torch.tensor(rows, dtype=torch.long), torch.tensor(targets, dtype=torch.long)
