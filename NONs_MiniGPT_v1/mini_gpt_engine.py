@@ -259,10 +259,10 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         heads = int(settings.get("heads", 4))
         layers = int(settings.get("layers", 2))
         ff_size = int(settings.get("ff_size", 128))
-        if not 16 <= embedding_size <= 128 or embedding_size % heads:
-            raise ValueError("Размер скрытого слоя должен быть от 16 до 128 и делиться на число голов.")
         if not 1 <= heads <= 8 or not 1 <= layers <= 8:
             raise ValueError("Число голов и слоёв должно быть от 1 до 8.")
+        if not 16 <= embedding_size <= 128 or embedding_size % heads:
+            raise ValueError("Размер скрытого слоя должен быть от 16 до 128 и делиться на число голов.")
         if not embedding_size <= ff_size <= 512:
             raise ValueError("Размер FFN должен быть не меньше hidden size и не больше 512.")
         config = MiniGPTConfig(vocab_size=len(vocab), context_size=context,
