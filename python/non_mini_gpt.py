@@ -123,7 +123,9 @@ class NonMiniGPT(nn.Module):
             for _ in range(max(0, int(max_new_tokens))):
                 context = generated[:, -self.config.context_size:]
                 logits = self(context)[:, -1, :] / temperature
-                logits[:, self.config.pad_id] = -torch.inf
+                for blocked_id in (self.config.pad_id, 1, 3, 4):
+                    if 0 <= blocked_id < logits.shape[-1] and blocked_id != eos_id:
+                        logits[:, blocked_id] = -torch.inf
                 k = max(1, min(int(top_k), logits.shape[-1]))
                 values, indices = torch.topk(logits, k=k, dim=-1)
                 next_id = indices.gather(-1, torch.multinomial(torch.softmax(values, dim=-1), 1))
