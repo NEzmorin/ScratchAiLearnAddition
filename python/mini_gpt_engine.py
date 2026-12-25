@@ -1,0 +1,352 @@
+"""Streaming trainer for NON'S MiniGPT v1.0.
+
+Dataset records are streamed from disk. Checkpoints are written atomically and
+never overwrite the user's source dataset or legacy Brain JSON.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import random
+import tempfile
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Callable, Iterable
+
+import torch
+from torch.utils.data import IterableDataset, DataLoader
+
+from brain_engine import SPECIAL, collect_dataset_paths, iter_records, record_tokens, validation_record, tokenize
+from non_mini_gpt import MiniGPTConfig, NonMiniGPT, next_token_loss
+
+Progress = Callable[[dict], None]
+
+
+def _dataset_fingerprint(paths: list[Path], context: int, vocab_limit: int) -> str:
+    digest = hashlib.sha256()
+    digest.update(f"v1|{context}|{vocab_limit}".encode())
+    for path in paths:
+        stat = path.stat()
+        digest.update(str(path.resolve()).encode("utf-8", "surrogatepass"))
+        digest.update(f"|{stat.st_size}|{stat.st_mtime_ns}".encode())
+        # Sample both ends so a same-size replacement is less likely to reuse a checkpoint.
+        with path.open("rb") as stream:
+            digest.update(stream.read(65536))
+            if stat.st_size > 65536:
+                stream.seek(max(0, stat.st_size - 65536))
+                digest.update(stream.read(65536))
+    return digest.hexdigest()
+
+
+def _record_tokens(record: dict) -> list[str]:
+    return record_tokens(record)
+
+
+def _build_vocab(paths: list[Path], vocab_limit: int, progress: Progress | None = None):
+    counts: Counter[str] = Counter()
+    total = 0
+    validation_records = 0
+    for path in paths:
+        for record in iter_records(path):
+            total += 1
+            if validation_record(record):
+                validation_records += 1
+                continue
+            counts.update(_record_tokens(record))
+        if progress:
+            progress({"phase": "Подготовка датасета", "records_scanned": total, "file": path.name})
+    # Reserve structural IDs exactly as in Brain Lab's existing tokenizer.
+    tokens = list(SPECIAL)
+    tokens.extend(token for token, _ in counts.most_common(max(0, vocab_limit - len(tokens)))
+                  if token not in SPECIAL)
+    if len(tokens) < len(SPECIAL) + 1:
+        raise ValueError("В обучающей части датасета слишком мало уникальных токенов.")
+    return tokens, {"records": total, "validation_records": validation_records,
+                    "train_records": total - validation_records, "vocab_size": len(tokens)}
+
+
+class _TokenExampleStream(IterableDataset):
+    def __init__(self, paths: list[Path], token_to_id: dict[str, int], context: int,
+                 validation: bool, max_examples: int = 0, seed: int = 0):
+        super().__init__()
+        self.paths = paths
+        self.token_to_id = token_to_id
+        self.context = context
+        self.validation = validation
+        self.max_examples = max_examples
+        self.seed = seed
+
+    def __iter__(self):
+        emitted = 0
+        # Shuffle file order per epoch without loading file contents into memory.
+        paths = list(self.paths)
+        if not self.validation:
+            random.Random(self.seed).shuffle(paths)
+        for path in paths:
+            for record in iter_records(path):
+                if validation_record(record) != self.validation:
+                    continue
+                tokens = _record_tokens(record)
+                assistant_pos = len(tokens) - 1 - tokens[::-1].index("<assistant>") + 1
+                ids = [self.token_to_id.get(token, 1) for token in tokens]
+                weight = float(record.get("weight", 1.0))
+                for target_pos in range(assistant_pos, len(ids)):
+                    history = ids[max(0, target_pos - self.context):target_pos]
+                    row = [0] * (self.context - len(history)) + history
+                    yield (torch.tensor(row, dtype=torch.long),
+                           torch.tensor(ids[target_pos], dtype=torch.long),
+                           torch.tensor(weight, dtype=torch.float32))
+                    emitted += 1
+                    if self.max_examples and emitted >= self.max_examples:
+                        return
+
+
+def _atomic_torch_save(payload: dict, destination: Path):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=destination.name + ".", suffix=".tmp",
+                                     dir=str(destination.parent))
+    os.close(fd)
+    try:
+        torch.save(payload, temporary)
+        with open(temporary, "rb") as stream:
+            os.fsync(stream.fileno())
+        os.replace(temporary, destination)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _make_payload(model, optimizer, config, vocab, state, fingerprint):
+    return {
+        "format": "NON'S MiniGPT",
+        "format_version": 1,
+        "config": config,
+        "vocab": vocab,
+        "model": model.state_dict(),
+        "optimizer": optimizer.state_dict(),
+        "state": state,
+        "dataset_fingerprint": fingerprint,
+        "torch_version": torch.__version__,
+    }
+
+
+def load_checkpoint(path: Path, device: torch.device):
+    try:
+        payload = torch.load(path, map_location=device, weights_only=False)
+    except TypeError:
+        payload = torch.load(path, map_location=device)
+    if not isinstance(payload, dict) or payload.get("format") != "NON'S MiniGPT":
+        raise ValueError("Файл не является контрольной точкой NON'S MiniGPT.")
+    config = MiniGPTConfig(**payload["config"])
+    model = NonMiniGPT(config).to(device)
+    model.load_state_dict(payload["model"], strict=True)
+    return model, payload
+
+
+@torch.no_grad()
+def _evaluate(model, loader, device, max_batches: int = 128):
+    model.eval()
+    total_loss = 0.0
+    total_weight = 0.0
+    batches = 0
+    for inputs, targets, weights in loader:
+        inputs = inputs.to(device, non_blocking=True)
+        targets = targets.to(device, non_blocking=True)
+        weights = weights.to(device, non_blocking=True)
+        logits = model(inputs)[:, -1, :]
+        losses = torch.nn.functional.cross_entropy(logits, targets, reduction="none")
+        total_loss += float((losses * weights).sum().item())
+        total_weight += float(weights.sum().item())
+        batches += 1
+        if batches >= max_batches:
+            break
+    model.train()
+    return total_loss / max(total_weight, 1e-8), batches
+
+
+def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
+                  stop_event, emit: Progress, resume: bool = False):
+    started = time.monotonic()
+    paths = collect_dataset_paths(Path(dataset))
+    context = int(settings.get("context_size", 64))
+    vocab_limit = int(settings.get("vocab_size", 12000))
+    batch_size = int(settings.get("batch_size", 256))
+    minutes = max(0.1, float(settings.get("minutes", 40)))
+    max_examples = max(0, int(settings.get("max_examples", 3_000_000)))
+    epochs = max(1, int(settings.get("epochs", 40)))
+    learning_rate = float(settings.get("learning_rate", 0.002))
+    if not 1e-6 <= learning_rate <= 0.1:
+        raise ValueError("Learning rate должен быть от 0.000001 до 0.1.")
+    if not 2 <= context <= 1024 or not 5 <= vocab_limit <= 12000:
+        raise ValueError("Недопустимый размер контекста или словаря.")
+    if not 1 <= batch_size <= 4096:
+        raise ValueError("Batch size должен быть от 1 до 4096.")
+
+    device_name = str(settings.get("device", "auto"))
+    if device_name == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA выбрана, но PyTorch не видит совместимую видеокарту.")
+    device = torch.device("cuda" if device_name in {"auto", "cuda"} and torch.cuda.is_available() else "cpu")
+    output = Path(output_dir)
+    output.mkdir(parents=True, exist_ok=True)
+    last_path, best_path = output / "LAST.pt", output / "BEST.pt"
+    fingerprint = _dataset_fingerprint(paths, context, vocab_limit)
+
+    if resume:
+        if not last_path.is_file():
+            raise FileNotFoundError("Не найден LAST.pt для продолжения обучения.")
+        model, payload = load_checkpoint(last_path, device)
+        if payload.get("dataset_fingerprint") != fingerprint:
+            raise ValueError("Датасет или настройки словаря изменились. Продолжение с этой контрольной точкой отменено.")
+        vocab = payload["vocab"]
+        config = model.config
+        state = dict(payload.get("state", {}))
+    else:
+        vocab, corpus_stats = _build_vocab(paths, vocab_limit, emit)
+        config = MiniGPTConfig(vocab_size=len(vocab), context_size=context,
+                               embedding_size=32, heads=4, layers=2, ff_size=64)
+        model = NonMiniGPT(config).to(device)
+        state = {"epoch": 0, "examples_seen": 0, "best_val_loss": math.inf,
+                 "train_losses": [], "val_losses": [], "elapsed_before": 0.0}
+        emit({"phase": "Подготовка завершена", **corpus_stats,
+              "parameters": model.parameter_count(), "device": str(device)})
+
+    optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.01)
+    if resume and payload.get("optimizer"):
+        optimizer.load_state_dict(payload["optimizer"])
+    use_amp = bool(settings.get("mixed_precision", True)) and device.type == "cuda"
+    amp_dtype = torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp and amp_dtype == torch.float16)
+    if resume:
+        state["elapsed_before"] = float(state.get("elapsed_total", 0.0))
+    train_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
+                                       config.context_size, False, max_examples)
+    val_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
+                                     config.context_size, True, 8192)
+    train_loader = DataLoader(train_stream, batch_size=batch_size, num_workers=0,
+                              pin_memory=device.type == "cuda")
+    val_loader = DataLoader(val_stream, batch_size=batch_size, num_workers=0,
+                            pin_memory=device.type == "cuda")
+    total_budget = minutes * 60.0
+    stop_reason = "completed"
+    best_val = float(state.get("best_val_loss", math.inf))
+    total_examples = int(state.get("examples_seen", 0))
+    train_history = list(state.get("train_losses", []))
+    val_history = list(state.get("val_losses", []))
+    model.train()
+
+    for epoch in range(int(state.get("epoch", 0)), epochs):
+        if stop_event.is_set():
+            stop_reason = "stopped"
+            break
+        epoch_loss_sum = 0.0
+        epoch_weight = 0.0
+        epoch_examples = 0
+        last_report = time.monotonic()
+        for inputs, targets, weights in train_loader:
+            elapsed = float(state.get("elapsed_before", 0.0)) + time.monotonic() - started
+            if stop_event.is_set():
+                stop_reason = "stopped"
+                break
+            if elapsed >= total_budget:
+                stop_reason = "time_limit"
+                break
+            inputs = inputs.to(device, non_blocking=True)
+            targets = targets.to(device, non_blocking=True)
+            weights = weights.to(device, non_blocking=True)
+            optimizer.zero_grad(set_to_none=True)
+            with torch.autocast(device_type=device.type, dtype=amp_dtype,
+                                enabled=use_amp):
+                logits = model(inputs)[:, -1, :]
+                losses = torch.nn.functional.cross_entropy(logits, targets, reduction="none")
+                loss = (losses * weights).sum() / weights.sum().clamp_min(1e-8)
+            if not torch.isfinite(loss):
+                raise FloatingPointError("Получен NaN/Inf loss; обучение остановлено без сохранения BEST.")
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            scaler.step(optimizer)
+            scaler.update()
+            batch_weight = float(weights.sum().item())
+            epoch_loss_sum += float((loss.detach() * weights.sum()).item())
+            epoch_weight += batch_weight
+            count = int(inputs.shape[0])
+            epoch_examples += count
+            total_examples += count
+            now = time.monotonic()
+            if now - last_report >= 0.5:
+                elapsed = float(state.get("elapsed_before", 0.0)) + now - started
+                emit({"phase": "Обучение", "epoch": epoch + 1, "epochs": epochs,
+                      "examples_seen": total_examples, "epoch_examples": epoch_examples,
+                      "speed": total_examples / max(elapsed, 1e-6),
+                      "train_loss": epoch_loss_sum / max(epoch_weight, 1e-8),
+                      "elapsed": elapsed, "budget": total_budget,
+                      "learning_rate": optimizer.param_groups[0]["lr"],
+                      "device": str(device)})
+                last_report = now
+            if max_examples and total_examples >= max_examples:
+                stop_reason = "example_limit"
+                break
+        if epoch_examples:
+            train_loss = epoch_loss_sum / max(epoch_weight, 1e-8)
+            train_history.append(train_loss)
+            val_loss, val_batches = _evaluate(model, val_loader, device)
+            if not val_batches:
+                val_loss = train_loss
+            val_history.append(val_loss)
+            elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - started
+            state = {"epoch": epoch + 1, "examples_seen": total_examples,
+                     "best_val_loss": best_val, "train_losses": train_history,
+                     "val_losses": val_history, "elapsed_total": elapsed_total}
+            payload = _make_payload(model, optimizer, config.config_dict(), vocab, state, fingerprint)
+            _atomic_torch_save(payload, last_path)
+            if math.isfinite(val_loss) and val_loss < best_val:
+                best_val = val_loss
+                state["best_val_loss"] = best_val
+                _atomic_torch_save(_make_payload(model, optimizer, config.config_dict(),
+                                                  vocab, state, fingerprint), best_path)
+            emit({"phase": "Эпоха завершена", "epoch": epoch + 1, "epochs": epochs,
+                  "examples_seen": total_examples, "train_loss": train_loss,
+                  "val_loss": val_loss, "elapsed": elapsed_total, "budget": total_budget,
+                  "speed": total_examples / max(elapsed_total, 1e-6),
+                  "learning_rate": optimizer.param_groups[0]["lr"],
+                  "train_losses": train_history[-300:], "val_losses": val_history[-300:]})
+        if stop_reason != "completed":
+            break
+        if max_examples and total_examples >= max_examples:
+            stop_reason = "example_limit"
+            break
+        if float(state.get("elapsed_before", 0.0)) + time.monotonic() - started >= total_budget:
+            stop_reason = "time_limit"
+            break
+
+    # Always persist LAST, including a deliberate stop between epochs.
+    elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - started
+    state.update({"examples_seen": total_examples, "elapsed_total": elapsed_total})
+    _atomic_torch_save(_make_payload(model, optimizer, config.config_dict(), vocab, state, fingerprint), last_path)
+    return {"status": stop_reason, "device": str(device), "examples_seen": total_examples,
+            "elapsed": elapsed_total, "best_val_loss": best_val, "last_checkpoint": str(last_path),
+            "best_checkpoint": str(best_path) if best_path.exists() else None,
+            "train_losses": train_history, "val_losses": val_history,
+            "parameters": model.parameter_count(), "vocab_size": len(vocab)}
+
+
+def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64,
+                   temperature: float = 0.8, top_k: int = 40):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model, payload = load_checkpoint(Path(checkpoint), device)
+    vocab = payload["vocab"]
+    token_to_id = {token: index for index, token in enumerate(vocab)}
+    ids = [token_to_id.get("<user>", 3), *[token_to_id.get(t, 1) for t in tokenize(prompt)],
+           token_to_id.get("<assistant>", 4)]
+    input_ids = torch.tensor([ids[-model.config.context_size:]], dtype=torch.long, device=device)
+    output = model.generate(input_ids, max_new_tokens=max_new_tokens,
+                            temperature=temperature, top_k=top_k)
+    inverse = vocab
+    generated = [inverse[int(i)] for i in output[0].tolist()[len(ids):]]
+    return " ".join(token for token in generated if token not in SPECIAL), model, payload
