@@ -597,7 +597,7 @@ class MainWindow(QMainWindow):
         types = ", ".join(f"{key}: {value:,}" for key, value in report.get("types", {}).items()) or "—"
         lines = [
             f"Файлов: {report.get('file_count', 0)}  •  Размер: {total_mb:.1f} MiB",
-            f"Записей: {report['records']:,}  •  train: {report['train_records']:,}  •  validation: {report['validation_records']:,}",
+            f"Записей: {report['records']:,}  •  уникальных: {report['unique_records']:,}  •  train: {report['train_records']:,}  •  validation: {report['validation_records']:,}",
             f"Словарь: {report['vocab_size']:,}  •  токенов: {report['tokens']:,}  •  неизвестные: {report['unknown_tokens']:,} ({report['unknown_ratio']:.1%})",
             f"Длина в токенах: min {report['min_tokens']}  •  median {report['median_tokens']}  •  p90 {report['p90_tokens']}  •  p95 {report['p95_tokens']}  •  max {report['max_tokens']}",
             f"Длиннее контекста {report['context_size']}: {report['over_context']:,}  •  обычный текст: {report['long_text_records']:,}  •  Q&A: {report['long_qa_records']:,}",
