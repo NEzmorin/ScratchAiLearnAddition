@@ -222,6 +222,18 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     last_path, best_path = output / "LAST.pt", output / "BEST.pt"
     fingerprint = _dataset_fingerprint(paths, context, vocab_limit)
 
+    if not resume:
+        # A fresh run must never present an old BEST/LAST as its own result.
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        for old_path in (best_path, last_path):
+            if old_path.exists():
+                archive = output / f"{old_path.stem}.previous.{stamp}{old_path.suffix}"
+                suffix = 1
+                while archive.exists():
+                    archive = output / f"{old_path.stem}.previous.{stamp}.{suffix}{old_path.suffix}"
+                    suffix += 1
+                os.replace(old_path, archive)
+
     if resume:
         if not last_path.is_file():
             raise FileNotFoundError("Не найден LAST.pt для продолжения обучения.")
