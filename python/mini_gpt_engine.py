@@ -221,7 +221,8 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                                embedding_size=32, heads=4, layers=2, ff_size=64)
         model = NonMiniGPT(config).to(device)
         state = {"epoch": 0, "examples_seen": 0, "best_val_loss": math.inf,
-                 "train_losses": [], "val_losses": [], "elapsed_before": 0.0}
+                 "train_losses": [], "val_losses": [], "elapsed_before": 0.0,
+                 "fallback_all_train": bool(corpus_stats.get("fallback_all_train", False))}
         emit({"phase": "Подготовка завершена", **corpus_stats,
               "parameters": model.parameter_count(), "device": str(device)})
 
@@ -233,11 +234,9 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp and amp_dtype == torch.float16)
     if resume:
         state["elapsed_before"] = float(state.get("elapsed_total", 0.0))
-    train_validation_filter = None if corpus_stats.get("fallback_all_train") else False
-    if resume:
-        # The vocabulary and fallback policy are persisted so a resumed run uses
-        # the same split even if the corpus is very small.
-        train_validation_filter = None if state.get("fallback_all_train", False) else False
+    # The vocabulary and fallback policy are persisted so resumed runs keep
+    # the exact same split even for tiny datasets.
+    train_validation_filter = None if state.get("fallback_all_train", False) else False
     train_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
                                        config.context_size, train_validation_filter, max_examples)
     val_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
