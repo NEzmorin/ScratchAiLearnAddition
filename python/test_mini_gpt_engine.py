@@ -46,6 +46,9 @@ class MiniGPTEngineTests(unittest.TestCase):
             root = Path(temp)
             dataset = self._dataset(root, 30)
             output = root / "models"
+            output.mkdir()
+            (output / "BEST.pt").write_bytes(b"old-best-checkpoint")
+            (output / "LAST.pt").write_bytes(b"old-last-checkpoint")
             result = train_minigpt(
                 dataset, output,
                 {"context_size": 8, "vocab_size": 128, "batch_size": 4,
@@ -54,6 +57,8 @@ class MiniGPTEngineTests(unittest.TestCase):
                 stop_event=__import__("threading").Event(), emit=lambda _event: None,
             )
             self.assertTrue((output / "LAST.pt").is_file())
+            self.assertTrue(list(output.glob("BEST.previous.*.pt")))
+            self.assertTrue(list(output.glob("LAST.previous.*.pt")))
             self.assertIn(result["status"], {"completed", "example_limit", "time_limit"})
             model, payload = load_checkpoint(output / "LAST.pt", torch.device("cpu"))
             self.assertGreater(model.parameter_count(), 0)
