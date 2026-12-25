@@ -8,6 +8,7 @@ from pathlib import Path
 from dataset_preprocessor import prepare_dataset
 from brain_engine import validation_record
 from mini_gpt_engine import _record_examples
+from non_mini_gpt import MiniGPTConfig, NonMiniGPT, expand_context
 
 
 class DatasetPreprocessorTests(unittest.TestCase):
@@ -69,6 +70,20 @@ class DatasetPreprocessorTests(unittest.TestCase):
         for inputs, _target, _weight in examples:
             values = [value for value in inputs.tolist() if value != 0]
             self.assertEqual(values[:4], expected_prefix)
+
+    def test_context_expansion_preserves_weights_and_resizes_positions(self):
+        model = NonMiniGPT(MiniGPTConfig(
+            vocab_size=16, context_size=64, embedding_size=16,
+            heads=4, layers=1, ff_size=32,
+        ))
+        expanded = expand_context(model, 128)
+        self.assertEqual(expanded.config.context_size, 128)
+        self.assertEqual(tuple(expanded.position_embedding.weight.shape), (128, 16))
+        original = model.state_dict()
+        migrated = expanded.state_dict()
+        for name, value in original.items():
+            if name != "position_embedding.weight":
+                self.assertTrue((value == migrated[name]).all().item(), name)
 
     def test_plain_text_uses_fixed_context_rows(self):
         record = {"type": "text", "text": "one two three four five"}
