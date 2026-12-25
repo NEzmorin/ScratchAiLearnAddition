@@ -426,7 +426,9 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
 
 
 def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64,
-                   temperature: float = 0.8, top_k: int = 40):
+                   temperature: float = 0.8, top_k: int = 40,
+                   repetition_penalty: float = 1.12, repetition_window: int = 32,
+                   no_repeat_ngram_size: int = 3, top_p: float = 0.92):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, payload = load_checkpoint(Path(checkpoint), device)
     vocab = payload["vocab"]
@@ -435,8 +437,11 @@ def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64
            token_to_id.get("<assistant>", 4)]
     input_ids = torch.tensor([ids[-model.config.context_size:]], dtype=torch.long, device=device)
     prompt_length = input_ids.shape[1]
-    output = model.generate(input_ids, max_new_tokens=max_new_tokens,
-                            temperature=temperature, top_k=top_k)
+    output = model.generate(
+        input_ids, max_new_tokens=max_new_tokens, temperature=temperature, top_k=top_k,
+        repetition_penalty=repetition_penalty, repetition_window=repetition_window,
+        no_repeat_ngram_size=no_repeat_ngram_size, top_p=top_p,
+    )
     inverse = vocab
     generated = [inverse[int(i)] for i in output[0].tolist()[prompt_length:]]
     generated = [token for token in generated if token not in SPECIAL]
