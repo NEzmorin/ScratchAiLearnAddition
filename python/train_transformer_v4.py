@@ -41,7 +41,9 @@ ANSWER_HEADERS = {"a", "answer", "assistant", "response", "output", "completion"
 
 
 def tokenize(text: Any) -> list[str]:
-    return TOKEN_RE.findall(str(text or "").lower())
+    raw = str(text or "").lower()
+    raw = re.sub(r"<(pad|unk|eos|user|assistant)>", lambda match: "‹" + match.group(1) + "›", raw)
+    return TOKEN_RE.findall(raw)
 
 
 def dialogue_weight(value: Any) -> float:
@@ -69,12 +71,13 @@ def normalize_record(item: Any) -> Optional[dict[str, Any]]:
         return None
 
     relevance = item.get("relevance", item.get("is_relevant", item.get("relevant")))
-    if relevance is not None:
+    if relevance is not None and not (isinstance(relevance, str) and not relevance.strip()):
         try:
-            if float(relevance) <= 0:
-                return None
+            numeric_relevance = float(relevance)
         except (TypeError, ValueError):
-            pass
+            return None
+        if not math.isfinite(numeric_relevance) or numeric_relevance <= 0:
+            return None
 
     raw_type = str(item.get("type", item.get("kind", "")) or "").strip().lower()
     category = str(item.get("category", raw_type) or "").strip().lower()
@@ -320,12 +323,14 @@ class BrainExampleStream(IterableDataset):
         self.token_to_id = token_to_id
         self.context = context
         self.shuffle_buffer = max(256, shuffle_buffer)
+        self._epoch = 0
 
     def __iter__(self):
         info = get_worker_info()
         worker_id = info.id if info else 0
         worker_count = info.num_workers if info else 1
-        rng = random.Random((torch.initial_seed() + worker_id * 7919) & 0xFFFFFFFF)
+        self._epoch += 1
+        rng = random.Random((torch.initial_seed() + worker_id * 7919 + self._epoch * 104729) & 0xFFFFFFFF)
         paths = [Path(p) for p in self.paths]
         selected: list[tuple[Path, Optional[tuple[int, int]]]] = []
         if worker_count <= 1:
