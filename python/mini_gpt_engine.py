@@ -220,8 +220,8 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         raise ValueError("Learning rate должен быть от 0.000001 до 0.1.")
     if not 2 <= context <= 1024 or not 5 <= vocab_limit <= 12000:
         raise ValueError("Недопустимый размер контекста или словаря.")
-    if not 1 <= batch_size <= 4096:
-        raise ValueError("Batch size должен быть от 1 до 4096.")
+    if not 1 <= batch_size <= 1024:
+        raise ValueError("Batch size должен быть от 1 до 1024.")
 
     device_name = str(settings.get("device", "auto"))
     if device_name == "cuda" and not torch.cuda.is_available():
