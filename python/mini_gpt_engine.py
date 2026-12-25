@@ -360,8 +360,9 @@ def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64
     ids = [token_to_id.get("<user>", 3), *[token_to_id.get(t, 1) for t in tokenize(prompt)],
            token_to_id.get("<assistant>", 4)]
     input_ids = torch.tensor([ids[-model.config.context_size:]], dtype=torch.long, device=device)
+    prompt_length = input_ids.shape[1]
     output = model.generate(input_ids, max_new_tokens=max_new_tokens,
                             temperature=temperature, top_k=top_k)
     inverse = vocab
-    generated = [inverse[int(i)] for i in output[0].tolist()[len(ids):]]
+    generated = [inverse[int(i)] for i in output[0].tolist()[prompt_length:]]
     return " ".join(token for token in generated if token not in SPECIAL), model, payload
