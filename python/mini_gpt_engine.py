@@ -147,6 +147,16 @@ def _atomic_torch_save(payload: dict, destination: Path):
         raise
 
 
+
+def _finite_tree(value) -> bool:
+    if isinstance(value, torch.Tensor):
+        return bool(torch.isfinite(value).all().item())
+    if isinstance(value, dict):
+        return all(_finite_tree(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return all(_finite_tree(item) for item in value)
+    return True
+
 def _make_payload(model, optimizer, config, vocab, state, fingerprint):
     return {
         "format": "NON'S MiniGPT",
@@ -303,50 +313,71 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         epoch_weight = 0.0
         epoch_examples = 0
         last_report = time.monotonic()
-        for inputs, targets, weights in train_loader:
-            elapsed = float(state.get("elapsed_before", 0.0)) + time.monotonic() - training_started
-            if stop_event.is_set():
-                stop_reason = "stopped"
-                break
-            if elapsed >= total_budget:
-                stop_reason = "time_limit"
-                break
-            inputs = inputs.to(device, non_blocking=True)
-            targets = targets.to(device, non_blocking=True)
-            weights = weights.to(device, non_blocking=True)
-            optimizer.zero_grad(set_to_none=True)
-            with torch.autocast(device_type=device.type, dtype=amp_dtype,
-                                enabled=use_amp):
-                logits = model.forward_last(inputs)
-                losses = torch.nn.functional.cross_entropy(logits, targets, reduction="none")
-                loss = (losses * weights).sum() / weights.sum().clamp_min(1e-8)
-            if not torch.isfinite(loss):
-                raise FloatingPointError("Получен NaN/Inf loss; обучение остановлено без сохранения BEST.")
-            scaler.scale(loss).backward()
-            scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            scaler.step(optimizer)
-            scaler.update()
-            batch_weight = float(weights.sum().item())
-            epoch_loss_sum += float((loss.detach() * weights.sum()).item())
-            epoch_weight += batch_weight
-            count = int(inputs.shape[0])
-            epoch_examples += count
-            total_examples += count
-            now = time.monotonic()
-            if now - last_report >= 0.5:
-                elapsed = float(state.get("elapsed_before", 0.0)) + now - training_started
-                emit({"phase": "Обучение", "epoch": epoch + 1, "epochs": epochs,
-                      "examples_seen": total_examples, "epoch_examples": epoch_examples,
-                      "speed": total_examples / max(elapsed, 1e-6),
-                      "train_loss": epoch_loss_sum / max(epoch_weight, 1e-8),
-                      "elapsed": elapsed, "budget": total_budget,
-                      "learning_rate": optimizer.param_groups[0]["lr"],
-                      "device": str(device)})
-                last_report = now
-            if max_examples and total_examples >= max_examples:
-                stop_reason = "example_limit"
-                break
+        try:
+            for inputs, targets, weights in train_loader:
+                elapsed = float(state.get("elapsed_before", 0.0)) + time.monotonic() - training_started
+                if stop_event.is_set():
+                    stop_reason = "stopped"
+                    break
+                if elapsed >= total_budget:
+                    stop_reason = "time_limit"
+                    break
+                inputs = inputs.to(device, non_blocking=True)
+                targets = targets.to(device, non_blocking=True)
+                weights = weights.to(device, non_blocking=True)
+                optimizer.zero_grad(set_to_none=True)
+                with torch.autocast(device_type=device.type, dtype=amp_dtype,
+                                    enabled=use_amp):
+                    logits = model.forward_last(inputs)
+                    losses = torch.nn.functional.cross_entropy(logits, targets, reduction="none")
+                    loss = (losses * weights).sum() / weights.sum().clamp_min(1e-8)
+                if not torch.isfinite(loss):
+                    raise FloatingPointError("Получен NaN/Inf loss; обучение остановлено без сохранения BEST.")
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                scaler.step(optimizer)
+                scaler.update()
+                batch_weight = float(weights.sum().item())
+                epoch_loss_sum += float((loss.detach() * weights.sum()).item())
+                epoch_weight += batch_weight
+                count = int(inputs.shape[0])
+                epoch_examples += count
+                total_examples += count
+                now = time.monotonic()
+                if now - last_report >= 0.5:
+                    elapsed = float(state.get("elapsed_before", 0.0)) + now - training_started
+                    emit({"phase": "Обучение", "epoch": epoch + 1, "epochs": epochs,
+                          "examples_seen": total_examples, "epoch_examples": epoch_examples,
+                          "speed": total_examples / max(elapsed, 1e-6),
+                          "train_loss": epoch_loss_sum / max(epoch_weight, 1e-8),
+                          "elapsed": elapsed, "budget": total_budget,
+                          "learning_rate": optimizer.param_groups[0]["lr"],
+                          "device": str(device)})
+                    last_report = now
+                if max_examples and total_examples >= max_examples:
+                    stop_reason = "example_limit"
+                    break
+        except Exception:
+            # Save a recovery point only when both weights and optimizer state
+            # are finite. LAST is replaced atomically; BEST is never touched here.
+            try:
+                if _finite_tree(model.state_dict()) and _finite_tree(optimizer.state_dict()):
+                    emergency_state = dict(state)
+                    emergency_state.update({
+                        "epoch": epoch,
+                        "examples_seen": total_examples,
+                        "elapsed_total": float(state.get("elapsed_before", 0.0))
+                                         + time.monotonic() - training_started,
+                        "fallback_all_train": train_validation_filter is None,
+                    })
+                    _atomic_torch_save(
+                        _make_payload(model, optimizer, model.config_dict(), vocab,
+                                      emergency_state, fingerprint), last_path
+                    )
+            except Exception:
+                pass
+            raise
         if epoch_examples:
             train_loss = epoch_loss_sum / max(epoch_weight, 1e-8)
             train_history.append(train_loss)
