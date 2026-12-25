@@ -423,6 +423,9 @@ class MainWindow(QMainWindow):
 
     def _scan_dataset(self):
         path = self.dataset_edit.text().strip()
+        if not path:
+            QMessageBox.information(self, "Датасет не выбран", "Сначала укажи файл или папку с данными.")
+            return
         try:
             paths = collect_dataset_paths(Path(path))
             size = sum(item.stat().st_size for item in paths)
@@ -510,7 +513,10 @@ class MainWindow(QMainWindow):
         self.stat_speed.setText(f"{float(data.get('speed', 0)):.1f} прим/с")
         self.stat_lr.setText(f"{float(data.get('learning_rate', self.lr_spin.value())):.5f}")
         if "train_loss" in data:
-            self.loss_label.setText(f"Train Loss: {float(data['train_loss']):.5f}     Validation Loss: {float(data.get('val_loss', 0)):.5f}")
+            if "val_loss" in data:
+                self.loss_label.setText(f"Train Loss: {float(data['train_loss']):.5f}     Validation Loss: {float(data['val_loss']):.5f}")
+            else:
+                self.loss_label.setText(f"Train Loss: {float(data['train_loss']):.5f}     Validation Loss: ещё не рассчитан")
         if data.get("phase") == "Эпоха завершена":
             self.train_history = data.get("train_losses", self.train_history)
             self.val_history = data.get("val_losses", self.val_history)
