@@ -340,7 +340,8 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             train_history.append(train_loss)
             val_loss, val_batches = _evaluate(model, val_loader, device)
             if not val_batches:
-                val_loss = train_loss
+                # Do not disguise training loss as validation loss on tiny corpora.
+                val_loss = float("nan")
             val_history.append(val_loss)
             elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - training_started
             state = {"epoch": epoch + 1, "examples_seen": total_examples,
