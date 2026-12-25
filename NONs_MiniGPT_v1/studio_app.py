@@ -192,6 +192,7 @@ class DatasetScanWorker(QThread):
         try:
             paths = collect_dataset_paths(Path(self.dataset))
             report = inspect_dataset(paths, context_size=self.context_size)
+            report["source_path"] = str(Path(self.dataset).resolve())
             report["file_count"] = len(paths)
             report["total_bytes"] = sum(path.stat().st_size for path in paths)
             self.done.emit(report)
@@ -651,6 +652,12 @@ class MainWindow(QMainWindow):
             return
         if self.dataset_report is None:
             QMessageBox.information(self, "Нужна проверка", "Сначала дождись проверки датасета на вкладке «Данные».")
+            self.tabs.setCurrentIndex(1)
+            return
+        if self.dataset_report.get("source_path") != str(Path(path).resolve()):
+            self.dataset_report = None
+            self._scan_dataset()
+            QMessageBox.information(self, "Нужна проверка", "Путь к датасету изменился. Проверка нового источника запущена.")
             self.tabs.setCurrentIndex(1)
             return
         if self.dataset_report.get("context_size") != self.context_spin.value():
