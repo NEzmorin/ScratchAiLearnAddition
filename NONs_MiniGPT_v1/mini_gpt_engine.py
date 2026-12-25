@@ -301,12 +301,16 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     train_validation_filter = None if state.get("fallback_all_train", False) else False
     train_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
                                        config.context_size, train_validation_filter, max_examples)
-    val_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
-                                     config.context_size, True, 8192)
     train_loader = DataLoader(train_stream, batch_size=batch_size, num_workers=0,
                               pin_memory=device.type == "cuda")
-    val_loader = DataLoader(val_stream, batch_size=batch_size, num_workers=0,
-                            pin_memory=device.type == "cuda")
+    # When a tiny corpus falls back to all-train, do not evaluate on records
+    # that were also used for training. Report validation as unavailable.
+    val_loader = None
+    if train_validation_filter is not None:
+        val_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
+                                         config.context_size, True, 8192)
+        val_loader = DataLoader(val_stream, batch_size=batch_size, num_workers=0,
+                                pin_memory=device.type == "cuda")
     total_budget = minutes * 60.0
     preparation_seconds = time.monotonic() - started
     training_started = time.monotonic()
@@ -401,7 +405,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         if epoch_examples:
             train_loss = epoch_loss_sum / max(epoch_weight, 1e-8)
             train_history.append(train_loss)
-            val_loss, val_batches = _evaluate(model, val_loader, device)
+            val_loss, val_batches = _evaluate(model, val_loader, device) if val_loader is not None else (float("nan"), 0)
             if not val_batches:
                 # Do not disguise training loss as validation loss on tiny corpora.
                 val_loss = float("nan")
