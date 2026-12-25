@@ -29,8 +29,39 @@ A true causal decoder: all positions are represented at every layer, each attent
 6. Compare old model and MiniGPT on identical datasets, token budgets, and held-out Eval cases.
 7. Only then design the Scratch/TurboWarp inference/export format.
 
+## Implementation status
+
+### Added
+- `python/non_mini_gpt.py`: causal multi-head decoder, tied embeddings/output weights, next-token loss, fixed-length sequence packing, and generation that blocks structural role tokens.
+- `python/test_non_mini_gpt.py`: CPU tests for forward shape, causal masking, tied weights, padding-target masking, record boundaries, and parameter budget.
+- CI now runs the MiniGPT test module.
+
+### Corrected in the shared engine
+- Literal role/special-token strings inside user data are escaped before tokenization.
+- String/boolean false relevance values are filtered consistently; invalid relevance strings are not silently accepted.
+- Ambiguous multi-column CSV rows are skipped instead of being silently re-labelled as plain text.
+- Eval uses token multiplicities and sequence order, not only unique-word sets.
+- Model weights remain in the Brain JSON while dataset/cache preparation runs; an injected preparation failure cannot leave the original brain without its weights.
+- Brain validation rejects non-finite parameters.
+- Previous best checkpoints are archived before a new training run, so the UI cannot mistake an old result for the new run's best.
+- Train loss aggregation uses example weights correctly; preparation and training time are reported separately.
+
+### Corrected in the legacy v4 CLI
+- Relevance parsing, special-token escaping, CSV fallback, and per-epoch shuffle seeding.
+- Full shared Brain tensor-shape and finite-value validation.
+- JSON weights are retained until loader preparation is complete.
+- Weighted loss aggregation no longer forces a CUDA host synchronization every batch.
+- Unexpected training exceptions attempt an emergency checkpoint.
+- Preparation and training times are reported separately.
+
+### Still to build
+- A dedicated MiniGPT training/checkpoint engine and a clean import/export format.
+- Integration into the existing desktop UI.
+- Validation/Eval and old-model-vs-MiniGPT comparison on identical held-out examples.
+- Real GPU benchmarks on the user's RTX 5060; no local GPU performance claims have been made.
+
 ## Audit ledger
-Initial findings are being rechecked against the current branch before being called bugs. Some earlier observations are already handled in the current code, including weighted validation loss and avoiding per-batch CUDA host synchronization in the shared engine. Do not treat historical observations as current defects without verification.
+Historical findings are rechecked against current code before being called defects. Some observations from the earlier audit were already fixed before this branch (for example, weighted validation loss and reduced CUDA synchronization in the shared engine). The current implementation deliberately keeps the old model as a baseline.
 
 ## Acceptance criteria
 - All CPU tests pass.
