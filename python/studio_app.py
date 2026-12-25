@@ -107,8 +107,8 @@ class LossChart(QWidget):
         self.setMinimumHeight(155)
 
     def set_series(self, train_values, validation_values):
-        self.train_values = list(train_values)[-300:]
-        self.validation_values = list(validation_values)[-300:]
+        self.train_values = [float(v) for v in train_values if isinstance(v, (int, float)) and math.isfinite(v)][-300:]
+        self.validation_values = [float(v) for v in validation_values if isinstance(v, (int, float)) and math.isfinite(v)][-300:]
         self.update()
 
     def paintEvent(self, _event):
@@ -571,10 +571,11 @@ class MainWindow(QMainWindow):
         self.stat_speed.setText(f"{float(data.get('speed', 0)):.1f} прим/с")
         self.stat_lr.setText(f"{float(data.get('learning_rate', self.lr_spin.value())):.5f}")
         if "train_loss" in data:
-            if "val_loss" in data:
-                self.loss_label.setText(f"Train Loss: {float(data['train_loss']):.5f}     Validation Loss: {float(data['val_loss']):.5f}")
+            val_value = data.get("val_loss")
+            if val_value is not None and math.isfinite(float(val_value)):
+                self.loss_label.setText(f"Train Loss: {float(data['train_loss']):.5f}     Validation Loss: {float(val_value):.5f}")
             else:
-                self.loss_label.setText(f"Train Loss: {float(data['train_loss']):.5f}     Validation Loss: ещё не рассчитан")
+                self.loss_label.setText(f"Train Loss: {float(data['train_loss']):.5f}     Validation Loss: нет отдельной выборки")
         if data.get("phase") == "Эпоха завершена":
             self.train_history = data.get("train_losses", self.train_history)
             self.val_history = data.get("val_losses", self.val_history)
@@ -584,7 +585,7 @@ class MainWindow(QMainWindow):
             offset = max(0, len(self.train_history) - len(train_tail))
             self.loss_history.setPlainText("\n".join(
                 f"Эпоха {offset + i + 1:>4}: train {tr:.5f}  |  validation {val_tail[i]:.5f}"
-                for i, tr in enumerate(train_tail) if i < len(val_tail)
+                for i, tr in enumerate(train_tail) if i < len(val_tail) and math.isfinite(float(val_tail[i]))
             ))
             self._refresh_checkpoint_state()
 
