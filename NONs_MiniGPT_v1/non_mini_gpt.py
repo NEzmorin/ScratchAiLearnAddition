@@ -130,23 +130,87 @@ class NonMiniGPT(nn.Module):
 
     @torch.no_grad()
     def generate(self, input_ids: torch.Tensor, max_new_tokens: int = 64,
-                 temperature: float = 0.8, top_k: int = 40, eos_id: int = 2) -> torch.Tensor:
+                 temperature: float = 0.8, top_k: int = 40, eos_id: int = 2,
+                 repetition_penalty: float = 1.12, repetition_window: int = 32,
+                 no_repeat_ngram_size: int = 3, top_p: float = 0.92) -> torch.Tensor:
+        """Sample tokens with gentle anti-loop controls.
+
+        Penalties are applied only to generated tokens, never to the user's prompt.
+        Repeated trigrams and a third identical token in a row are blocked, while
+        EOS remains available so the model can finish naturally.
+        """
         if input_ids.ndim != 2 or input_ids.shape[0] != 1 or input_ids.shape[1] < 1:
             raise ValueError("generate expects one non-empty sequence with shape [1, length]")
         was_training = self.training
         self.eval()
         generated = input_ids
         temperature = max(0.05, float(temperature))
+        repetition_penalty = max(1.0, float(repetition_penalty))
+        repetition_window = max(1, int(repetition_window))
+        no_repeat_ngram_size = max(0, int(no_repeat_ngram_size))
+        top_p = min(1.0, max(0.05, float(top_p)))
         try:
             for _ in range(max(0, int(max_new_tokens))):
                 context = generated[:, -self.config.context_size:]
-                logits = self(context)[:, -1, :] / temperature
+                base_logits = self(context)[:, -1, :] / temperature
                 for blocked_id in (self.config.pad_id, 1, 3, 4):
-                    if 0 <= blocked_id < logits.shape[-1] and blocked_id != eos_id:
-                        logits[:, blocked_id] = -torch.inf
+                    if 0 <= blocked_id < base_logits.shape[-1] and blocked_id != eos_id:
+                        base_logits[:, blocked_id] = -torch.inf
+                logits = base_logits.clone()
+
+                # Frequency-aware repetition penalty over a short recent window.
+                # Apply it to generated output only; prompt words remain unrestricted.
+                generated_only = generated[0, input_ids.shape[1]:]
+                if repetition_penalty > 1.0 and generated_only.numel():
+                    recent = generated_only[-repetition_window:]
+                    token_ids, counts = torch.unique(recent, return_counts=True)
+                    for token_id, count in zip(token_ids.tolist(), counts.tolist()):
+                        if token_id == eos_id:
+                            continue
+                        factor = repetition_penalty ** min(int(count), 3)
+                        score = logits[0, token_id]
+                        logits[0, token_id] = score * factor if score < 0 else score / factor
+
+                history = generated[0].tolist()
+                # Stop an immediate one-token loop before it produces a third copy.
+                if len(generated_only) >= 2:
+                    if int(generated_only[-1]) == int(generated_only[-2]):
+                        repeated_id = int(generated_only[-1])
+                        if repeated_id != eos_id:
+                            logits[0, repeated_id] = -torch.inf
+
+                # Block a token only when it would repeat an n-gram already seen.
+                n = no_repeat_ngram_size
+                if n >= 2 and len(history) >= n:
+                    suffix = history[-(n - 1):]
+                    banned = set()
+                    for index in range(len(history) - n + 1):
+                        if history[index:index + n - 1] == suffix:
+                            candidate = history[index + n - 1]
+                            if candidate != eos_id:
+                                banned.add(candidate)
+                    for token_id in banned:
+                        if 0 <= token_id < logits.shape[-1]:
+                            logits[0, token_id] = -torch.inf
+
+                # If constraints accidentally remove every option, fall back to
+                # ordinary sampling scores rather than crashing or emitting NaNs.
+                if not torch.isfinite(logits).any():
+                    logits = base_logits
+
                 k = max(1, min(int(top_k), logits.shape[-1]))
                 values, indices = torch.topk(logits, k=k, dim=-1)
-                next_id = indices.gather(-1, torch.multinomial(torch.softmax(values, dim=-1), 1))
+                if top_p < 1.0:
+                    sorted_values, order = torch.sort(values, descending=True, dim=-1)
+                    sorted_probs = torch.softmax(sorted_values, dim=-1)
+                    cumulative = torch.cumsum(sorted_probs, dim=-1)
+                    remove = cumulative > top_p
+                    remove[..., 1:] = remove[..., :-1].clone()
+                    remove[..., 0] = False
+                    sorted_values = sorted_values.masked_fill(remove, -torch.inf)
+                    values = torch.empty_like(values).scatter(-1, order, sorted_values)
+                probabilities = torch.softmax(values, dim=-1)
+                next_id = indices.gather(-1, torch.multinomial(probabilities, 1))
                 generated = torch.cat((generated, next_id), dim=1)
                 if int(next_id.item()) == eos_id:
                     break
