@@ -439,13 +439,29 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
 def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64,
                    temperature: float = 0.8, top_k: int = 40,
                    repetition_penalty: float = 1.12, repetition_window: int = 32,
-                   no_repeat_ngram_size: int = 3, top_p: float = 0.92):
+                   no_repeat_ngram_size: int = 3, top_p: float = 0.92,
+                   system_prompt: str = ""):
+    """Generate a reply with an optional instruction prefix.
+
+    This compact model has no dedicated system-token channel, so the instruction
+    is placed at the start of the user context. It is trimmed before the actual
+    question if the context window is too small.
+    """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, payload = load_checkpoint(Path(checkpoint), device)
     vocab = payload["vocab"]
     token_to_id = {token: index for index, token in enumerate(vocab)}
-    ids = [token_to_id.get("<user>", 3), *[token_to_id.get(t, 1) for t in tokenize(prompt)],
-           token_to_id.get("<assistant>", 4)]
+    user_id = token_to_id.get("<user>", 3)
+    assistant_id = token_to_id.get("<assistant>", 4)
+    question_ids = [token_to_id.get(t, 1) for t in tokenize(prompt)]
+    instruction_ids = [token_to_id.get(t, 1) for t in tokenize(system_prompt.strip())]
+    # Keep the question intact; use any remaining context for the base instruction.
+    available_instruction = max(0, model.config.context_size - len(question_ids) - 2)
+    if available_instruction and instruction_ids:
+        instruction_ids = instruction_ids[-available_instruction:]
+    else:
+        instruction_ids = []
+    ids = [user_id, *instruction_ids, *question_ids, assistant_id]
     input_ids = torch.tensor([ids[-model.config.context_size:]], dtype=torch.long, device=device)
     prompt_length = input_ids.shape[1]
     output = model.generate(
