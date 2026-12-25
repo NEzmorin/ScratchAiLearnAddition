@@ -71,7 +71,15 @@ jobs:
       - name: Run NON MiniGPT tests
         working-directory: python
         run: python -m unittest -v test_non_mini_gpt
-      - name: Run desktop UI smoke test offscreen
+      - name: Run MiniGPT training engine tests
+        working-directory: python
+        run: python -m unittest -v test_mini_gpt_engine
+      - name: Run Brain Labs Studio UI smoke test offscreen
+        working-directory: python
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest -v test_studio_app
+      - name: Run legacy desktop UI smoke test offscreen
         working-directory: python
         env:
           QT_QPA_PLATFORM: offscreen
