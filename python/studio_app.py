@@ -98,6 +98,59 @@ class TimeRing(QWidget):
         painter.end()
 
 
+class LossChart(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.train_values = []
+        self.validation_values = []
+        self.setMinimumHeight(155)
+
+    def set_series(self, train_values, validation_values):
+        self.train_values = list(train_values)[-300:]
+        self.validation_values = list(validation_values)[-300:]
+        self.update()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor("#10141e"))
+        plot = self.rect().adjusted(48, 12, -14, -28)
+        painter.setPen(QPen(QColor("#303849"), 1))
+        for index in range(5):
+            y = plot.top() + index * plot.height() / 4
+            painter.drawLine(int(plot.left()), int(y), int(plot.right()), int(y))
+        values = [v for v in self.train_values + self.validation_values
+                  if isinstance(v, (int, float)) and math.isfinite(v)]
+        if not values:
+            painter.setPen(QColor("#9aa1b2"))
+            painter.drawText(plot, Qt.AlignmentFlag.AlignCenter, "Loss появится после первой эпохи")
+            painter.end()
+            return
+        low, high = min(values), max(values)
+        if high - low < 1e-8:
+            high = low + 1.0
+
+        def draw(series, color):
+            if len(series) < 2:
+                return
+            painter.setPen(QPen(QColor(color), 2))
+            points = []
+            for index, value in enumerate(series):
+                x = plot.left() + index * plot.width() / max(1, len(series) - 1)
+                y = plot.bottom() - (value - low) * plot.height() / (high - low)
+                points.append((int(x), int(y)))
+            for first, second in zip(points, points[1:]):
+                painter.drawLine(first[0], first[1], second[0], second[1])
+
+        draw(self.train_values, "#8c83ff")
+        draw(self.validation_values, "#e4b969")
+        painter.setPen(QColor("#9aa1b2"))
+        painter.drawText(3, plot.top() + 8, f"{high:.3f}")
+        painter.drawText(3, plot.bottom(), f"{low:.3f}")
+        painter.drawText(plot.left(), self.height() - 6, "TRAIN  — фиолетовый     VALIDATION  — янтарный")
+        painter.end()
+
+
 class TrainWorker(QThread):
     progress = Signal(dict)
     failed = Signal(str)
@@ -155,6 +208,8 @@ class MainWindow(QMainWindow):
         self.train_history = []
         self.val_history = []
         self.last_progress = {}
+        self.loaded_model = None
+        self.loaded_checkpoint_path = None
         self._build()
 
     def _build(self):
@@ -361,9 +416,11 @@ class MainWindow(QMainWindow):
         layout.addLayout(columns)
         self.loss_label = muted("Train Loss: —     Validation Loss: —")
         layout.addWidget(self.loss_label)
+        self.loss_chart = LossChart()
+        layout.addWidget(self.loss_chart)
         self.loss_history = QPlainTextEdit()
         self.loss_history.setReadOnly(True)
-        self.loss_history.setMaximumHeight(110)
+        self.loss_history.setMaximumHeight(78)
         self.loss_history.setPlaceholderText("История обучения появится после первых эпох.")
         layout.addWidget(self.loss_history)
         layout.addStretch(1)
@@ -520,10 +577,13 @@ class MainWindow(QMainWindow):
         if data.get("phase") == "Эпоха завершена":
             self.train_history = data.get("train_losses", self.train_history)
             self.val_history = data.get("val_losses", self.val_history)
+            self.loss_chart.set_series(self.train_history, self.val_history)
+            train_tail = self.train_history[-100:]
+            val_tail = self.val_history[-100:]
+            offset = max(0, len(self.train_history) - len(train_tail))
             self.loss_history.setPlainText("\n".join(
-                f"Эпоха {i + 1:>4}: train {tr:.5f}  |  validation {self.val_history[i]:.5f}"
-                for i, tr in enumerate(self.train_history[-100:])
-                if i < len(self.val_history[-100:])
+                f"Эпоха {offset + i + 1:>4}: train {tr:.5f}  |  validation {val_tail[i]:.5f}"
+                for i, tr in enumerate(train_tail) if i < len(val_tail)
             ))
             self._refresh_checkpoint_state()
 
@@ -571,6 +631,8 @@ class MainWindow(QMainWindow):
             return
         try:
             _model, payload = load_checkpoint(path, torch.device("cpu"))
+            self.loaded_model = _model
+            self.loaded_checkpoint_path = path
             cfg = payload["config"]
             state = payload.get("state", {})
             QMessageBox.information(self, "Контрольная точка",
@@ -587,7 +649,7 @@ class MainWindow(QMainWindow):
             self._inspect_checkpoint(Path(path))
 
     def _generate(self):
-        checkpoint = MODEL_DIR / "BEST.pt"
+        checkpoint = self.loaded_checkpoint_path if self.loaded_checkpoint_path and self.loaded_checkpoint_path.is_file() else MODEL_DIR / "BEST.pt"
         if not checkpoint.is_file():
             checkpoint = MODEL_DIR / "LAST.pt"
         if not checkpoint.is_file():
