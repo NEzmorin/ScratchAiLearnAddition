@@ -87,6 +87,8 @@ class NonMiniGPT(nn.Module):
         self.final_norm = nn.LayerNorm(cfg.embedding_size)
         self.output_bias = nn.Parameter(torch.zeros(cfg.vocab_size))
         self.apply(self._init_weights)
+        with torch.no_grad():
+            self.token_embedding.weight[self.config.pad_id].zero_()
 
     @staticmethod
     def _init_weights(module: nn.Module) -> None:
