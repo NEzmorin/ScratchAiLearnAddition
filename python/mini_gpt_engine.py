@@ -229,6 +229,10 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.01)
     if resume and payload.get("optimizer"):
         optimizer.load_state_dict(payload["optimizer"])
+        # The optimizer moments are restored, but the learning-rate field remains
+        # an explicit control in the UI and can be changed for the resumed run.
+        for group in optimizer.param_groups:
+            group["lr"] = learning_rate
     use_amp = bool(settings.get("mixed_precision", True)) and device.type == "cuda"
     amp_dtype = torch.float16
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp and amp_dtype == torch.float16)
@@ -246,6 +250,11 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     val_loader = DataLoader(val_stream, batch_size=batch_size, num_workers=0,
                             pin_memory=device.type == "cuda")
     total_budget = minutes * 60.0
+    preparation_seconds = time.monotonic() - started
+    training_started = time.monotonic()
+    emit({"phase": "Подготовка завершена", "preparation_seconds": preparation_seconds,
+          "device": str(device), "parameters": model.parameter_count(),
+          "vocab_size": len(vocab)})
     stop_reason = "completed"
     best_val = float(state.get("best_val_loss", math.inf))
     total_examples = int(state.get("examples_seen", 0))
@@ -263,7 +272,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         epoch_examples = 0
         last_report = time.monotonic()
         for inputs, targets, weights in train_loader:
-            elapsed = float(state.get("elapsed_before", 0.0)) + time.monotonic() - started
+            elapsed = float(state.get("elapsed_before", 0.0)) + time.monotonic() - training_started
             if stop_event.is_set():
                 stop_reason = "stopped"
                 break
@@ -294,7 +303,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             total_examples += count
             now = time.monotonic()
             if now - last_report >= 0.5:
-                elapsed = float(state.get("elapsed_before", 0.0)) + now - started
+                elapsed = float(state.get("elapsed_before", 0.0)) + now - training_started
                 emit({"phase": "Обучение", "epoch": epoch + 1, "epochs": epochs,
                       "examples_seen": total_examples, "epoch_examples": epoch_examples,
                       "speed": total_examples / max(elapsed, 1e-6),
@@ -313,7 +322,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             if not val_batches:
                 val_loss = train_loss
             val_history.append(val_loss)
-            elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - started
+            elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - training_started
             state = {"epoch": epoch + 1, "examples_seen": total_examples,
                      "best_val_loss": best_val, "train_losses": train_history,
                      "val_losses": val_history, "elapsed_total": elapsed_total,
@@ -336,16 +345,17 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         if max_examples and total_examples >= max_examples:
             stop_reason = "example_limit"
             break
-        if float(state.get("elapsed_before", 0.0)) + time.monotonic() - started >= total_budget:
+        if float(state.get("elapsed_before", 0.0)) + time.monotonic() - training_started >= total_budget:
             stop_reason = "time_limit"
             break
 
     # Always persist LAST, including a deliberate stop between epochs.
-    elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - started
+    elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - training_started
     state.update({"examples_seen": total_examples, "elapsed_total": elapsed_total})
     _atomic_torch_save(_make_payload(model, optimizer, model.config_dict(), vocab, state, fingerprint), last_path)
     return {"status": stop_reason, "device": str(device), "examples_seen": total_examples,
-            "elapsed": elapsed_total, "best_val_loss": best_val, "last_checkpoint": str(last_path),
+            "elapsed": elapsed_total, "preparation_seconds": preparation_seconds,
+            "best_val_loss": best_val, "last_checkpoint": str(last_path),
             "best_checkpoint": str(best_path) if best_path.exists() else None,
             "train_losses": train_history, "val_losses": val_history,
             "parameters": model.parameter_count(), "vocab_size": len(vocab)}
