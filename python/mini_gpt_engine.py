@@ -47,30 +47,39 @@ def _record_tokens(record: dict) -> list[str]:
 
 def _build_vocab(paths: list[Path], vocab_limit: int, progress: Progress | None = None):
     counts: Counter[str] = Counter()
+    all_counts: Counter[str] = Counter()
     total = 0
     validation_records = 0
     for path in paths:
         for record in iter_records(path):
             total += 1
+            record_count = Counter(_record_tokens(record))
+            all_counts.update(record_count)
             if validation_record(record):
                 validation_records += 1
-                continue
-            counts.update(_record_tokens(record))
+            else:
+                counts.update(record_count)
         if progress:
             progress({"phase": "Подготовка датасета", "records_scanned": total, "file": path.name})
-    # Reserve structural IDs exactly as in Brain Lab's existing tokenizer.
+    # Tiny corpora can hash entirely into validation. In that case train on all
+    # records and explicitly disable validation rather than failing mysteriously.
+    fallback_all_train = total > 0 and validation_records == total
+    if fallback_all_train:
+        counts = all_counts
+        validation_records = 0
     tokens = list(SPECIAL)
     tokens.extend(token for token, _ in counts.most_common(max(0, vocab_limit - len(tokens)))
                   if token not in SPECIAL)
     if len(tokens) < len(SPECIAL) + 1:
-        raise ValueError("В обучающей части датасета слишком мало уникальных токенов.")
+        raise ValueError("В датасете слишком мало уникальных токенов для обучения.")
     return tokens, {"records": total, "validation_records": validation_records,
-                    "train_records": total - validation_records, "vocab_size": len(tokens)}
+                    "train_records": total - validation_records, "vocab_size": len(tokens),
+                    "fallback_all_train": fallback_all_train}
 
 
 class _TokenExampleStream(IterableDataset):
     def __init__(self, paths: list[Path], token_to_id: dict[str, int], context: int,
-                 validation: bool, max_examples: int = 0, seed: int = 0):
+                 validation: bool | None, max_examples: int = 0, seed: int = 0):
         super().__init__()
         self.paths = paths
         self.token_to_id = token_to_id
@@ -87,7 +96,7 @@ class _TokenExampleStream(IterableDataset):
             random.Random(self.seed).shuffle(paths)
         for path in paths:
             for record in iter_records(path):
-                if validation_record(record) != self.validation:
+                if self.validation is not None and validation_record(record) != self.validation:
                     continue
                 tokens = _record_tokens(record)
                 assistant_pos = len(tokens) - 1 - tokens[::-1].index("<assistant>") + 1
@@ -224,8 +233,13 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp and amp_dtype == torch.float16)
     if resume:
         state["elapsed_before"] = float(state.get("elapsed_total", 0.0))
+    train_validation_filter = None if corpus_stats.get("fallback_all_train") else False
+    if resume:
+        # The vocabulary and fallback policy are persisted so a resumed run uses
+        # the same split even if the corpus is very small.
+        train_validation_filter = None if state.get("fallback_all_train", False) else False
     train_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
-                                       config.context_size, False, max_examples)
+                                       config.context_size, train_validation_filter, max_examples)
     val_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
                                      config.context_size, True, 8192)
     train_loader = DataLoader(train_stream, batch_size=batch_size, num_workers=0,
@@ -241,6 +255,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     model.train()
 
     for epoch in range(int(state.get("epoch", 0)), epochs):
+        train_stream.seed = epoch
         if stop_event.is_set():
             stop_reason = "stopped"
             break
@@ -302,7 +317,8 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - started
             state = {"epoch": epoch + 1, "examples_seen": total_examples,
                      "best_val_loss": best_val, "train_losses": train_history,
-                     "val_losses": val_history, "elapsed_total": elapsed_total}
+                     "val_losses": val_history, "elapsed_total": elapsed_total,
+                     "fallback_all_train": train_validation_filter is None}
             payload = _make_payload(model, optimizer, config.config_dict(), vocab, state, fingerprint)
             _atomic_torch_save(payload, last_path)
             if math.isfinite(val_loss) and val_loss < best_val:
