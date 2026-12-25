@@ -706,6 +706,11 @@ class MainWindow(QMainWindow):
 
     def _on_progress(self, data: dict):
         self.last_progress = data
+        if data.get("context_migrated_from"):
+            self._log(
+                f"Контекст контрольной точки расширен: {data['context_migrated_from']} → {self.context_spin.value()} токенов. "
+                "Позиционные эмбеддинги интерполированы; состояние оптимизатора сброшено."
+            )
         if data.get("phase") == "Подготовка датасета":
             self.time_status.setText(f"Подготовка: {data.get('records_scanned', 0):,} записей")
             return
