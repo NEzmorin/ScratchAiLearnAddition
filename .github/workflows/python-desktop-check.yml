@@ -73,7 +73,7 @@ jobs:
       - name: Run NON MiniGPT tests
         working-directory: python
         run: python -m unittest -v test_non_mini_gpt
-      # Covers checkpoint selection and fine-tuning across changed datasets.
+      # Covers checkpoint selection, changed-corpus fine-tuning, and reserved-token vocabulary limits.
       - name: Run MiniGPT training engine tests
         working-directory: python
         run: python -m unittest -v test_mini_gpt_engine
