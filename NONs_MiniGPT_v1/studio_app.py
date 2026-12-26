@@ -715,6 +715,7 @@ class MainWindow(QMainWindow):
         self.time_status.setText(f"Подготовка датасета  •  0:00 / {self._clock(self.budget)}")
         self.start_button.setEnabled(False)
         self.resume_button.setEnabled(False)
+        self.resume_best_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         training_settings = self._settings()
         if resume:
@@ -786,6 +787,7 @@ class MainWindow(QMainWindow):
     def _finish_controls(self):
         self.start_button.setEnabled(True)
         self.resume_button.setEnabled((MODEL_DIR / "LAST.pt").is_file())
+        self.resume_best_button.setEnabled((MODEL_DIR / "BEST.pt").is_file())
         self.stop_button.setEnabled(False)
 
     def _on_training_failed(self, message: str):
@@ -815,7 +817,9 @@ class MainWindow(QMainWindow):
         best = best_path.exists()
         self.load_last_btn.setEnabled(last)
         self.load_best_btn.setEnabled(best)
-        self.resume_button.setEnabled(last and not (self.worker and self.worker.isRunning()))
+        idle = not (self.worker and self.worker.isRunning())
+        self.resume_button.setEnabled(last and idle)
+        self.resume_best_button.setEnabled(best and idle)
         self.checkpoint_info.setText(
             f"BEST: {'есть' if best else 'нет'}  •  LAST: {'есть' if last else 'нет'}\n"
             f"Папка моделей: {MODEL_DIR}\n"
