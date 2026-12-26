@@ -163,8 +163,10 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
         validation_records = 0
 
     vocab = list(SPECIAL)
-    vocab.extend(token for token, _ in train_counts.most_common(max(0, vocab_limit - len(SPECIAL)))
-                 if token not in SPECIAL)
+    ordinary_counts = [(token, count) for token, count in train_counts.items()
+                       if token not in SPECIAL]
+    ordinary_counts.sort(key=lambda item: (-item[1], item[0]))
+    vocab.extend(token for token, _ in ordinary_counts[:max(0, vocab_limit - len(SPECIAL))])
     if len(vocab) < len(SPECIAL) + 1:
         raise ValueError("В датасете слишком мало уникальных токенов для обучения.")
 
