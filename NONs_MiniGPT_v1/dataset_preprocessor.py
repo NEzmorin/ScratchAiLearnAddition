@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable
 
-from brain_engine import SPECIAL, iter_records, normalize_record, record_tokens, validation_record
+from brain_engine import SPECIAL, detokenize, iter_records, normalize_record, record_tokens, tokenize, validation_record
 
 Progress = Callable[[dict], None] | None
 DEDUP_FINGERPRINT_LIMIT = 1_000_000
@@ -58,8 +58,38 @@ def _quantile(histogram: Counter[int], fraction: float) -> int:
     return max(histogram)
 
 
+def apply_length_policy(record: dict, context_size: int, mode: str):
+    """Yield records according to the selected long-record policy."""
+    if mode not in {"keep", "split", "drop"}:
+        raise ValueError("Неизвестный режим обработки длинных записей.")
+    tokens = record_tokens(record)
+    if len(tokens) <= context_size or mode == "keep":
+        yield record
+        return
+    if mode == "drop":
+        return
+    if record.get("type") == "text":
+        body = tokenize(record.get("text", ""))
+        capacity = max(1, context_size - 2)
+        for start in range(0, len(body), capacity):
+            chunk = body[start:start + capacity]
+            if chunk:
+                yield {**record, "text": detokenize(chunk)}
+        return
+    question = tokenize(record.get("user", ""))
+    answer = tokenize(record.get("assistant", ""))
+    capacity = context_size - len(question) - 3
+    if capacity < 1:
+        return
+    for start in range(0, len(answer), capacity):
+        chunk = answer[start:start + capacity]
+        if chunk:
+            yield {**record, "assistant": detokenize(chunk)}
+
+
 def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
-                    context_size: int = 128, progress: Progress = None):
+                    context_size: int = 128, progress: Progress = None,
+                    length_mode: str = "keep"):
     """Scan, audit and build a train-only vocabulary in one pass."""
     if context_size < 2:
         raise ValueError("context_size должен быть не меньше 2.")
@@ -87,35 +117,37 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
         empty_lines += empty
         malformed_lines += malformed
         invalid_lines += invalid
-        for record in iter_records(path):
+        for source_record in iter_records(path):
             total_records += 1
-            fingerprint = record_fingerprint(record)
-            if len(seen) < DEDUP_FINGERPRINT_LIMIT:
-                if fingerprint in seen:
-                    duplicates += 1
-                    continue
-                seen.add(fingerprint)
-            else:
-                dedup_capped = True
-            unique_records += 1
-
-            tokens = record_tokens(record)
-            length = len(tokens)
-            lengths[length] += 1
-            total_tokens += length
-            types[record.get("type", "unknown")] += 1
-            if length > context_size:
+            source_length = len(record_tokens(source_record))
+            if source_length > context_size:
                 over_context += 1
-                if record.get("type") == "text":
+                if source_record.get("type") == "text":
                     long_text += 1
                 else:
                     long_qa += 1
-
-            all_counts.update(tokens)
-            if validation_record(record):
-                validation_records += 1
-            else:
-                train_counts.update(tokens)
+            if source_length > context_size and length_mode == "drop":
+                continue
+            for record in apply_length_policy(source_record, context_size, length_mode):
+                fingerprint = record_fingerprint(record)
+                if len(seen) < DEDUP_FINGERPRINT_LIMIT:
+                    if fingerprint in seen:
+                        duplicates += 1
+                        continue
+                    seen.add(fingerprint)
+                else:
+                    dedup_capped = True
+                unique_records += 1
+                tokens = record_tokens(record)
+                length = len(tokens)
+                lengths[length] += 1
+                total_tokens += length
+                types[record.get("type", "unknown")] += 1
+                all_counts.update(tokens)
+                if validation_record(record):
+                    validation_records += 1
+                else:
+                    train_counts.update(tokens)
 
         if progress:
             progress({"phase": "Проверка датасета", "file": path.name,
@@ -169,9 +201,15 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
         "context_size": context_size,
         "notes": [],
     }
+    report["length_mode"] = length_mode
     if over_context:
+        descriptions = {
+            "keep": "исходные записи сохранены; длинные тексты подаются скользящими окнами",
+            "split": "длинные записи разделены на фрагменты; вопрос в Q&A сохраняется целиком",
+            "drop": "длинные записи исключены целиком",
+        }
         report["notes"].append(
-            f"{over_context} записей длиннее окна {context_size}; текстовые записи обучаются скользящим контекстом, пары Q&A не разрезаются."
+            f"{over_context} исходных записей длиннее окна {context_size}; режим: {descriptions[length_mode]}."
         )
     if long_qa:
         report["notes"].append(
@@ -193,7 +231,7 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
 
 
 def inspect_dataset(paths: list[Path], vocab_limit: int = 12000,
-                    context_size: int = 128) -> dict:
+                    context_size: int = 128, length_mode: str = "keep") -> dict:
     """Return the same audit report used by the trainer, without retaining its vocabulary."""
-    _vocab, report = prepare_dataset(paths, vocab_limit, context_size)
+    _vocab, report = prepare_dataset(paths, vocab_limit, context_size, length_mode=length_mode)
     return report
