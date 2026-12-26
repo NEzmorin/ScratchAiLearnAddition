@@ -458,12 +458,15 @@ class MainWindow(QMainWindow):
         s.addWidget(self.start_button)
         action_row = QHBoxLayout()
         self.resume_button = QPushButton("Продолжить с LAST")
-        self.resume_button.clicked.connect(lambda: self._start_training(True))
+        self.resume_button.clicked.connect(lambda: self._start_training(True, MODEL_DIR / "LAST.pt"))
+        self.resume_best_button = QPushButton("Дообучить с BEST")
+        self.resume_best_button.clicked.connect(lambda: self._start_training(True, MODEL_DIR / "BEST.pt"))
         self.stop_button = QPushButton("Остановить")
         self.stop_button.setObjectName("danger")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._stop_training)
         action_row.addWidget(self.resume_button)
+        action_row.addWidget(self.resume_best_button)
         action_row.addWidget(self.stop_button)
         s.addLayout(action_row)
         self.progress_bar = QProgressBar()
@@ -661,7 +664,7 @@ class MainWindow(QMainWindow):
             "ff_size": self.ff_spin.value(),
         }
 
-    def _start_training(self, resume: bool):
+    def _start_training(self, resume: bool, checkpoint_path: Path | None = None):
         if self.worker and self.worker.isRunning():
             return
         path = self.dataset_edit.text().strip()
@@ -713,12 +716,18 @@ class MainWindow(QMainWindow):
         self.start_button.setEnabled(False)
         self.resume_button.setEnabled(False)
         self.stop_button.setEnabled(True)
-        self.worker = TrainWorker(path, self._settings(), resume)
+        training_settings = self._settings()
+        if resume:
+            training_settings["checkpoint_path"] = str(checkpoint_path or (MODEL_DIR / "LAST.pt"))
+        self.worker = TrainWorker(path, training_settings, resume)
         self.worker.progress.connect(self._on_progress)
         self.worker.failed.connect(self._on_training_failed)
         self.worker.finished_result.connect(self._on_training_finished)
         self.worker.start()
-        self._log("Запущено продолжение обучения с LAST." if resume else "Запущено новое обучение NON'S MiniGPT.")
+        self._log(
+            f"Запущено дообучение с {Path(training_settings['checkpoint_path']).name}."
+            if resume else "Запущено новое обучение NON'S MiniGPT."
+        )
         self.tabs.setCurrentIndex(2)
 
     def _stop_training(self):
