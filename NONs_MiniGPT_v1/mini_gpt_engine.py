@@ -299,7 +299,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             emit({"phase": "Дообучение на новом датасете",
                   "checkpoint": checkpoint_path.name,
                   "vocab_size": len(vocab),
-                  "unknown_tokens": new_corpus_stats.get("unknown_tokens", 0)})
+                  "new_dataset_records": new_corpus_stats.get("records", 0)})
         if old_context != context:
             # Preserve learned weights; optimizer moments reset because the
             # positional embedding shape changed.
