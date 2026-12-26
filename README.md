@@ -98,3 +98,41 @@ The browser trainer offers Transformer Brain v3 (one causal attention head and o
 ## Python desktop application
 
 The `python/` directory now contains the standalone PySide6 + PyTorch Brain Lab desktop app. Start it with `python/run_windows.bat` after following the complete Windows setup in [python/README.md](python/README.md). The console-style UI includes Brain v1–v5 import/export, MLP and Transformer architectures, streaming corpus import, manual/auto/smart training, CUDA/CPU selection, checkpoints, chat, preference memory, text analysis and Eval. The old HTML app is still present as a compatibility/reference UI; the desktop app does not require it or a local web server. PyTorch must be installed separately using the official selector so the desired CUDA build is not replaced by a generic pip dependency.
+
+## Native Python Brain Labs Studio
+
+The repository includes a native Windows desktop application for NON'S MiniGPT v1.0.
+It uses Python, PySide6 and PyTorch; it does not use HTML or a browser UI.
+
+### Start in VS Code (Windows)
+
+1. Open the repository folder in VS Code.
+2. Open a terminal in the `python` directory.
+3. Create and activate a virtual environment:
+   `py -3.11 -m venv .venv`
+   `\.venv\Scripts\Activate.ps1`
+4. Install the desktop dependencies:
+   `python -m pip install --upgrade pip`
+   `python -m pip install -r requirements.txt`
+5. Install the PyTorch build suitable for your CUDA driver from the official PyTorch installation selector. Then verify CUDA:
+   `python -c "import torch; print(torch.__version__); print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"`
+6. Run the local CUDA/FP16 smoke test:
+   `python check_cuda.py`
+   If CUDA is unavailable, the script reports it and exits with code 2; CPU mode in Brain Labs remains available.
+7. Launch Brain Labs:
+   `python main.py`
+
+The app stores MiniGPT checkpoints under `%LOCALAPPDATA%\NONsBrainLabs\models`.
+`LAST.pt` is the latest resumable checkpoint; `BEST.pt` is updated only when validation loss improves.
+The legacy Brain JSON/autosave files are not overwritten by MiniGPT training.
+
+### NON'S MiniGPT v1.0
+
+- Causal multi-head Transformer decoder with tied token embedding/output weights.
+- Initial configuration: 32-dimensional embeddings, 4 heads, 2 decoder blocks, context 64, vocabulary up to 12,000.
+- Streaming dataset input for JSONL, NDJSON, JSON, CSV, TSV and TXT.
+- CUDA mixed precision is optional; CPU mode remains available.
+- Training reports preparation separately from training, tracks train/validation loss, and saves atomic checkpoints.
+- The time ring represents elapsed time against the configured time budget; it is not the fraction of the dataset processed.
+
+This is an experimental compact language model. GPU speed and response quality must be measured locally on the target machine; passing CI tests does not establish a performance or quality win over the previous model.

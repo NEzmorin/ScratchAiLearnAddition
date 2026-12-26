@@ -4,12 +4,14 @@ on:
   push:
     paths:
       - "python/**"
+      - "NONs_MiniGPT_v1/**"
       - "Models/BrainLabsAi.html"
       - ".github/workflows/python-desktop-check.yml"
       - "README.md"
   pull_request:
     paths:
       - "python/**"
+      - "NONs_MiniGPT_v1/**"
       - ".github/workflows/python-desktop-check.yml"
       - "README.md"
 
@@ -64,12 +66,56 @@ jobs:
           PY
           for file in /tmp/brainlab-inline-*.mjs; do node --check "$file"; done
       - name: Compile Python sources
-        run: python -m compileall -q python
+        run: python -m compileall -q python NONs_MiniGPT_v1
       - name: Run engine smoke tests
         working-directory: python
         run: python -m unittest -v test_engine
-      - name: Run desktop UI smoke test offscreen
+      - name: Run NON MiniGPT tests
+        working-directory: python
+        run: python -m unittest -v test_non_mini_gpt
+      - name: Run MiniGPT training engine tests
+        working-directory: python
+        run: python -m unittest -v test_mini_gpt_engine
+      - name: Run NON'S MiniGPT v1.2 dataset preprocessing tests
+        working-directory: NONs_MiniGPT_v1
+        run: python -m unittest -v test_dataset_preprocessor
+
+      - name: Run Brain Labs Studio UI smoke test offscreen
+        working-directory: python
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest -v test_studio_app
+      - name: Run legacy desktop UI smoke test offscreen
         working-directory: python
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m unittest -v test_gui_smoke
+
+  windows-desktop-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU PyTorch and desktop dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r python/requirements.txt
+      - name: Compile Python sources
+        run: python -m compileall -q python NONs_MiniGPT_v1
+      - name: Run MiniGPT and engine tests
+        working-directory: python
+        run: |
+          python -m unittest -v test_engine
+          python -m unittest -v test_non_mini_gpt
+          python -m unittest -v test_mini_gpt_engine
+      - name: Run native desktop smoke tests
+        working-directory: python
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m unittest -v test_studio_app
+          python -m unittest -v test_gui_smoke

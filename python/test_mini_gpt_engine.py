@@ -1,0 +1,92 @@
+import json
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+import torch
+
+from brain_engine import validation_record
+from mini_gpt_engine import _build_vocab, _dataset_fingerprint, load_checkpoint, train_minigpt
+
+
+class MiniGPTEngineTests(unittest.TestCase):
+    def _dataset(self, root: Path, count: int = 24) -> Path:
+        path = root / "tiny.jsonl"
+        with path.open("w", encoding="utf-8") as stream:
+            for index in range(count):
+                stream.write(json.dumps({
+                    "type": "qa",
+                    "user": f"вопрос номер {index}",
+                    "assistant": f"ответ номер {index} готов",
+                    "relevance": 1,
+                }, ensure_ascii=False) + "\n")
+        return path
+
+    def test_vocab_has_reserved_tokens_and_small_split_fallback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = self._dataset(Path(temp), 1)
+            vocab, stats = _build_vocab([path], 128)
+            self.assertEqual(vocab[:5], ["<pad>", "<unk>", "<eos>", "<user>", "<assistant>"])
+            self.assertGreaterEqual(len(vocab), 6)
+            if validation_record({"type": "qa", "user": "вопрос номер 0",
+                                   "assistant": "ответ номер 0 готов", "weight": 1.0}):
+                self.assertTrue(stats["fallback_all_train"])
+
+    def test_dataset_fingerprint_changes_with_content(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = self._dataset(Path(temp), 2)
+            before = _dataset_fingerprint([path], 64, 12000)
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write('{"type":"text","text":"дополнительная запись"}\n')
+            after = _dataset_fingerprint([path], 64, 12000)
+            self.assertNotEqual(before, after)
+
+    def test_training_exception_writes_finite_emergency_last(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dataset = self._dataset(root, 24)
+            output = root / "models"
+            with patch("mini_gpt_engine.NonMiniGPT.forward_last",
+                       side_effect=RuntimeError("simulated batch failure")):
+                with self.assertRaisesRegex(RuntimeError, "simulated batch failure"):
+                    train_minigpt(
+                        dataset, output,
+                        {"context_size": 8, "vocab_size": 128, "batch_size": 4,
+                         "minutes": 1, "epochs": 1, "max_examples": 8,
+                         "learning_rate": 0.001, "device": "cpu", "mixed_precision": False},
+                        stop_event=threading.Event(), emit=lambda _event: None,
+                    )
+            self.assertTrue((output / "LAST.pt").is_file())
+            model, payload = load_checkpoint(output / "LAST.pt", torch.device("cpu"))
+            self.assertGreater(model.parameter_count(), 0)
+            self.assertEqual(payload["state"]["epoch"], 0)
+
+    def test_cpu_training_writes_loadable_atomic_checkpoints(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dataset = self._dataset(root, 30)
+            output = root / "models"
+            output.mkdir()
+            (output / "BEST.pt").write_bytes(b"old-best-checkpoint")
+            (output / "LAST.pt").write_bytes(b"old-last-checkpoint")
+            result = train_minigpt(
+                dataset, output,
+                {"context_size": 8, "vocab_size": 128, "batch_size": 4,
+                 "minutes": 1, "epochs": 1, "max_examples": 12,
+                 "learning_rate": 0.001, "device": "cpu", "mixed_precision": False},
+                stop_event=threading.Event(), emit=lambda _event: None,
+            )
+            self.assertTrue((output / "LAST.pt").is_file())
+            self.assertTrue(list(output.glob("BEST.previous.*.pt")))
+            self.assertTrue(list(output.glob("LAST.previous.*.pt")))
+            self.assertIn(result["status"], {"completed", "example_limit", "time_limit"})
+            model, payload = load_checkpoint(output / "LAST.pt", torch.device("cpu"))
+            self.assertGreater(model.parameter_count(), 0)
+            self.assertEqual(payload["format"], "NON'S MiniGPT")
+            self.assertTrue(torch.isfinite(next(model.parameters())).all().item())
+
+
+if __name__ == "__main__":
+    unittest.main()

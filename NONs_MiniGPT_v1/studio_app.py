@@ -1,0 +1,905 @@
+#!/usr/bin/env python3
+"""Native PySide6 desktop studio for NON'S MiniGPT / Brain Labs."""
+from __future__ import annotations
+
+import math
+import os
+import sys
+import time
+import threading
+from pathlib import Path
+
+import torch
+from PySide6.QtCore import Qt, QThread, Signal, QTimer, QRectF, QSettings
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QProgressBar, QGroupBox,
+)
+
+from mini_gpt_engine import train_minigpt, load_checkpoint, generate_reply
+from brain_engine import collect_dataset_paths
+from dataset_preprocessor import inspect_dataset
+
+APP_DIR = Path(os.getenv("LOCALAPPDATA", Path.home())) / "NONsBrainLabs"
+MODEL_DIR = APP_DIR / "models"
+APP_DIR.mkdir(parents=True, exist_ok=True)
+MODEL_DIR.mkdir(parents=True, exist_ok=True)
+
+STYLE = """
+QWidget { background:#0b0d13; color:#e7e9f1; font-family:'Segoe UI'; font-size:10pt; }
+QMainWindow { background:#0b0d13; }
+QTabWidget::pane { border:1px solid #303443; border-radius:10px; background:#10141e; }
+QTabBar::tab { background:#111620; color:#969cad; padding:11px 20px; margin-right:4px; border-radius:8px; }
+QTabBar::tab:selected { background:#292d3b; color:#ffffff; }
+QFrame#card, QGroupBox { background:#151923; border:1px solid #343a49; border-radius:12px; }
+QGroupBox { margin-top:12px; padding:14px; font-weight:600; }
+QGroupBox::title { subcontrol-origin:margin; left:12px; padding:0 5px; }
+QLabel#muted { color:#9aa1b2; }
+QLabel#heading { font-size:22pt; font-weight:700; color:#ffffff; }
+QLineEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+ background:#202534; color:#f1f2f7; border:1px solid #3a4050; border-radius:7px; padding:8px;
+}
+QComboBox QAbstractItemView { background:#202534; color:#ffffff; selection-background-color:#5149b5; }
+QPushButton { background:#252b3a; color:#f2f3f8; border:1px solid #3b4252; border-radius:8px; padding:9px 14px; }
+QPushButton:hover { background:#30384a; }
+QPushButton:disabled { color:#687083; background:#191e29; }
+QPushButton#primary { background:#6559e8; border:1px solid #766cf0; font-weight:700; }
+QPushButton#primary:hover { background:#756af2; }
+QPushButton#danger { background:#572c36; border:1px solid #80404d; }
+QProgressBar { background:#242a38; border:0; border-radius:5px; height:8px; text-align:center; }
+QProgressBar::chunk { background:#756af2; border-radius:5px; }
+QCheckBox { spacing:8px; }
+QCheckBox::indicator { width:17px; height:17px; }
+QCheckBox::indicator:checked { background:#6559e8; border:1px solid #8a82ff; border-radius:5px; }
+QCheckBox::indicator:unchecked { background:#202534; border:1px solid #555d70; border-radius:5px; }
+"""
+
+
+def muted(text: str) -> QLabel:
+    widget = QLabel(text)
+    widget.setObjectName("muted")
+    widget.setWordWrap(True)
+    return widget
+
+
+def card(title: str = "") -> tuple[QFrame, QVBoxLayout]:
+    frame = QFrame()
+    frame.setObjectName("card")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(16, 15, 16, 16)
+    layout.setSpacing(12)
+    if title:
+        heading = QLabel(title)
+        heading.setStyleSheet("font-size:12pt;font-weight:700;color:#ffffff;")
+        layout.addWidget(heading)
+    return frame, layout
+
+
+class TimeRing(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.percent = 0.0
+        self.setFixedSize(104, 104)
+
+    def set_percent(self, value: float):
+        self.percent = max(0.0, min(100.0, value))
+        self.update()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(9, 9, 86, 86)
+        painter.setPen(QPen(QColor("#424958"), 9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawArc(rect, 90 * 16, -360 * 16)
+        if self.percent > 0:
+            painter.setPen(QPen(QColor("#756af2"), 9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(rect, 90 * 16, int(-360 * 16 * self.percent / 100))
+        painter.end()
+
+
+class LossChart(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.train_values = []
+        self.validation_values = []
+        self.setMinimumHeight(155)
+
+    def set_series(self, train_values, validation_values):
+        self.train_values = [float(v) for v in train_values if isinstance(v, (int, float)) and math.isfinite(v)][-300:]
+        self.validation_values = [float(v) for v in validation_values if isinstance(v, (int, float)) and math.isfinite(v)][-300:]
+        self.update()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor("#10141e"))
+        plot = self.rect().adjusted(48, 12, -14, -28)
+        painter.setPen(QPen(QColor("#303849"), 1))
+        for index in range(5):
+            y = plot.top() + index * plot.height() / 4
+            painter.drawLine(int(plot.left()), int(y), int(plot.right()), int(y))
+        values = [v for v in self.train_values + self.validation_values
+                  if isinstance(v, (int, float)) and math.isfinite(v)]
+        if not values:
+            painter.setPen(QColor("#9aa1b2"))
+            painter.drawText(plot, Qt.AlignmentFlag.AlignCenter, "Loss появится после первой эпохи")
+            painter.end()
+            return
+        low, high = min(values), max(values)
+        if high - low < 1e-8:
+            high = low + 1.0
+
+        def draw(series, color):
+            if len(series) < 2:
+                return
+            painter.setPen(QPen(QColor(color), 2))
+            points = []
+            for index, value in enumerate(series):
+                x = plot.left() + index * plot.width() / max(1, len(series) - 1)
+                y = plot.bottom() - (value - low) * plot.height() / (high - low)
+                points.append((int(x), int(y)))
+            for first, second in zip(points, points[1:]):
+                painter.drawLine(first[0], first[1], second[0], second[1])
+
+        draw(self.train_values, "#8c83ff")
+        draw(self.validation_values, "#e4b969")
+        painter.setPen(QColor("#9aa1b2"))
+        painter.drawText(3, plot.top() + 8, f"{high:.3f}")
+        painter.drawText(3, plot.bottom(), f"{low:.3f}")
+        painter.drawText(plot.left(), self.height() - 6, "TRAIN  — фиолетовый     VALIDATION  — янтарный")
+        painter.end()
+
+
+class TrainWorker(QThread):
+    progress = Signal(dict)
+    failed = Signal(str)
+    finished_result = Signal(dict)
+
+    def __init__(self, dataset: str, settings: dict, resume: bool = False):
+        super().__init__()
+        self.dataset = dataset
+        self.settings = settings
+        self.resume = resume
+        self.stop_event = threading.Event()
+
+    def stop(self):
+        self.stop_event.set()
+
+    def run(self):
+        try:
+            result = train_minigpt(
+                self.dataset, MODEL_DIR, self.settings, self.stop_event,
+                lambda item: self.progress.emit(item), resume=self.resume,
+            )
+            self.finished_result.emit(result)
+        except Exception as exc:
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
+class DatasetScanWorker(QThread):
+    done = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, dataset: str, context_size: int = 128, length_mode: str = "keep"):
+        super().__init__()
+        self.dataset = dataset
+        self.context_size = context_size
+        self.length_mode = length_mode
+
+    def run(self):
+        try:
+            paths = collect_dataset_paths(Path(self.dataset))
+            report = inspect_dataset(paths, context_size=self.context_size, length_mode=self.length_mode)
+            report["source_path"] = str(Path(self.dataset).resolve())
+            report["file_count"] = len(paths)
+            report["total_bytes"] = sum(path.stat().st_size for path in paths)
+            self.done.emit(report)
+        except Exception as exc:
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
+class GenerateWorker(QThread):
+    done = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, checkpoint: str, prompt: str, system_prompt: str = "",
+                 generation_settings: dict | None = None):
+        super().__init__()
+        self.checkpoint = checkpoint
+        self.prompt = prompt
+        self.system_prompt = system_prompt
+        self.generation_settings = generation_settings or {}
+
+    def run(self):
+        try:
+            answer, _model, _payload = generate_reply(
+                self.checkpoint, self.prompt, system_prompt=self.system_prompt,
+                **self.generation_settings
+            )
+            self.done.emit(answer.strip() or "Модель не сгенерировала текст.")
+        except Exception as exc:
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("NON'S Brain Labs — MiniGPT Studio")
+        self.resize(1240, 850)
+        self.dataset_path = ""
+        self.worker = None
+        self.scan_worker = None
+        self.dataset_report = None
+        self.generator = None
+        self.started_at = None
+        self.elapsed = 0.0
+        self.budget = 40 * 60
+        self.train_history = []
+        self.val_history = []
+        self.last_progress = {}
+        self.loaded_model = None
+        self.loaded_checkpoint_path = None
+        self.settings_store = QSettings("Non's", "MiniGPT-Brain-Labs")
+        self._build()
+
+    def _build(self):
+        root = QWidget()
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(22, 18, 22, 18)
+        outer.setSpacing(14)
+
+        header = QHBoxLayout()
+        brand = QVBoxLayout()
+        name = QLabel("NON'S AI")
+        name.setStyleSheet("font-size:16pt;font-weight:800;color:#ffffff;")
+        brand.addWidget(name)
+        brand.addWidget(muted("MiniGPT Studio  •  локальная ML-студия"))
+        header.addLayout(brand)
+        header.addSpacing(22)
+        self.device_badge = QLabel("Проверка CUDA…")
+        self.device_badge.setStyleSheet("background:#202534;border-radius:8px;padding:7px 12px;color:#c5c9d5;")
+        header.addWidget(self.device_badge)
+        header.addStretch(1)
+        self.model_status = muted("Мозг: не загружен")
+        header.addWidget(self.model_status)
+        outer.addLayout(header)
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._brain_page(), "Мозг")
+        self.tabs.addTab(self._data_page(), "Данные")
+        self.tabs.addTab(self._training_page(), "Обучение")
+        self.tabs.addTab(self._test_page(), "Тест")
+        outer.addWidget(self.tabs, 1)
+        self.setCentralWidget(root)
+
+        self.log_box = QPlainTextEdit()
+        self.log_box.setReadOnly(True)
+        self.log_box.setMaximumHeight(105)
+        self.log_box.setPlaceholderText("Системные сообщения Brain Labs…")
+        outer.addWidget(self.log_box)
+        self._detect_device()
+        self._refresh_checkpoint_state()
+        self._log("Brain Labs готов. Python + PySide6 + PyTorch.")
+
+    def _log(self, message: str):
+        self.log_box.appendPlainText(f"[{time.strftime('%H:%M:%S')}] {message}")
+
+    def _detect_device(self):
+        if torch.cuda.is_available():
+            name = torch.cuda.get_device_name(0)
+            self.device_badge.setText(f"CUDA • {name}")
+            self.device_badge.setStyleSheet("background:#20392e;border-radius:8px;padding:7px 12px;color:#91e0ad;")
+        else:
+            self.device_badge.setText("CUDA недоступна • CPU")
+            self.device_badge.setStyleSheet("background:#3b3021;border-radius:8px;padding:7px 12px;color:#e5c27c;")
+
+    def _brain_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 14, 8, 8)
+        title = QLabel("Мозг модели")
+        title.setObjectName("heading")
+        layout.addWidget(title)
+        layout.addWidget(muted("Управление контрольными точками Non's MiniGPT v1.1. Старые Brain JSON остаются нетронутыми."))
+        info, info_layout = card("Состояние модели")
+        self.checkpoint_info = muted("Контрольные точки ещё не созданы.")
+        info_layout.addWidget(self.checkpoint_info)
+        actions = QHBoxLayout()
+        self.load_best_btn = QPushButton("Загрузить BEST")
+        self.load_best_btn.clicked.connect(lambda: self._inspect_checkpoint(MODEL_DIR / "BEST.pt"))
+        self.load_last_btn = QPushButton("Загрузить LAST")
+        self.load_last_btn.clicked.connect(lambda: self._inspect_checkpoint(MODEL_DIR / "LAST.pt"))
+        self.open_checkpoint_btn = QPushButton("Открыть файл…")
+        self.open_checkpoint_btn.clicked.connect(self._open_checkpoint)
+        actions.addWidget(self.load_best_btn)
+        actions.addWidget(self.load_last_btn)
+        actions.addWidget(self.open_checkpoint_btn)
+        info_layout.addLayout(actions)
+        layout.addWidget(info)
+        layout.addStretch(1)
+        return page
+
+    def _data_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 14, 8, 8)
+        title = QLabel("Данные обучения")
+        title.setObjectName("heading")
+        layout.addWidget(title)
+        layout.addWidget(muted("Поддерживаются JSONL, NDJSON, JSON, CSV, TSV и TXT. После выбора запускается потоковая проверка токенов, длины контекста, неизвестных слов, повторов и повреждённых строк."))
+        box, box_layout = card("Набор данных")
+        row = QHBoxLayout()
+        self.dataset_edit = QLineEdit()
+        self.dataset_edit.setPlaceholderText("Выбери файл или папку с датасетом…")
+        browse_file = QPushButton("Файл…")
+        browse_file.clicked.connect(self._browse_dataset_file)
+        browse_dir = QPushButton("Папка…")
+        browse_dir.clicked.connect(self._browse_dataset_dir)
+        row.addWidget(self.dataset_edit, 1)
+        row.addWidget(browse_file)
+        row.addWidget(browse_dir)
+        box_layout.addLayout(row)
+        self.length_mode_combo = QComboBox()
+        self.length_mode_combo.addItem("Не трогать датасет", "keep")
+        self.length_mode_combo.addItem("Школа · разрезать длинные записи", "split")
+        self.length_mode_combo.addItem("Колледж · удалять длинные записи", "drop")
+        saved_mode = self.settings_store.value("training/length_mode", "keep")
+        mode_index = self.length_mode_combo.findData(saved_mode)
+        self.length_mode_combo.setCurrentIndex(max(0, mode_index))
+        self.length_mode_combo.currentIndexChanged.connect(self._length_mode_changed)
+        box_layout.addWidget(QLabel("Способ обработки длинных записей"))
+        box_layout.addWidget(self.length_mode_combo)
+        box_layout.addWidget(muted(
+            "Не трогать — исходные записи остаются целыми, длинные тексты обучаются скользящими окнами. "
+            "Школа — длинный текст делится на фрагменты, в Q&A вопрос сохраняется. "
+            "Колледж — записи длиннее контекста исключаются целиком."
+        ))
+        self.dataset_summary = muted("Датасет не выбран.")
+        box_layout.addWidget(self.dataset_summary)
+        self.scan_button = QPushButton("Проверить датасет")
+        self.scan_button.clicked.connect(self._scan_dataset)
+        box_layout.addWidget(self.scan_button, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(box)
+        layout.addStretch(1)
+        return page
+
+    def _training_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 14, 8, 8)
+        heading = QLabel("Обучение модели")
+        heading.setObjectName("heading")
+        layout.addWidget(heading)
+        layout.addWidget(muted("Настройка и запуск Non's MiniGPT v1.1"))
+        columns = QGridLayout()
+        columns.setHorizontalSpacing(14)
+        columns.setVerticalSpacing(10)
+
+        params, p = card("Параметры обучения")
+        form = QFormLayout()
+        self.model_combo = QComboBox()
+        self.model_combo.addItem("Non's MiniGPT v1.1 · Causal Transformer", "non-mini-gpt-v1")
+        self.model_combo.setEnabled(False)
+        form.addRow("Модель", self.model_combo)
+        self.dataset_label = QLabel("Датасет не выбран  •  Загрузить или выбрать…")
+        self.dataset_label.setObjectName("muted")
+        form.addRow("Набор данных", self.dataset_label)
+        self.lr_spin = QDoubleSpinBox()
+        self.lr_spin.setDecimals(6)
+        self.lr_spin.setRange(0.000001, 0.1)
+        self.lr_spin.setSingleStep(0.0001)
+        self.lr_spin.setValue(0.002)
+        form.addRow("Скорость обучения", self.lr_spin)
+        self.minutes_spin = QSpinBox()
+        self.minutes_spin.setRange(1, 1440)
+        self.minutes_spin.setValue(40)
+        form.addRow("Лимит времени (мин)", self.minutes_spin)
+        self.epochs_spin = QSpinBox()
+        self.epochs_spin.setRange(1, 100000)
+        self.epochs_spin.setValue(40)
+        form.addRow("Лимит эпох", self.epochs_spin)
+        self.examples_spin = QSpinBox()
+        self.examples_spin.setRange(0, 100000000)
+        self.examples_spin.setValue(3000000)
+        self.examples_spin.setSpecialValueText("Без лимита")
+        form.addRow("Лимит примеров", self.examples_spin)
+        self.batch_spin = QSpinBox()
+        self.batch_spin.setRange(1, 1024)
+        self.batch_spin.setValue(256)
+        form.addRow("Размер пакета (batch)", self.batch_spin)
+        self.context_spin = QSpinBox()
+        self.context_spin.setRange(64, 512)
+        self.context_spin.setSingleStep(64)
+        self.context_spin.setValue(128)
+        form.addRow("Контекстное окно (токены)", self.context_spin)
+        self.embedding_spin = QSpinBox()
+        self.embedding_spin.setRange(16, 128)
+        self.embedding_spin.setSingleStep(16)
+        self.embedding_spin.setValue(64)
+        form.addRow("Размер скрытого слоя", self.embedding_spin)
+        self.ff_spin = QSpinBox()
+        self.ff_spin.setRange(64, 512)
+        self.ff_spin.setSingleStep(32)
+        self.ff_spin.setValue(128)
+        form.addRow("Размер FFN", self.ff_spin)
+        form.addRow("", muted("Новая архитектура: 4 головы, 2 слоя. При продолжении LAST архитектура берётся из контрольной точки."))
+        self.device_combo = QComboBox()
+        self.device_combo.addItem("Автоматически", "auto")
+        self.device_combo.addItem("CUDA (видеокарта)", "cuda")
+        self.device_combo.addItem("CPU", "cpu")
+        form.addRow("Устройство", self.device_combo)
+        self.amp_check = QCheckBox("Смешанная точность (CUDA AMP)")
+        self.amp_check.setChecked(True)
+        form.addRow("", self.amp_check)
+        p.addLayout(form)
+        columns.addWidget(params, 0, 0)
+
+        status, s = card("Статус и запуск")
+        self.alert_label = muted("Для старта требуется выбрать или загрузить датасет.")
+        self.alert_label.setStyleSheet("background:#202534;border:1px solid #3a4050;border-radius:7px;padding:10px;color:#d4b66d;")
+        s.addWidget(self.alert_label)
+        progress_row = QHBoxLayout()
+        self.ring = TimeRing()
+        progress_row.addWidget(self.ring)
+        progress_text = QVBoxLayout()
+        self.time_percent = QLabel("0% времени")
+        self.time_percent.setStyleSheet("font-size:17pt;font-weight:700;color:#ffffff;")
+        self.time_status = muted("Готов к запуску  •  0:00 / 40:00")
+        progress_text.addWidget(self.time_percent)
+        progress_text.addWidget(self.time_status)
+        progress_row.addLayout(progress_text, 1)
+        s.addLayout(progress_row)
+        self.start_button = QPushButton("Начать обучение")
+        self.start_button.setObjectName("primary")
+        self.start_button.clicked.connect(lambda: self._start_training(False))
+        s.addWidget(self.start_button)
+        action_row = QHBoxLayout()
+        self.resume_button = QPushButton("Продолжить с LAST")
+        self.resume_button.clicked.connect(lambda: self._start_training(True))
+        self.stop_button = QPushButton("Остановить")
+        self.stop_button.setObjectName("danger")
+        self.stop_button.setEnabled(False)
+        self.stop_button.clicked.connect(self._stop_training)
+        action_row.addWidget(self.resume_button)
+        action_row.addWidget(self.stop_button)
+        s.addLayout(action_row)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        s.addWidget(self.progress_bar)
+        stats = QGridLayout()
+        self.stat_examples = self._stat(stats, 0, 0, "Обработано примеров", "0")
+        self.stat_epoch = self._stat(stats, 0, 1, "Текущая эпоха", "1")
+        self.stat_speed = self._stat(stats, 1, 0, "Скорость", "0.0 прим/с")
+        self.stat_lr = self._stat(stats, 1, 1, "Learning rate", "0.00200")
+        s.addLayout(stats)
+        columns.addWidget(status, 0, 1)
+        layout.addLayout(columns)
+        self.loss_label = muted("Train Loss: —     Validation Loss: —")
+        layout.addWidget(self.loss_label)
+        self.loss_chart = LossChart()
+        layout.addWidget(self.loss_chart)
+        self.loss_history = QPlainTextEdit()
+        self.loss_history.setReadOnly(True)
+        self.loss_history.setMaximumHeight(78)
+        self.loss_history.setPlaceholderText("История обучения появится после первых эпох.")
+        layout.addWidget(self.loss_history)
+        layout.addStretch(1)
+        return page
+
+    def _stat(self, grid, row, col, name, value):
+        frame, content = card()
+        content.setSpacing(4)
+        content.addWidget(muted(name))
+        number = QLabel(value)
+        number.setStyleSheet("font-size:17pt;font-weight:700;color:#ffffff;")
+        content.addWidget(number)
+        grid.addWidget(frame, row, col)
+        return number
+
+    def _test_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 14, 8, 8)
+        title = QLabel("Тест модели")
+        title.setObjectName("heading")
+        layout.addWidget(title)
+        layout.addWidget(muted("Проверяй генерацию на сохранённой контрольной точке. Результат зависит от обучающего корпуса и качества данных."))
+        box, b = card("Пробный запрос")
+        self.prompt_edit = QPlainTextEdit()
+        self.prompt_edit.setPlaceholderText("Напиши сообщение для NON'S MiniGPT…")
+        self.prompt_edit.setMaximumHeight(120)
+        b.addWidget(self.prompt_edit)
+
+        b.addWidget(QLabel("Базовый промпт (инструкция модели)"))
+        self.system_prompt_edit = QPlainTextEdit()
+        self.system_prompt_edit.setPlaceholderText(
+            "Например: Ты — Non's MiniGPT, дружелюбный русскоговорящий ИИ. "
+            "Отвечай по существу. Если не знаешь ответа или не уверен, честно скажи об этом."
+        )
+        self.system_prompt_edit.setMaximumHeight(135)
+        self.system_prompt_edit.setPlainText(self.settings_store.value(
+            "generation/system_prompt",
+            "Ты — Non's MiniGPT, дружелюбный русскоговорящий ИИ. "
+            "Отвечай понятно и по существу. Не выдумывай факты. "
+            "Если не знаешь ответа или не уверен, честно скажи об этом."
+        ))
+        b.addWidget(self.system_prompt_edit)
+        prompt_note = muted(
+            "Инструкция добавляется к контексту перед вопросом. Длинный промпт может "
+            "обрезаться из-за ограничения контекста модели; лучше писать кратко."
+        )
+        b.addWidget(prompt_note)
+
+        generation_form = QFormLayout()
+        self.repeat_penalty_spin = QDoubleSpinBox()
+        self.repeat_penalty_spin.setDecimals(2)
+        self.repeat_penalty_spin.setRange(1.00, 2.00)
+        self.repeat_penalty_spin.setSingleStep(0.02)
+        self.repeat_penalty_spin.setValue(1.12)
+        generation_form.addRow("Штраф повторов", self.repeat_penalty_spin)
+
+        self.repeat_window_spin = QSpinBox()
+        self.repeat_window_spin.setRange(8, 128)
+        self.repeat_window_spin.setValue(32)
+        generation_form.addRow("Окно повторов (токены)", self.repeat_window_spin)
+
+        self.ngram_spin = QSpinBox()
+        self.ngram_spin.setRange(0, 5)
+        self.ngram_spin.setValue(3)
+        generation_form.addRow("Блокировка n-грамм (0 = выкл.)", self.ngram_spin)
+
+        self.top_p_spin = QDoubleSpinBox()
+        self.top_p_spin.setDecimals(2)
+        self.top_p_spin.setRange(0.50, 1.00)
+        self.top_p_spin.setSingleStep(0.02)
+        self.top_p_spin.setValue(0.92)
+        generation_form.addRow("Top-p", self.top_p_spin)
+        b.addLayout(generation_form)
+
+        self.generate_button = QPushButton("Сгенерировать ответ")
+        self.generate_button.setObjectName("primary")
+        self.generate_button.clicked.connect(self._generate)
+        b.addWidget(self.generate_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.answer_box = QPlainTextEdit()
+        self.answer_box.setReadOnly(True)
+        self.answer_box.setPlaceholderText("Ответ модели появится здесь.")
+        b.addWidget(self.answer_box)
+        layout.addWidget(box)
+        layout.addStretch(1)
+        return page
+
+    def _browse_dataset_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Выбрать датасет", "", "Датасеты (*.jsonl *.ndjson *.json *.csv *.tsv *.txt)")
+        if path:
+            self._set_dataset(path)
+
+    def _browse_dataset_dir(self):
+        path = QFileDialog.getExistingDirectory(self, "Выбрать папку с датасетами")
+        if path:
+            self._set_dataset(path)
+
+    def _set_dataset(self, path: str):
+        self.dataset_path = path
+        self.dataset_report = None
+        self.dataset_edit.setText(path)
+        self.dataset_label.setText(Path(path).name)
+        self.dataset_summary.setText(f"Выбран источник: {path}\nЗапускаю автоматическую проверку…")
+        self.alert_label.setText("Идёт проверка датасета. Запуск обучения станет доступен после проверки.")
+        self.alert_label.setStyleSheet("background:#202534;border:1px solid #3a4050;border-radius:7px;padding:10px;color:#d4b66d;")
+        self._log(f"Выбран датасет: {path}")
+        self._scan_dataset()
+
+    def _length_mode_changed(self):
+        self.settings_store.setValue("training/length_mode", self.length_mode_combo.currentData())
+        if self.dataset_edit.text().strip():
+            self.dataset_report = None
+            self._scan_dataset()
+
+    def _scan_dataset(self):
+        path = self.dataset_edit.text().strip()
+        if not path:
+            QMessageBox.information(self, "Датасет не выбран", "Сначала укажи файл или папку с данными.")
+            return
+        if self.scan_worker and self.scan_worker.isRunning():
+            return
+        self.scan_button.setEnabled(False)
+        self.dataset_summary.setText("Проверка датасета: токенизация, статистика, повторы и длинные записи…")
+        self.scan_worker = DatasetScanWorker(path, self.context_spin.value(), self.length_mode_combo.currentData())
+        self.scan_worker.done.connect(self._dataset_scan_done)
+        self.scan_worker.failed.connect(self._dataset_scan_failed)
+        self.scan_worker.start()
+
+    def _dataset_scan_done(self, report: dict):
+        self.scan_button.setEnabled(True)
+        self.dataset_report = report
+        total_mb = report.get("total_bytes", 0) / (1024 ** 2)
+        types = ", ".join(f"{key}: {value:,}" for key, value in report.get("types", {}).items()) or "—"
+        lines = [
+            f"Файлов: {report.get('file_count', 0)}  •  Размер: {total_mb:.1f} MiB",
+            f"Записей: {report['records']:,}  •  уникальных: {report['unique_records']:,}  •  train: {report['train_records']:,}  •  validation: {report['validation_records']:,}",
+            f"Словарь: {report['vocab_size']:,}  •  токенов: {report['tokens']:,}  •  неизвестные: {report['unknown_tokens']:,} ({report['unknown_ratio']:.1%})",
+            f"Длина в токенах: min {report['min_tokens']}  •  median {report['median_tokens']}  •  p90 {report['p90_tokens']}  •  p95 {report['p95_tokens']}  •  max {report['max_tokens']}",
+            f"Длиннее контекста {report['context_size']}: {report['over_context']:,}  •  обычный текст: {report['long_text_records']:,}  •  Q&A: {report['long_qa_records']:,}",
+            f"Точные повторы: {report['duplicates']:,}  •  пустые строки: {report['empty_lines']:,}  •  битый JSONL: {report['malformed_lines']:,}  •  некорректные записи: {report['invalid_lines']:,}",
+            f"Типы: {types}",
+        ]
+        lines.extend("Примечание: " + note for note in report.get("notes", []))
+        self.dataset_summary.setText("\n".join(lines))
+        self.dataset_label.setText(f"{report['records']:,} записей • {report['vocab_size']:,} токенов словаря")
+        self.alert_label.setText("Проверка завершена. Датасет готов к обучению; подробная статистика показана во вкладке «Данные».")
+        self.alert_label.setStyleSheet("background:#202534;border:1px solid #3a4050;border-radius:7px;padding:10px;color:#91d9a8;")
+        self._log(f"Проверка завершена: {report['records']:,} записей; {report['over_context']:,} длиннее контекста; {report['duplicates']:,} повторов; unknown {report['unknown_ratio']:.1%}.")
+
+    def _dataset_scan_failed(self, message: str):
+        self.scan_button.setEnabled(True)
+        self.dataset_report = None
+        self.dataset_summary.setText("Проверка не завершена: " + message)
+        self.alert_label.setText("Ошибка проверки датасета. Исправь источник или формат данных.")
+        self.alert_label.setStyleSheet("background:#3b3021;border:1px solid #80653b;border-radius:7px;padding:10px;color:#e5c27c;")
+        self._log("Ошибка проверки датасета: " + message)
+        QMessageBox.warning(self, "Ошибка проверки датасета", message)
+
+    def _settings(self):
+        return {
+            "learning_rate": self.lr_spin.value(),
+            "minutes": self.minutes_spin.value(),
+            "epochs": self.epochs_spin.value(),
+            "max_examples": self.examples_spin.value(),
+            "batch_size": self.batch_spin.value(),
+            "device": self.device_combo.currentData(),
+            "mixed_precision": self.amp_check.isChecked(),
+            "context_size": self.context_spin.value(),
+            "length_mode": self.length_mode_combo.currentData(),
+            "vocab_size": 12000,
+            "embedding_size": self.embedding_spin.value(),
+            "heads": 4,
+            "layers": 2,
+            "ff_size": self.ff_spin.value(),
+        }
+
+    def _start_training(self, resume: bool):
+        if self.worker and self.worker.isRunning():
+            return
+        path = self.dataset_edit.text().strip()
+        if not path:
+            QMessageBox.information(self, "Нужен датасет", "Сначала выбери файл или папку с датасетом на вкладке «Данные».")
+            self.tabs.setCurrentIndex(1)
+            return
+        if self.scan_worker and self.scan_worker.isRunning():
+            QMessageBox.information(self, "Проверка выполняется", "Дождись завершения проверки датасета.")
+            self.tabs.setCurrentIndex(1)
+            return
+        if self.dataset_report is None:
+            QMessageBox.information(self, "Нужна проверка", "Сначала дождись проверки датасета на вкладке «Данные».")
+            self.tabs.setCurrentIndex(1)
+            return
+        if self.dataset_report.get("source_path") != str(Path(path).resolve()):
+            self.dataset_report = None
+            self._scan_dataset()
+            QMessageBox.information(self, "Нужна проверка", "Путь к датасету изменился. Проверка нового источника запущена.")
+            self.tabs.setCurrentIndex(1)
+            return
+        if self.dataset_report.get("context_size") != self.context_spin.value():
+            self.dataset_report = None
+            self._scan_dataset()
+            QMessageBox.information(self, "Нужна повторная проверка", "Размер контекста изменился. Проверка датасета запущена заново.")
+            self.tabs.setCurrentIndex(1)
+            return
+        if self.dataset_report.get("length_mode", "keep") != self.length_mode_combo.currentData():
+            self.dataset_report = None
+            self._scan_dataset()
+            QMessageBox.information(self, "Нужна повторная проверка", "Режим обработки длинных записей изменился. Проверка датасета запущена заново.")
+            self.tabs.setCurrentIndex(1)
+            return
+        try:
+            collect_dataset_paths(Path(path))
+        except Exception as exc:
+            QMessageBox.warning(self, "Датасет недоступен", str(exc))
+            return
+        self.dataset_path = path
+        self.loaded_model = None
+        self.loaded_checkpoint_path = None
+        self.budget = self.minutes_spin.value() * 60
+        self.elapsed = 0.0
+        self.started_at = time.monotonic()
+        self.ring.set_percent(0)
+        self.progress_bar.setValue(0)
+        self.time_percent.setText("0% времени")
+        self.time_status.setText(f"Подготовка датасета  •  0:00 / {self._clock(self.budget)}")
+        self.start_button.setEnabled(False)
+        self.resume_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        self.worker = TrainWorker(path, self._settings(), resume)
+        self.worker.progress.connect(self._on_progress)
+        self.worker.failed.connect(self._on_training_failed)
+        self.worker.finished_result.connect(self._on_training_finished)
+        self.worker.start()
+        self._log("Запущено продолжение обучения с LAST." if resume else "Запущено новое обучение NON'S MiniGPT.")
+        self.tabs.setCurrentIndex(2)
+
+    def _stop_training(self):
+        if self.worker and self.worker.isRunning():
+            self.worker.stop()
+            self.stop_button.setEnabled(False)
+            self.time_status.setText("Остановка после текущего пакета…")
+            self._log("Запрошена безопасная остановка. LAST будет сохранён.")
+
+    @staticmethod
+    def _clock(seconds: float) -> str:
+        seconds = max(0, int(seconds))
+        return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
+    def _on_progress(self, data: dict):
+        self.last_progress = data
+        if data.get("context_migrated_from"):
+            self._log(
+                f"Контекст контрольной точки расширен: {data['context_migrated_from']} → {self.context_spin.value()} токенов. "
+                "Позиционные эмбеддинги интерполированы; состояние оптимизатора сброшено."
+            )
+        if data.get("phase") == "Подготовка датасета":
+            self.time_status.setText(f"Подготовка: {data.get('records_scanned', 0):,} записей")
+            return
+        elapsed = float(data.get("elapsed", self.elapsed))
+        budget = float(data.get("budget", self.budget))
+        self.elapsed = elapsed
+        percent = min(100.0, elapsed / max(budget, 1) * 100)
+        self.ring.set_percent(percent)
+        self.progress_bar.setValue(int(percent))
+        self.time_percent.setText(f"{int(percent)}% времени")
+        self.time_status.setText(f"Обучение  •  {self._clock(elapsed)} / {self._clock(budget)}")
+        self.stat_examples.setText(f"{int(data.get('examples_seen', 0)):,}")
+        self.stat_epoch.setText(str(data.get("epoch", 1)))
+        self.stat_speed.setText(f"{float(data.get('speed', 0)):.1f} прим/с")
+        self.stat_lr.setText(f"{float(data.get('learning_rate', self.lr_spin.value())):.5f}")
+        if "train_loss" in data:
+            val_value = data.get("val_loss")
+            if val_value is not None and math.isfinite(float(val_value)):
+                self.loss_label.setText(f"Train Loss: {float(data['train_loss']):.5f}     Validation Loss: {float(val_value):.5f}")
+            else:
+                self.loss_label.setText(f"Train Loss: {float(data['train_loss']):.5f}     Validation Loss: нет отдельной выборки")
+        if data.get("phase") == "Эпоха завершена":
+            self.train_history = data.get("train_losses", self.train_history)
+            self.val_history = data.get("val_losses", self.val_history)
+            self.loss_chart.set_series(self.train_history, self.val_history)
+            train_tail = self.train_history[-100:]
+            val_tail = self.val_history[-100:]
+            offset = max(0, len(self.train_history) - len(train_tail))
+            self.loss_history.setPlainText("\n".join(
+                f"Эпоха {offset + i + 1:>4}: train {tr:.5f}  |  validation {val_tail[i]:.5f}"
+                for i, tr in enumerate(train_tail) if i < len(val_tail) and math.isfinite(float(val_tail[i]))
+            ))
+            self._refresh_checkpoint_state()
+
+    def _finish_controls(self):
+        self.start_button.setEnabled(True)
+        self.resume_button.setEnabled((MODEL_DIR / "LAST.pt").is_file())
+        self.stop_button.setEnabled(False)
+
+    def _on_training_failed(self, message: str):
+        self._finish_controls()
+        self.time_status.setText("Ошибка обучения")
+        self._log("ОШИБКА: " + message)
+        QMessageBox.critical(self, "Ошибка обучения", message)
+        self._refresh_checkpoint_state()
+
+    def _on_training_finished(self, result: dict):
+        self._finish_controls()
+        self._refresh_checkpoint_state()
+        status = result.get("status", "completed")
+        self.time_status.setText(f"Завершено: {status}  •  {self._clock(result.get('elapsed', 0))}")
+        self.stat_examples.setText(f"{result.get('examples_seen', 0):,}")
+        self._log(f"Обучение завершено: {status}; примеров: {result.get('examples_seen', 0):,}; параметров: {result.get('parameters', 0):,}")
+        best_value = result.get("best_val_loss", float("nan"))
+        best_text = f"{best_value:.5f}" if math.isfinite(float(best_value)) else "нет отдельной validation-выборки"
+        QMessageBox.information(self, "Обучение завершено",
+                                f"Статус: {status}\nОбработано примеров: {result.get('examples_seen', 0):,}\n"
+                                f"Параметров: {result.get('parameters', 0):,}\nBEST validation loss: {best_text}")
+
+    def _refresh_checkpoint_state(self):
+        last_path = MODEL_DIR / "LAST.pt"
+        best_path = MODEL_DIR / "BEST.pt"
+        last = last_path.exists()
+        best = best_path.exists()
+        self.load_last_btn.setEnabled(last)
+        self.load_best_btn.setEnabled(best)
+        self.resume_button.setEnabled(last and not (self.worker and self.worker.isRunning()))
+        self.checkpoint_info.setText(
+            f"BEST: {'есть' if best else 'нет'}  •  LAST: {'есть' if last else 'нет'}\n"
+            f"Папка моделей: {MODEL_DIR}\n"
+            "Контрольные точки записываются атомарно. BEST обновляется только при улучшении validation loss."
+        )
+        self.model_status.setText("Мозг: контрольные точки найдены" if best or last else "Мозг: не загружен")
+
+    def _inspect_checkpoint(self, path: Path):
+        if not path.is_file():
+            QMessageBox.information(self, "Нет файла", f"Не найден файл: {path}")
+            return
+        try:
+            _model, payload = load_checkpoint(path, torch.device("cpu"))
+            self.loaded_model = _model
+            self.loaded_checkpoint_path = path
+            cfg = payload["config"]
+            state = payload.get("state", {})
+            QMessageBox.information(self, "Контрольная точка",
+                f"Файл: {path.name}\nСловарь: {len(payload['vocab']):,}\n"
+                f"Контекст: {cfg['context_size']}\nПараметров: {sum(p.numel() for p in _model.parameters()):,}\n"
+                f"Эпоха: {state.get('epoch', 0)}\nПримеров: {state.get('examples_seen', 0):,}")
+            self.model_status.setText(f"Мозг: {path.name}")
+        except Exception as exc:
+            QMessageBox.warning(self, "Ошибка контрольной точки", str(exc))
+
+    def _open_checkpoint(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Открыть контрольную точку", str(MODEL_DIR), "MiniGPT checkpoint (*.pt)")
+        if path:
+            self._inspect_checkpoint(Path(path))
+
+    def _generate(self):
+        checkpoint = self.loaded_checkpoint_path if self.loaded_checkpoint_path and self.loaded_checkpoint_path.is_file() else MODEL_DIR / "BEST.pt"
+        if not checkpoint.is_file():
+            checkpoint = MODEL_DIR / "LAST.pt"
+        if not checkpoint.is_file():
+            QMessageBox.information(self, "Модель не обучена", "Сначала обучи модель и создай контрольную точку.")
+            return
+        prompt = self.prompt_edit.toPlainText().strip()
+        if not prompt:
+            return
+        self.generate_button.setEnabled(False)
+        self.answer_box.setPlainText("Генерация…")
+        system_prompt = self.system_prompt_edit.toPlainText().strip()
+        self.settings_store.setValue("generation/system_prompt", system_prompt)
+        generation_settings = {
+            "repetition_penalty": self.repeat_penalty_spin.value(),
+            "repetition_window": self.repeat_window_spin.value(),
+            "no_repeat_ngram_size": self.ngram_spin.value(),
+            "top_p": self.top_p_spin.value(),
+        }
+        self.generator = GenerateWorker(
+            str(checkpoint), prompt, system_prompt, generation_settings
+        )
+        self.generator.done.connect(self._generation_done)
+        self.generator.failed.connect(self._generation_failed)
+        self.generator.start()
+
+    def _generation_done(self, text: str):
+        self.generate_button.setEnabled(True)
+        self.answer_box.setPlainText(text)
+
+    def _generation_failed(self, message: str):
+        self.generate_button.setEnabled(True)
+        self.answer_box.setPlainText(message)
+
+    def closeEvent(self, event):
+        if self.worker and self.worker.isRunning():
+            answer = QMessageBox.question(self, "Обучение выполняется",
+                "Обучение ещё работает. Запросить безопасную остановку и закрыть приложение?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self.worker.stop()
+            self.worker.wait(30000)
+            if self.worker.isRunning():
+                QMessageBox.warning(self, "Подождите", "Текущий пакет ещё выполняется. Дождись сохранения LAST.")
+                event.ignore()
+                return
+        if self.generator and self.generator.isRunning():
+            self.generator.wait(5000)
+        event.accept()
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setFont(QFont("Segoe UI", 10))
+    app.setStyleSheet(STYLE)
+    window = MainWindow()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
