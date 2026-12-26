@@ -349,9 +349,7 @@ class MainWindow(QMainWindow):
         saved_mode = self.settings_store.value("training/length_mode", "keep")
         mode_index = self.length_mode_combo.findData(saved_mode)
         self.length_mode_combo.setCurrentIndex(max(0, mode_index))
-        self.length_mode_combo.currentIndexChanged.connect(
-            lambda _index: self.settings_store.setValue("training/length_mode", self.length_mode_combo.currentData())
-        )
+        self.length_mode_combo.currentIndexChanged.connect(self._length_mode_changed)
         box_layout.addWidget(QLabel("Способ обработки длинных записей"))
         box_layout.addWidget(self.length_mode_combo)
         box_layout.addWidget(muted(
@@ -595,6 +593,12 @@ class MainWindow(QMainWindow):
         self._log(f"Выбран датасет: {path}")
         self._scan_dataset()
 
+    def _length_mode_changed(self):
+        self.settings_store.setValue("training/length_mode", self.length_mode_combo.currentData())
+        if self.dataset_edit.text().strip():
+            self.dataset_report = None
+            self._scan_dataset()
+
     def _scan_dataset(self):
         path = self.dataset_edit.text().strip()
         if not path:
@@ -683,6 +687,12 @@ class MainWindow(QMainWindow):
             self.dataset_report = None
             self._scan_dataset()
             QMessageBox.information(self, "Нужна повторная проверка", "Размер контекста изменился. Проверка датасета запущена заново.")
+            self.tabs.setCurrentIndex(1)
+            return
+        if self.dataset_report.get("length_mode", "keep") != self.length_mode_combo.currentData():
+            self.dataset_report = None
+            self._scan_dataset()
+            QMessageBox.information(self, "Нужна повторная проверка", "Режим обработки длинных записей изменился. Проверка датасета запущена заново.")
             self.tabs.setCurrentIndex(1)
             return
         try:
