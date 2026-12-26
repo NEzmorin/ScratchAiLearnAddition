@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dataset_preprocessor import prepare_dataset
+from dataset_preprocessor import apply_length_policy, prepare_dataset
 from brain_engine import validation_record
 from mini_gpt_engine import _record_examples
 from non_mini_gpt import MiniGPTConfig, NonMiniGPT, expand_context
@@ -32,6 +32,29 @@ class DatasetPreprocessorTests(unittest.TestCase):
         self.assertEqual(report["over_context"], 2)
         self.assertGreater(report["unknown_ratio"], 0.0)
         self.assertEqual(report["context_size"], 5)
+
+    def test_split_mode_breaks_long_text_into_context_sized_records(self):
+        from brain_engine import record_tokens
+        record = {"type": "text", "text": "one two three four five six seven"}
+        parts = list(apply_length_policy(record, context_size=5, mode="split"))
+        self.assertEqual(len(parts), 3)
+        self.assertTrue(all(len(record_tokens(part)) <= 5 for part in parts))
+        self.assertEqual(" ".join(part["text"] for part in parts),
+                         "one two three four five six seven")
+
+    def test_drop_mode_removes_only_records_over_context(self):
+        short = {"type": "text", "text": "short"}
+        long = {"type": "text", "text": "one two three four five six"}
+        self.assertEqual(list(apply_length_policy(short, 5, "drop")), [short])
+        self.assertEqual(list(apply_length_policy(long, 5, "drop")), [])
+
+    def test_split_mode_preserves_question_for_long_qa_answer(self):
+        from brain_engine import record_tokens
+        record = {"type": "qa", "user": "why now", "assistant": "one two three four five six"}
+        parts = list(apply_length_policy(record, context_size=7, mode="split"))
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(part["user"] == "why now" for part in parts))
+        self.assertTrue(all(len(record_tokens(part)) <= 7 for part in parts))
 
     def test_report_counts_empty_malformed_and_invalid_jsonl_lines(self):
         valid = json.dumps({"type": "text", "text": "hello world"})
