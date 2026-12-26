@@ -126,18 +126,18 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
                     long_text += 1
                 else:
                     long_qa += 1
+            source_fingerprint = record_fingerprint(source_record)
+            if len(seen) < DEDUP_FINGERPRINT_LIMIT:
+                if source_fingerprint in seen:
+                    duplicates += 1
+                    continue
+                seen.add(source_fingerprint)
+            else:
+                dedup_capped = True
             if source_length > context_size and length_mode == "drop":
                 continue
             source_is_validation = validation_record(source_record)
             for record in apply_length_policy(source_record, context_size, length_mode):
-                fingerprint = record_fingerprint(record)
-                if len(seen) < DEDUP_FINGERPRINT_LIMIT:
-                    if fingerprint in seen:
-                        duplicates += 1
-                        continue
-                    seen.add(fingerprint)
-                else:
-                    dedup_capped = True
                 unique_records += 1
                 tokens = record_tokens(record)
                 length = len(tokens)
