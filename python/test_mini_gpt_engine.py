@@ -69,7 +69,7 @@ class MiniGPTEngineTests(unittest.TestCase):
                         "type": "qa",
                         "user": f"новый запрос {index}",
                         "assistant": f"новый материал {index} для изучения",
-                    }, ensure_ascii=False) + "\\n")
+                    }, ensure_ascii=False) + "\n")
 
             fine_tune_settings = dict(base_settings, checkpoint_path=str(best_path))
             result = train_minigpt(
