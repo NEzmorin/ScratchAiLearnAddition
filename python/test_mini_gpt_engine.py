@@ -43,6 +43,44 @@ class MiniGPTEngineTests(unittest.TestCase):
             after = _dataset_fingerprint([path], 64, 12000)
             self.assertNotEqual(before, after)
 
+    def test_finetune_on_new_dataset_from_best_keeps_checkpoint_vocab(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source_dataset = self._dataset(root / "source", 30)
+            output = root / "models"
+            base_settings = {
+                "context_size": 8, "vocab_size": 128, "batch_size": 4,
+                "minutes": 1, "epochs": 1, "max_examples": 12,
+                "learning_rate": 0.001, "device": "cpu", "mixed_precision": False,
+            }
+            train_minigpt(source_dataset, output, base_settings,
+                          stop_event=threading.Event(), emit=lambda _event: None)
+            last_path = output / "LAST.pt"
+            self.assertTrue(last_path.is_file())
+            best_path = output / "BEST.pt"
+            best_path.write_bytes(last_path.read_bytes())
+            _source_model, source_payload = load_checkpoint(best_path, torch.device("cpu"))
+
+            new_dataset = root / "new.jsonl"
+            with new_dataset.open("w", encoding="utf-8") as stream:
+                for index in range(30):
+                    stream.write(json.dumps({
+                        "type": "qa",
+                        "user": f"новый запрос {index}",
+                        "assistant": f"новый материал {index} для изучения",
+                    }, ensure_ascii=False) + "\\n")
+
+            fine_tune_settings = dict(base_settings, checkpoint_path=str(best_path))
+            result = train_minigpt(
+                new_dataset, output, fine_tune_settings,
+                stop_event=threading.Event(), emit=lambda _event: None, resume=True,
+            )
+            _model, tuned_payload = load_checkpoint(last_path, torch.device("cpu"))
+            self.assertEqual(tuned_payload["vocab"], source_payload["vocab"])
+            self.assertEqual(tuned_payload["state"]["epoch"], 1)
+            self.assertEqual(tuned_payload["state"]["finetuned_from"], "BEST.pt")
+            self.assertIn(result["status"], {"completed", "example_limit", "time_limit"})
+
     def test_training_exception_writes_finite_emergency_last(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
