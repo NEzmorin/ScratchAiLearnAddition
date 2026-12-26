@@ -271,9 +271,14 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         stored_fingerprint = payload.get("dataset_fingerprint")
         accepted_fingerprints = {
             fingerprint,
-            _dataset_fingerprint(paths, old_context, vocab_limit, version=1, length_mode=length_mode),
             _dataset_fingerprint(paths, old_context, vocab_limit, version=2, length_mode=length_mode),
         }
+        # Legacy checkpoints had no preprocessing-mode marker; only "keep"
+        # is compatible with their original rolling-window training behavior.
+        if length_mode == "keep":
+            accepted_fingerprints.add(
+                _dataset_fingerprint(paths, old_context, vocab_limit, version=1)
+            )
         if stored_fingerprint not in accepted_fingerprints:
             raise ValueError("Датасет или настройки словаря изменились. Продолжение с этой контрольной точкой отменено.")
         vocab = payload["vocab"]
