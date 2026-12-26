@@ -128,6 +128,7 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
                     long_qa += 1
             if source_length > context_size and length_mode == "drop":
                 continue
+            source_is_validation = validation_record(source_record)
             for record in apply_length_policy(source_record, context_size, length_mode):
                 fingerprint = record_fingerprint(record)
                 if len(seen) < DEDUP_FINGERPRINT_LIMIT:
@@ -144,7 +145,7 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
                 total_tokens += length
                 types[record.get("type", "unknown")] += 1
                 all_counts.update(tokens)
-                if validation_record(record):
+                if source_is_validation:
                     validation_records += 1
                 else:
                     train_counts.update(tokens)
