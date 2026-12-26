@@ -183,15 +183,16 @@ class DatasetScanWorker(QThread):
     done = Signal(dict)
     failed = Signal(str)
 
-    def __init__(self, dataset: str, context_size: int = 128):
+    def __init__(self, dataset: str, context_size: int = 128, length_mode: str = "keep"):
         super().__init__()
         self.dataset = dataset
         self.context_size = context_size
+        self.length_mode = length_mode
 
     def run(self):
         try:
             paths = collect_dataset_paths(Path(self.dataset))
-            report = inspect_dataset(paths, context_size=self.context_size)
+            report = inspect_dataset(paths, context_size=self.context_size, length_mode=self.length_mode)
             report["source_path"] = str(Path(self.dataset).resolve())
             report["file_count"] = len(paths)
             report["total_bytes"] = sum(path.stat().st_size for path in paths)
@@ -341,6 +342,23 @@ class MainWindow(QMainWindow):
         row.addWidget(browse_file)
         row.addWidget(browse_dir)
         box_layout.addLayout(row)
+        self.length_mode_combo = QComboBox()
+        self.length_mode_combo.addItem("Не трогать датасет", "keep")
+        self.length_mode_combo.addItem("Школа · разрезать длинные записи", "split")
+        self.length_mode_combo.addItem("Колледж · удалять длинные записи", "drop")
+        saved_mode = self.settings_store.value("training/length_mode", "keep")
+        mode_index = self.length_mode_combo.findData(saved_mode)
+        self.length_mode_combo.setCurrentIndex(max(0, mode_index))
+        self.length_mode_combo.currentIndexChanged.connect(
+            lambda _index: self.settings_store.setValue("training/length_mode", self.length_mode_combo.currentData())
+        )
+        box_layout.addWidget(QLabel("Способ обработки длинных записей"))
+        box_layout.addWidget(self.length_mode_combo)
+        box_layout.addWidget(muted(
+            "Не трогать — исходные записи остаются целыми, длинные тексты обучаются скользящими окнами. "
+            "Школа — длинный текст делится на фрагменты, в Q&A вопрос сохраняется. "
+            "Колледж — записи длиннее контекста исключаются целиком."
+        ))
         self.dataset_summary = muted("Датасет не выбран.")
         box_layout.addWidget(self.dataset_summary)
         self.scan_button = QPushButton("Проверить датасет")
@@ -586,7 +604,7 @@ class MainWindow(QMainWindow):
             return
         self.scan_button.setEnabled(False)
         self.dataset_summary.setText("Проверка датасета: токенизация, статистика, повторы и длинные записи…")
-        self.scan_worker = DatasetScanWorker(path, self.context_spin.value())
+        self.scan_worker = DatasetScanWorker(path, self.context_spin.value(), self.length_mode_combo.currentData())
         self.scan_worker.done.connect(self._dataset_scan_done)
         self.scan_worker.failed.connect(self._dataset_scan_failed)
         self.scan_worker.start()
@@ -631,6 +649,7 @@ class MainWindow(QMainWindow):
             "device": self.device_combo.currentData(),
             "mixed_precision": self.amp_check.isChecked(),
             "context_size": self.context_spin.value(),
+            "length_mode": self.length_mode_combo.currentData(),
             "vocab_size": 12000,
             "embedding_size": self.embedding_spin.value(),
             "heads": 4,
