@@ -20,17 +20,17 @@ from torch.utils.data import IterableDataset, DataLoader
 
 from brain_engine import SPECIAL, collect_dataset_paths, detokenize, iter_records, record_tokens, validation_record, tokenize
 from non_mini_gpt import MiniGPTConfig, NonMiniGPT, expand_context, next_token_loss
-from dataset_preprocessor import prepare_dataset, record_fingerprint
+from dataset_preprocessor import apply_length_policy, prepare_dataset, record_fingerprint
 
 Progress = Callable[[dict], None]
 
 
-def _dataset_fingerprint(paths: list[Path], context: int, vocab_limit: int, version: int = 2) -> str:
+def _dataset_fingerprint(paths: list[Path], context: int, vocab_limit: int, version: int = 2, length_mode: str = "keep") -> str:
     digest = hashlib.sha256()
     if version == 1:
         digest.update(f"v1|{context}|{vocab_limit}".encode())
     else:
-        digest.update(f"v2|{context}|{vocab_limit}|dedupe=1|qa-prefix=1".encode())
+        digest.update(f"v2|{context}|{vocab_limit}|dedupe=1|qa-prefix=1|length={length_mode}".encode())
     for path in paths:
         stat = path.stat()
         digest.update(str(path.resolve()).encode("utf-8", "surrogatepass"))
@@ -49,8 +49,8 @@ def _record_tokens(record: dict) -> list[str]:
 
 
 def _build_vocab(paths: list[Path], vocab_limit: int, context: int = 128,
-                progress: Progress | None = None):
-    return prepare_dataset(paths, vocab_limit, context, progress)
+                progress: Progress | None = None, length_mode: str = "keep"):
+    return prepare_dataset(paths, vocab_limit, context, progress, length_mode=length_mode)
 
 
 def _record_examples(record: dict, token_to_id: dict[str, int], context: int):
@@ -94,7 +94,8 @@ def _record_examples(record: dict, token_to_id: dict[str, int], context: int):
 
 class _TokenExampleStream(IterableDataset):
     def __init__(self, paths: list[Path], token_to_id: dict[str, int], context: int,
-                 validation: bool | None, max_examples: int = 0, seed: int = 0):
+                 validation: bool | None, max_examples: int = 0, seed: int = 0,
+                 length_mode: str = "keep"):
         super().__init__()
         self.paths = paths
         self.token_to_id = token_to_id
@@ -102,6 +103,7 @@ class _TokenExampleStream(IterableDataset):
         self.validation = validation
         self.max_examples = max_examples
         self.seed = seed
+        self.length_mode = length_mode
 
     def __iter__(self):
         emitted = 0
@@ -122,16 +124,17 @@ class _TokenExampleStream(IterableDataset):
                         continue
                     seen_records.add(fingerprint)
 
-                for example in _record_examples(record, self.token_to_id, self.context):
-                    buffer.append(example)
-                    if len(buffer) >= 4096:
-                        rng.shuffle(buffer)
-                        for item in buffer:
-                            yield item
-                            emitted += 1
-                            if self.max_examples and emitted >= self.max_examples:
-                                return
-                        buffer.clear()
+                for prepared_record in apply_length_policy(record, self.context, self.length_mode):
+                    for example in _record_examples(prepared_record, self.token_to_id, self.context):
+                        buffer.append(example)
+                        if len(buffer) >= 4096:
+                            rng.shuffle(buffer)
+                            for item in buffer:
+                                yield item
+                                emitted += 1
+                                if self.max_examples and emitted >= self.max_examples:
+                                    return
+                            buffer.clear()
         if buffer:
             rng.shuffle(buffer)
             for item in buffer:
@@ -242,7 +245,10 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     last_path, best_path = output / "LAST.pt", output / "BEST.pt"
-    fingerprint = _dataset_fingerprint(paths, context, vocab_limit)
+    length_mode = str(settings.get("length_mode", "keep"))
+    if length_mode not in {"keep", "split", "drop"}:
+        raise ValueError("Недопустимый режим обработки длинных записей.")
+    fingerprint = _dataset_fingerprint(paths, context, vocab_limit, length_mode=length_mode)
     context_migrated_from = None
 
     if not resume:
@@ -265,8 +271,8 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
         stored_fingerprint = payload.get("dataset_fingerprint")
         accepted_fingerprints = {
             fingerprint,
-            _dataset_fingerprint(paths, old_context, vocab_limit, version=1),
-            _dataset_fingerprint(paths, old_context, vocab_limit, version=2),
+            _dataset_fingerprint(paths, old_context, vocab_limit, version=1, length_mode=length_mode),
+            _dataset_fingerprint(paths, old_context, vocab_limit, version=2, length_mode=length_mode),
         }
         if stored_fingerprint not in accepted_fingerprints:
             raise ValueError("Датасет или настройки словаря изменились. Продолжение с этой контрольной точкой отменено.")
@@ -291,7 +297,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             }
         config = model.config
     else:
-        vocab, corpus_stats = _build_vocab(paths, vocab_limit, context, emit)
+        vocab, corpus_stats = _build_vocab(paths, vocab_limit, context, emit, length_mode)
         embedding_size = int(settings.get("embedding_size", 64))
         heads = int(settings.get("heads", 4))
         layers = int(settings.get("layers", 2))
@@ -328,7 +334,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     # the exact same split even for tiny datasets.
     train_validation_filter = None if state.get("fallback_all_train", False) else False
     train_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
-                                       config.context_size, train_validation_filter, max_examples)
+                                       config.context_size, train_validation_filter, max_examples, length_mode=length_mode)
     train_loader = DataLoader(train_stream, batch_size=batch_size, num_workers=0,
                               pin_memory=device.type == "cuda")
     # When a tiny corpus falls back to all-train, do not evaluate on records
@@ -336,7 +342,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     val_loader = None
     if train_validation_filter is not None:
         val_stream = _TokenExampleStream(paths, {t: i for i, t in enumerate(vocab)},
-                                         config.context_size, True, 8192)
+                                         config.context_size, True, 8192, length_mode=length_mode)
         val_loader = DataLoader(val_stream, batch_size=batch_size, num_workers=0,
                                 pin_memory=device.type == "cuda")
     total_budget = minutes * 60.0
