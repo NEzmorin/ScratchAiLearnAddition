@@ -264,29 +264,45 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                 os.replace(old_path, archive)
 
     if resume:
-        if not last_path.is_file():
-            raise FileNotFoundError("Не найден LAST.pt для продолжения обучения.")
-        model, payload = load_checkpoint(last_path, device)
+        checkpoint_path = Path(settings.get("checkpoint_path") or last_path)
+        if not checkpoint_path.is_file():
+            raise FileNotFoundError(f"Не найдена контрольная точка: {checkpoint_path}")
+        model, payload = load_checkpoint(checkpoint_path, device)
         old_context = model.config.context_size
         stored_fingerprint = payload.get("dataset_fingerprint")
-        accepted_fingerprints = {
-            fingerprint,
-            _dataset_fingerprint(paths, old_context, vocab_limit, version=2, length_mode=length_mode),
-        }
-        # Legacy checkpoints had no preprocessing-mode marker; only "keep"
-        # is compatible with their original rolling-window training behavior.
-        if length_mode == "keep":
-            accepted_fingerprints.add(
-                _dataset_fingerprint(paths, old_context, vocab_limit, version=1)
+        same_dataset = stored_fingerprint == fingerprint or stored_fingerprint == _dataset_fingerprint(
+            paths, old_context, vocab_limit, version=2, length_mode=length_mode
+        )
+        if not same_dataset and length_mode == "keep":
+            same_dataset = stored_fingerprint == _dataset_fingerprint(
+                paths, old_context, vocab_limit, version=1
             )
-        if stored_fingerprint not in accepted_fingerprints:
-            raise ValueError("Датасет или настройки словаря изменились. Продолжение с этой контрольной точкой отменено.")
         vocab = payload["vocab"]
         state = dict(payload.get("state", {}))
+        if not same_dataset:
+            # Fine-tuning on a different corpus: keep model weights, vocabulary
+            # and optimizer moments, but start a fresh data/validation schedule.
+            _new_vocab, new_corpus_stats = _build_vocab(
+                paths, vocab_limit, context, emit, length_mode
+            )
+            state = {
+                "epoch": 0,
+                "examples_seen": 0,
+                "best_val_loss": math.inf,
+                "train_losses": [],
+                "val_losses": [],
+                "elapsed_before": 0.0,
+                "elapsed_total": 0.0,
+                "fallback_all_train": bool(new_corpus_stats.get("fallback_all_train", False)),
+                "finetuned_from": checkpoint_path.name,
+            }
+            emit({"phase": "Дообучение на новом датасете",
+                  "checkpoint": checkpoint_path.name,
+                  "vocab_size": len(vocab),
+                  "unknown_tokens": new_corpus_stats.get("unknown_tokens", 0)})
         if old_context != context:
-            # Preserve learned token/transformer weights and interpolate only
-            # the positional table. Optimizer moments are reset because that
-            # parameter changed shape; fine-tuning restarts at epoch zero.
+            # Preserve learned weights; optimizer moments reset because the
+            # positional embedding shape changed.
             model = expand_context(model, context).to(device)
             context_migrated_from = old_context
             state = {
