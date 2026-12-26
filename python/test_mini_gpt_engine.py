@@ -46,6 +46,7 @@ class MiniGPTEngineTests(unittest.TestCase):
     def test_finetune_on_new_dataset_from_best_keeps_checkpoint_vocab(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            (root / "source").mkdir()
             source_dataset = self._dataset(root / "source", 30)
             output = root / "models"
             base_settings = {
