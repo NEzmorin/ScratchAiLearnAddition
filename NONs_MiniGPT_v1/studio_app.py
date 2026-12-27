@@ -884,8 +884,6 @@ class MainWindow(QMainWindow):
         best_path = MODEL_DIR / "BEST.pt"
         last = last_path.exists()
         best = best_path.exists()
-        self.load_last_btn.setEnabled(last)
-        self.load_best_btn.setEnabled(best)
         idle = not (self.worker and self.worker.isRunning())
         self.resume_button.setEnabled(last and idle)
         self.resume_best_button.setEnabled(best and idle)
