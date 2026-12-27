@@ -230,6 +230,9 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     minutes = max(0.1, float(settings.get("minutes", 40)))
     max_examples = max(0, int(settings.get("max_examples", 3_000_000)))
     epochs = max(1, int(settings.get("epochs", 40)))
+    fishing_enabled = bool(settings.get("fishing_enabled", False))
+    fishing_patience = max(1, int(settings.get("fishing_patience", 3)))
+    fishing_min_delta = max(0.0, float(settings.get("fishing_min_delta", 0.001)))
     learning_rate = float(settings.get("learning_rate", 0.002))
     if not 1e-6 <= learning_rate <= 0.1:
         raise ValueError("Learning rate должен быть от 0.000001 до 0.1.")
@@ -377,6 +380,12 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     total_examples = int(state.get("examples_seen", 0))
     train_history = list(state.get("train_losses", []))
     val_history = list(state.get("val_losses", []))
+    fishing_bad_checks = int(state.get("fishing_bad_checks", 0))
+    fishing_reference = float(state.get("fishing_reference", best_val))
+    if fishing_enabled and val_loader is None:
+        emit({"phase": "Ловля недоступна",
+              "message": "Нет отдельной validation-выборки. Автоостановка по качеству отключена для этого запуска."})
+        fishing_enabled = False
     model.train()
 
     for epoch in range(int(state.get("epoch", 0)), epochs):
@@ -466,15 +475,24 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                 val_loss = float("nan")
             val_history.append(val_loss)
             elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - training_started
+            if math.isfinite(val_loss):
+                if val_loss < best_val:
+                    best_val = val_loss
+                if fishing_enabled:
+                    if not math.isfinite(fishing_reference) or val_loss < fishing_reference - fishing_min_delta:
+                        fishing_reference = val_loss
+                        fishing_bad_checks = 0
+                    else:
+                        fishing_bad_checks += 1
             state = {"epoch": epoch + 1, "examples_seen": total_examples,
                      "best_val_loss": best_val, "train_losses": train_history,
                      "val_losses": val_history, "elapsed_total": elapsed_total,
-                     "fallback_all_train": train_validation_filter is None}
+                     "fallback_all_train": train_validation_filter is None,
+                     "fishing_bad_checks": fishing_bad_checks,
+                     "fishing_reference": fishing_reference}
             payload = _make_payload(model, optimizer, model.config_dict(), vocab, state, fingerprint)
             _atomic_torch_save(payload, last_path)
-            if math.isfinite(val_loss) and val_loss < best_val:
-                best_val = val_loss
-                state["best_val_loss"] = best_val
+            if math.isfinite(val_loss) and val_loss <= best_val:
                 _atomic_torch_save(_make_payload(model, optimizer, model.config_dict(),
                                                   vocab, state, fingerprint), best_path)
             emit({"phase": "Эпоха завершена", "epoch": epoch + 1, "epochs": epochs,
@@ -482,7 +500,14 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                   "val_loss": val_loss, "elapsed": elapsed_total, "budget": total_budget,
                   "speed": total_examples / max(elapsed_total, 1e-6),
                   "learning_rate": optimizer.param_groups[0]["lr"],
-                  "train_losses": train_history[-300:], "val_losses": val_history[-300:]})
+                  "train_losses": train_history[-300:], "val_losses": val_history[-300:],
+                  "fishing_bad_checks": fishing_bad_checks,
+                  "fishing_patience": fishing_patience if fishing_enabled else 0})
+            if fishing_enabled and fishing_bad_checks >= fishing_patience:
+                stop_reason = "fishing_stagnation"
+                emit({"phase": "Ловля завершена",
+                      "message": f"Качество не улучшалось {fishing_bad_checks} проверок подряд. LAST и лучший BEST сохранены.",
+                      "fishing_bad_checks": fishing_bad_checks})
         if stop_reason != "completed":
             break
         if max_examples and total_examples >= max_examples:
