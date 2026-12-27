@@ -243,6 +243,7 @@ class MainWindow(QMainWindow):
         self.last_progress = {}
         self.loaded_model = None
         self.loaded_checkpoint_path = None
+        self.brain_verified = False
         self.settings_store = QSettings("Non's", "MiniGPT-Brain-Labs")
         self.quality_memory = QualityMemory(APP_DIR / "quality_memory.sqlite3")
         self.last_prompt = ""
@@ -310,21 +311,32 @@ class MainWindow(QMainWindow):
         title.setObjectName("heading")
         layout.addWidget(title)
         layout.addWidget(muted("Управление контрольными точками Non's MiniGPT v1.0. Старые Brain JSON остаются нетронутыми."))
-        info, info_layout = card("Состояние модели")
-        self.checkpoint_info = muted("Контрольные точки ещё не созданы.")
-        info_layout.addWidget(self.checkpoint_info)
+        info, info_layout = card("Загрузка мозга")
+        info_layout.addWidget(muted(
+            "Здесь выбирается конкретный файл мозга (.pt). Загрузка проверяет, "
+            "что файл читается и содержит совместимую архитектуру. Затем отдельно запусти проверку."
+        ))
+        self.brain_file_label = QLabel("Файл не выбран")
+        self.brain_file_label.setWordWrap(True)
+        self.brain_file_label.setStyleSheet("font-weight:700;color:#ffffff;padding:8px;")
+        info_layout.addWidget(self.brain_file_label)
         actions = QHBoxLayout()
-        self.load_best_btn = QPushButton("Загрузить BEST")
-        self.load_best_btn.clicked.connect(lambda: self._inspect_checkpoint(MODEL_DIR / "BEST.pt"))
-        self.load_last_btn = QPushButton("Загрузить LAST")
-        self.load_last_btn.clicked.connect(lambda: self._inspect_checkpoint(MODEL_DIR / "LAST.pt"))
-        self.open_checkpoint_btn = QPushButton("Открыть файл…")
-        self.open_checkpoint_btn.clicked.connect(self._open_checkpoint)
-        actions.addWidget(self.load_best_btn)
-        actions.addWidget(self.load_last_btn)
-        actions.addWidget(self.open_checkpoint_btn)
+        self.load_brain_btn = QPushButton("Загрузить мозг…")
+        self.load_brain_btn.setObjectName("primary")
+        self.load_brain_btn.clicked.connect(self._open_checkpoint)
+        self.check_brain_btn = QPushButton("Проверить мозг")
+        self.check_brain_btn.setEnabled(False)
+        self.check_brain_btn.clicked.connect(self._check_loaded_brain)
+        actions.addWidget(self.load_brain_btn)
+        actions.addWidget(self.check_brain_btn)
         info_layout.addLayout(actions)
+        self.brain_check_result = muted("Сначала выбери и загрузи файл.")
+        info_layout.addWidget(self.brain_check_result)
         layout.addWidget(info)
+        details, details_layout = card("Информация о мозге")
+        self.checkpoint_info = muted("Нет загруженного мозга.")
+        details_layout.addWidget(self.checkpoint_info)
+        layout.addWidget(details)
         layout.addStretch(1)
         return page
 
@@ -882,7 +894,13 @@ class MainWindow(QMainWindow):
             f"Папка моделей: {MODEL_DIR}\n"
             "Контрольные точки записываются атомарно. BEST обновляется только при улучшении validation loss."
         )
-        self.model_status.setText("Мозг: контрольные точки найдены" if best or last else "Мозг: не загружен")
+        if not self.loaded_checkpoint_path:
+            self.model_status.setText("Мозг: не загружен")
+            self.checkpoint_info.setText(
+                f"Доступные файлы обучения: BEST {'есть' if best else 'нет'} · "
+                f"LAST {'есть' if last else 'нет'}\nПапка: {MODEL_DIR}\n"
+                "Наличие checkpoint не означает, что мозг уже загружен."
+            )
 
     def _inspect_checkpoint(self, path: Path):
         if not path.is_file():
@@ -891,28 +909,81 @@ class MainWindow(QMainWindow):
         try:
             _model, payload = load_checkpoint(path, torch.device("cpu"))
             self.loaded_model = _model
-            self.loaded_checkpoint_path = path
+            self.loaded_checkpoint_path = path.resolve()
+            self.brain_verified = False
+            self.check_brain_btn.setEnabled(True)
             cfg = payload["config"]
             state = payload.get("state", {})
-            QMessageBox.information(self, "Контрольная точка",
-                f"Файл: {path.name}\nСловарь: {len(payload['vocab']):,}\n"
-                f"Контекст: {cfg['context_size']}\nПараметров: {sum(p.numel() for p in _model.parameters()):,}\n"
-                f"Эпоха: {state.get('epoch', 0)}\nПримеров: {state.get('examples_seen', 0):,}")
-            self.model_status.setText(f"Мозг: {path.name}")
+            parameters = sum(p.numel() for p in _model.parameters())
+            self.brain_file_label.setText(str(path.resolve()))
+            self.brain_check_result.setText("Файл загружен. Проверка ещё не выполнена.")
+            self.checkpoint_info.setText(
+                f"Архитектура: Causal Transformer\n"
+                f"Словарь: {len(payload['vocab']):,} токенов\n"
+                f"Контекст: {cfg['context_size']}\nПараметров: {parameters:,}\n"
+                f"Эпоха: {state.get('epoch', 0)}\n"
+                f"Примеров обучения: {state.get('examples_seen', 0):,}"
+            )
+            self.model_status.setText(f"Мозг: загружен · {path.name}")
+            self._log(f"Загружен мозг: {path.name}. Ожидает проверки.")
         except Exception as exc:
-            QMessageBox.warning(self, "Ошибка контрольной точки", str(exc))
+            self.loaded_model = None
+            self.loaded_checkpoint_path = None
+            self.brain_verified = False
+            self.check_brain_btn.setEnabled(False)
+            self.brain_file_label.setText("Файл не загружен")
+            self.brain_check_result.setText(f"Ошибка загрузки: {exc}")
+            self.model_status.setText("Мозг: ошибка загрузки")
+            QMessageBox.warning(self, "Ошибка загрузки мозга", str(exc))
+
+    def _check_loaded_brain(self):
+        if self.loaded_model is None or self.loaded_checkpoint_path is None:
+            QMessageBox.information(self, "Нет мозга", "Сначала загрузи файл мозга.")
+            return
+        try:
+            model = self.loaded_model
+            path = self.loaded_checkpoint_path
+            if not path.is_file():
+                raise FileNotFoundError(f"Файл больше не существует: {path}")
+            if not all(torch.isfinite(parameter).all().item() for parameter in model.parameters()):
+                raise ValueError("В весах обнаружены NaN или Inf.")
+            if model.parameter_count() <= 0:
+                raise ValueError("В модели нет обучаемых параметров.")
+            self.brain_verified = True
+            self.brain_check_result.setText(
+                "Проверка пройдена: файл читается, веса конечны, архитектура загружена. "
+                "Мозг готов к тестированию."
+            )
+            self.model_status.setText(f"Мозг: проверен · {path.name}")
+            self._log(f"Проверка мозга пройдена: {path.name}.")
+            self.generate_button.setEnabled(True)
+        except Exception as exc:
+            self.brain_verified = False
+            self.brain_check_result.setText(f"Проверка не пройдена: {exc}")
+            self.model_status.setText("Мозг: проверка не пройдена")
+            self.generate_button.setEnabled(False)
+            QMessageBox.warning(self, "Проверка мозга", str(exc))
 
     def _open_checkpoint(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Открыть контрольную точку", str(MODEL_DIR), "MiniGPT checkpoint (*.pt)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Выбрать мозг Non's MiniGPT", str(MODEL_DIR),
+            "Мозг Non's MiniGPT (*.pt)"
+        )
         if path:
             self._inspect_checkpoint(Path(path))
 
     def _generate(self):
-        checkpoint = self.loaded_checkpoint_path if self.loaded_checkpoint_path and self.loaded_checkpoint_path.is_file() else MODEL_DIR / "BEST.pt"
+        checkpoint = self.loaded_checkpoint_path
+        if not self.brain_verified or self.loaded_model is None or checkpoint is None:
+            QMessageBox.information(
+                self, "Мозг не готов",
+                "Перейди во вкладку «Мозг», загрузи файл и нажми «Проверить мозг»."
+            )
+            self.tabs.setCurrentIndex(0)
+            return
         if not checkpoint.is_file():
-            checkpoint = MODEL_DIR / "LAST.pt"
-        if not checkpoint.is_file():
-            QMessageBox.information(self, "Модель не обучена", "Сначала обучи модель и создай контрольную точку.")
+            QMessageBox.warning(self, "Файл мозга не найден", "Загрузи мозг заново.")
+            self.brain_verified = False
             return
         prompt = self.prompt_edit.toPlainText().strip()
         if not prompt:
