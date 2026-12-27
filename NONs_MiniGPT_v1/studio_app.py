@@ -903,12 +903,18 @@ class MainWindow(QMainWindow):
             )
 
     def _inspect_checkpoint(self, path: Path):
+        self.brain_verified = False
+        self.generate_button.setEnabled(False)
+        self.check_brain_btn.setEnabled(False)
+        self.loaded_model = None
+        self.loaded_checkpoint_path = None
         if not path.is_file():
             QMessageBox.information(self, "Нет файла", f"Не найден файл: {path}")
             return
         try:
             _model, payload = load_checkpoint(path, torch.device("cpu"))
             self.loaded_model = _model
+            self._loaded_vocab = payload.get("vocab", [])
             self.loaded_checkpoint_path = path.resolve()
             self.brain_verified = False
             self.check_brain_btn.setEnabled(True)
@@ -947,6 +953,9 @@ class MainWindow(QMainWindow):
                 raise FileNotFoundError(f"Файл больше не существует: {path}")
             if not all(torch.isfinite(parameter).all().item() for parameter in model.parameters()):
                 raise ValueError("В весах обнаружены NaN или Inf.")
+            vocab_size = len(getattr(self, "_loaded_vocab", []))
+            if vocab_size and vocab_size != model.config.vocab_size:
+                raise ValueError("Размер словаря не совпадает с конфигурацией модели.")
             if model.parameter_count() <= 0:
                 raise ValueError("В модели нет обучаемых параметров.")
             self.brain_verified = True
