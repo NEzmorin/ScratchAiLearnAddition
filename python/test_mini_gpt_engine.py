@@ -82,6 +82,29 @@ class MiniGPTEngineTests(unittest.TestCase):
             self.assertEqual(tuned_payload["state"]["finetuned_from"], "BEST.pt")
             self.assertIn(result["status"], {"completed", "example_limit", "time_limit"})
 
+    def test_fishing_stops_after_validation_plateau(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dataset = self._dataset(root, 60)
+            output = root / "models"
+            settings = {
+                "context_size": 8, "vocab_size": 128, "batch_size": 4,
+                "minutes": 1, "epochs": 5, "max_examples": 0,
+                "learning_rate": 0.001, "device": "cpu", "mixed_precision": False,
+                "fishing_enabled": True, "fishing_patience": 1,
+                "fishing_min_delta": 0.001,
+            }
+            with patch("mini_gpt_engine._evaluate", return_value=(0.5, 1)):
+                result = train_minigpt(
+                    dataset, output, settings,
+                    stop_event=threading.Event(), emit=lambda _event: None,
+                )
+            self.assertEqual(result["status"], "fishing_stagnation")
+            self.assertTrue((output / "LAST.pt").is_file())
+            self.assertTrue((output / "BEST.pt").is_file())
+            _model, payload = load_checkpoint(output / "LAST.pt", torch.device("cpu"))
+            self.assertEqual(payload["state"]["fishing_bad_checks"], 1)
+
     def test_training_exception_writes_finite_emergency_last(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
