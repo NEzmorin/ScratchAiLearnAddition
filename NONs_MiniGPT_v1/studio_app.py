@@ -303,7 +303,7 @@ class MainWindow(QMainWindow):
         title = QLabel("Мозг модели")
         title.setObjectName("heading")
         layout.addWidget(title)
-        layout.addWidget(muted("Управление контрольными точками Non's MiniGPT v1.1. Старые Brain JSON остаются нетронутыми."))
+        layout.addWidget(muted("Управление контрольными точками Non's MiniGPT v1.0. Старые Brain JSON остаются нетронутыми."))
         info, info_layout = card("Состояние модели")
         self.checkpoint_info = muted("Контрольные точки ещё не созданы.")
         info_layout.addWidget(self.checkpoint_info)
@@ -373,7 +373,7 @@ class MainWindow(QMainWindow):
         heading = QLabel("Обучение модели")
         heading.setObjectName("heading")
         layout.addWidget(heading)
-        layout.addWidget(muted("Настройка и запуск Non's MiniGPT v1.1"))
+        layout.addWidget(muted("Настройка и запуск Non's MiniGPT v1.0"))
         columns = QGridLayout()
         columns.setHorizontalSpacing(14)
         columns.setVerticalSpacing(10)
@@ -381,7 +381,7 @@ class MainWindow(QMainWindow):
         params, p = card("Параметры обучения")
         form = QFormLayout()
         self.model_combo = QComboBox()
-        self.model_combo.addItem("Non's MiniGPT v1.1 · Causal Transformer", "non-mini-gpt-v1")
+        self.model_combo.addItem("Non's MiniGPT v1.0 · Causal Transformer", "non-mini-gpt-v1")
         self.model_combo.setEnabled(False)
         form.addRow("Модель", self.model_combo)
         self.dataset_label = QLabel("Датасет не выбран  •  Загрузить или выбрать…")
@@ -434,6 +434,20 @@ class MainWindow(QMainWindow):
         self.amp_check = QCheckBox("Смешанная точность (CUDA AMP)")
         self.amp_check.setChecked(True)
         form.addRow("", self.amp_check)
+        self.fishing_check = QCheckBox("Режим «Ловля» — останавливать обучение при застое")
+        self.fishing_check.setChecked(bool(self.settings_store.value("training/fishing_enabled", False, type=bool)))
+        form.addRow("", self.fishing_check)
+        self.fishing_patience_spin = QSpinBox()
+        self.fishing_patience_spin.setRange(1, 20)
+        self.fishing_patience_spin.setValue(int(self.settings_store.value("training/fishing_patience", 3)))
+        form.addRow("Проверок без улучшения до остановки", self.fishing_patience_spin)
+        self.fishing_delta_spin = QDoubleSpinBox()
+        self.fishing_delta_spin.setDecimals(4)
+        self.fishing_delta_spin.setRange(0.0, 1.0)
+        self.fishing_delta_spin.setSingleStep(0.001)
+        self.fishing_delta_spin.setValue(float(self.settings_store.value("training/fishing_min_delta", 0.001)))
+        form.addRow("Минимальное улучшение Validation Loss", self.fishing_delta_spin)
+        form.addRow("", muted("«Ловля» проверяет Validation Loss после каждой эпохи. Если отдельной validation-выборки нет, режим автоматически отключается; BEST не перезаписывается ухудшенными результатами."))
         p.addLayout(form)
         columns.addWidget(params, 0, 0)
 
@@ -664,6 +678,9 @@ class MainWindow(QMainWindow):
             "heads": 4,
             "layers": 2,
             "ff_size": self.ff_spin.value(),
+            "fishing_enabled": self.fishing_check.isChecked(),
+            "fishing_patience": self.fishing_patience_spin.value(),
+            "fishing_min_delta": self.fishing_delta_spin.value(),
         }
 
     def _start_training(self, resume: bool, checkpoint_path: Path | None = None):
@@ -706,6 +723,9 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Датасет недоступен", str(exc))
             return
         self.dataset_path = path
+        self.settings_store.setValue("training/fishing_enabled", self.fishing_check.isChecked())
+        self.settings_store.setValue("training/fishing_patience", self.fishing_patience_spin.value())
+        self.settings_store.setValue("training/fishing_min_delta", self.fishing_delta_spin.value())
         self.loaded_model = None
         self.loaded_checkpoint_path = None
         self.budget = self.minutes_spin.value() * 60
@@ -755,6 +775,13 @@ class MainWindow(QMainWindow):
         if data.get("phase") == "Подготовка датасета":
             self.time_status.setText(f"Подготовка: {data.get('records_scanned', 0):,} записей")
             return
+        if data.get("phase") == "Ловля недоступна":
+            self._log(data.get("message", "Режим «Ловля» недоступен для этого датасета."))
+            return
+        if data.get("phase") == "Ловля завершена":
+            self._log(data.get("message", "Режим «Ловля» остановил обучение."))
+            self.time_status.setText("Ловля: обнаружен устойчивый застой")
+            return
         elapsed = float(data.get("elapsed", self.elapsed))
         budget = float(data.get("budget", self.budget))
         self.elapsed = elapsed
@@ -803,13 +830,20 @@ class MainWindow(QMainWindow):
         self._finish_controls()
         self._refresh_checkpoint_state()
         status = result.get("status", "completed")
-        self.time_status.setText(f"Завершено: {status}  •  {self._clock(result.get('elapsed', 0))}")
+        status_labels = {
+            "completed": "лимит эпох завершён",
+            "example_limit": "достигнут лимит примеров",
+            "time_limit": "достигнут лимит времени",
+            "stopped": "остановлено пользователем",
+            "fishing_stagnation": "«Ловля» обнаружила застой",
+        }
+        self.time_status.setText(f"Завершено: {status_labels.get(status, status)}  •  {self._clock(result.get('elapsed', 0))}")
         self.stat_examples.setText(f"{result.get('examples_seen', 0):,}")
         self._log(f"Обучение завершено: {status}; примеров: {result.get('examples_seen', 0):,}; параметров: {result.get('parameters', 0):,}")
         best_value = result.get("best_val_loss", float("nan"))
         best_text = f"{best_value:.5f}" if math.isfinite(float(best_value)) else "нет отдельной validation-выборки"
         QMessageBox.information(self, "Обучение завершено",
-                                f"Статус: {status}\nОбработано примеров: {result.get('examples_seen', 0):,}\n"
+                                f"Статус: {status_labels.get(status, status)}\nОбработано примеров: {result.get('examples_seen', 0):,}\n"
                                 f"Параметров: {result.get('parameters', 0):,}\nBEST validation loss: {best_text}")
 
     def _refresh_checkpoint_state(self):
