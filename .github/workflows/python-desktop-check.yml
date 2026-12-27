@@ -77,7 +77,7 @@ jobs:
       - name: Run MiniGPT training engine tests
         working-directory: python
         run: python -m unittest -v test_mini_gpt_engine
-      - name: Run NON'S MiniGPT v1.2 dataset preprocessing tests
+      - name: Run NON'S MiniGPT v1.0 dataset preprocessing tests
         working-directory: NONs_MiniGPT_v1
         run: python -m unittest -v test_dataset_preprocessor
 
