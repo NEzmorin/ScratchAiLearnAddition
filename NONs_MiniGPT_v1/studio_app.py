@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from mini_gpt_engine import train_minigpt, load_checkpoint, generate_reply
 from brain_engine import collect_dataset_paths
 from dataset_preprocessor import inspect_dataset
+from quality_memory import QualityMemory
 
 APP_DIR = Path(os.getenv("LOCALAPPDATA", Path.home())) / "NONsBrainLabs"
 MODEL_DIR = APP_DIR / "models"
@@ -243,6 +244,11 @@ class MainWindow(QMainWindow):
         self.loaded_model = None
         self.loaded_checkpoint_path = None
         self.settings_store = QSettings("Non's", "MiniGPT-Brain-Labs")
+        self.quality_memory = QualityMemory(APP_DIR / "quality_memory.sqlite3")
+        self.last_prompt = ""
+        self.last_answer = ""
+        self.last_generation_settings = {}
+        self.last_generation_checkpoint = ""
         self._build()
 
     def _build(self):
@@ -587,6 +593,21 @@ class MainWindow(QMainWindow):
         self.answer_box.setReadOnly(True)
         self.answer_box.setPlaceholderText("Ответ модели появится здесь.")
         b.addWidget(self.answer_box)
+        rating_row = QHBoxLayout()
+        self.like_button = QPushButton("👍 Хороший ответ")
+        self.like_button.setEnabled(False)
+        self.like_button.clicked.connect(lambda: self._rate_answer(1))
+        self.dislike_button = QPushButton("👎 Плохой ответ")
+        self.dislike_button.setEnabled(False)
+        self.dislike_button.clicked.connect(lambda: self._rate_answer(-1))
+        rating_row.addWidget(self.like_button)
+        rating_row.addWidget(self.dislike_button)
+        b.addLayout(rating_row)
+        self.quality_memory_status = muted(
+            f"Quality Memory: {self.quality_memory.count():,} сохранённых оценок. "
+            "Оценки хранятся локально отдельно от файлов модели."
+        )
+        b.addWidget(self.quality_memory_status)
         layout.addWidget(box)
         layout.addStretch(1)
         return page
@@ -897,7 +918,11 @@ class MainWindow(QMainWindow):
         if not prompt:
             return
         self.generate_button.setEnabled(False)
+        self.like_button.setEnabled(False)
+        self.dislike_button.setEnabled(False)
         self.answer_box.setPlainText("Генерация…")
+        self.last_prompt = prompt
+        self.last_generation_checkpoint = str(checkpoint)
         system_prompt = self.system_prompt_edit.toPlainText().strip()
         self.settings_store.setValue("generation/system_prompt", system_prompt)
         generation_settings = {
@@ -906,6 +931,7 @@ class MainWindow(QMainWindow):
             "no_repeat_ngram_size": self.ngram_spin.value(),
             "top_p": self.top_p_spin.value(),
         }
+        self.last_generation_settings = dict(generation_settings)
         self.generator = GenerateWorker(
             str(checkpoint), prompt, system_prompt, generation_settings
         )
@@ -915,11 +941,37 @@ class MainWindow(QMainWindow):
 
     def _generation_done(self, text: str):
         self.generate_button.setEnabled(True)
+        self.last_answer = text.strip()
         self.answer_box.setPlainText(text)
+        can_rate = bool(self.last_prompt and self.last_answer)
+        self.like_button.setEnabled(can_rate)
+        self.dislike_button.setEnabled(can_rate)
 
     def _generation_failed(self, message: str):
         self.generate_button.setEnabled(True)
+        self.like_button.setEnabled(False)
+        self.dislike_button.setEnabled(False)
         self.answer_box.setPlainText(message)
+
+    def _rate_answer(self, rating: int):
+        if not self.last_prompt or not self.last_answer:
+            return
+        try:
+            self.quality_memory.add_feedback(
+                self.last_prompt, self.last_answer, rating,
+                checkpoint=Path(self.last_generation_checkpoint).name,
+                generation_settings=self.last_generation_settings,
+            )
+            self.like_button.setEnabled(False)
+            self.dislike_button.setEnabled(False)
+            total = self.quality_memory.count()
+            label = "хороший" if rating > 0 else "плохой"
+            self.quality_memory_status.setText(
+                f"Quality Memory: {total:,} оценок. Последний ответ отмечен как {label}."
+            )
+            self._log(f"Оценка ответа сохранена в Quality Memory: {label}. Всего оценок: {total:,}.")
+        except Exception as exc:
+            QMessageBox.warning(self, "Не удалось сохранить оценку", str(exc))
 
     def closeEvent(self, event):
         if self.worker and self.worker.isRunning():
