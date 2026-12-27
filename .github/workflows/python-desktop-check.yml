@@ -80,6 +80,9 @@ jobs:
       - name: Run NON'S MiniGPT v1.0 dataset preprocessing tests
         working-directory: NONs_MiniGPT_v1
         run: python -m unittest -v test_dataset_preprocessor
+      - name: Run Quality Memory tests
+        working-directory: python
+        run: python -m unittest -v test_quality_memory
 
       - name: Run Brain Labs Studio UI smoke test offscreen
         working-directory: python
