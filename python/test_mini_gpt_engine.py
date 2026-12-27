@@ -4,6 +4,9 @@ import threading
 import unittest
 from unittest.mock import patch
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "NONs_MiniGPT_v1"))
 
 import torch
 
