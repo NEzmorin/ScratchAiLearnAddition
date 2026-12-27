@@ -25,6 +25,10 @@ class MiniGPTStudioSmokeTests(unittest.TestCase):
             self.assertFalse(window.like_button.isEnabled())
             self.assertFalse(window.dislike_button.isEnabled())
             self.assertIn("Quality Memory", window.quality_memory_status.text())
+            self.assertTrue(window.load_brain_btn.isEnabled())
+            self.assertFalse(window.check_brain_btn.isEnabled())
+            self.assertFalse(window.brain_verified)
+            self.assertIn("Файл не выбран", window.brain_file_label.text())
         finally:
             window.close()
 
