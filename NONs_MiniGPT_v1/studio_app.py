@@ -1201,8 +1201,8 @@ class MainWindow(QMainWindow):
         }
         confidence_threshold = self.confidence_threshold_spin.value()
         self.settings_store.setValue("generation/uncertainty_threshold", confidence_threshold)
-        generation_settings["uncertainty_threshold"] = confidence_threshold
         self.last_generation_settings = dict(generation_settings)
+        self.last_generation_settings["uncertainty_threshold"] = confidence_threshold
         self.generator = GenerateWorker(
             str(checkpoint), prompt, system_prompt, generation_settings,
             uncertainty_threshold=confidence_threshold,
