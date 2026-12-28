@@ -99,9 +99,12 @@ class MiniGPTEngineTests(unittest.TestCase):
             }
             with patch("mini_gpt_engine._evaluate", return_value=(0.5, 1)), \
                  patch("mini_gpt_engine._evaluate_generation_quality",
-                       return_value={"score": 50.0, "reference_f1": 40.0,
-                                     "repeat_rate": 5.0, "empty_rate": 0.0,
-                                     "samples": 4}):
+                       side_effect=[
+                           {"score": 50.0, "reference_f1": 40.0,
+                            "repeat_rate": 5.0, "empty_rate": 0.0, "samples": 4},
+                           {"score": 48.0, "reference_f1": 37.0,
+                            "repeat_rate": 7.0, "empty_rate": 0.0, "samples": 4},
+                       ]):
                 result = train_minigpt(
                     dataset, output, settings,
                     stop_event=threading.Event(), emit=lambda _event: None,
