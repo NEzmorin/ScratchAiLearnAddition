@@ -13,7 +13,7 @@ import torch
 from brain_engine import validation_record
 from mini_gpt_engine import (
     _build_vocab, _dataset_fingerprint, load_checkpoint, train_minigpt,
-    needs_clarification,
+    generate_reply, needs_clarification,
 )
 from non_mini_gpt import MiniGPTConfig, NonMiniGPT
 
@@ -31,6 +31,34 @@ class MiniGPTEngineTests(unittest.TestCase):
         self.assertEqual(output.shape[0], 1)
         self.assertGreaterEqual(confidence, 0.0)
         self.assertLessEqual(confidence, 1.0)
+
+    def test_smart_generation_ranks_multiple_candidates(self):
+        class FakeConfig:
+            context_size = 8
+
+        class FakeModel:
+            config = FakeConfig()
+
+            def __init__(self):
+                self.calls = 0
+                self.confidences = iter([0.3, 0.7, 0.5])
+
+            def generate(self, input_ids, **_kwargs):
+                self.calls += 1
+                suffix = torch.tensor([[5, 2]], dtype=torch.long, device=input_ids.device)
+                return torch.cat((input_ids, suffix), dim=1), next(self.confidences)
+
+        fake_model = FakeModel()
+        payload = {"vocab": ["<pad>", "<unk>", "<eos>", "<user>", "<assistant>", "привет"]}
+        with patch("mini_gpt_engine.load_checkpoint", return_value=(fake_model, payload)):
+            answer, _model, result = generate_reply(
+                "unused.pt", "привет", candidate_count=3
+            )
+        self.assertEqual(fake_model.calls, 3)
+        self.assertEqual(answer, "привет")
+        self.assertTrue(result["_smart_generation"]["enabled"])
+        self.assertEqual(result["_smart_generation"]["selected_candidate"], 2)
+        self.assertEqual(len(result["_smart_generation"]["candidates"]), 3)
 
     def test_clarification_detector_only_flags_obviously_contextual_prompts(self):
         self.assertTrue(needs_clarification("Что это?"))
