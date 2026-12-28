@@ -700,11 +700,13 @@ def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64
     ids = [user_id, *instruction_ids, *question_ids, assistant_id]
     input_ids = torch.tensor([ids[-model.config.context_size:]], dtype=torch.long, device=device)
     prompt_length = input_ids.shape[1]
-    output = model.generate(
+    output, generation_confidence = model.generate(
         input_ids, max_new_tokens=max_new_tokens, temperature=temperature, top_k=top_k,
         repetition_penalty=repetition_penalty, repetition_window=repetition_window,
         no_repeat_ngram_size=no_repeat_ngram_size, top_p=top_p,
+        return_confidence=True,
     )
+    payload["_generation_confidence"] = float(generation_confidence)
     inverse = vocab
     generated = [inverse[int(i)] for i in output[0].tolist()[prompt_length:]]
     generated = [token for token in generated if token not in SPECIAL]
