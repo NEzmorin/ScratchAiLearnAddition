@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections import Counter
 import os
 import random
 import tempfile
@@ -220,6 +221,107 @@ def _evaluate(model, loader, device, max_batches: int = 128):
     return total_loss / max(total_weight, 1e-8), batches
 
 
+def _build_generation_probes(paths: list[Path], context: int, length_mode: str,
+                            max_samples: int = 24, seed: int = 20261228) -> list[dict]:
+    """Build a stable-size reservoir of held-out Q&A prompts and reference answers."""
+    max_samples = max(1, min(int(max_samples), 256))
+    rng = random.Random(seed)
+    probes: list[dict] = []
+    seen: set[bytes] = set()
+    candidates = 0
+    for path in paths:
+        for record in iter_records(path):
+            if record.get("type") != "qa" or not validation_record(record):
+                continue
+            fingerprint = record_fingerprint(record)
+            if fingerprint in seen:
+                continue
+            seen.add(fingerprint)
+            for prepared in apply_length_policy(record, context, length_mode):
+                if prepared.get("type") != "qa":
+                    continue
+                question = str(prepared.get("user", "")).strip()
+                answer = str(prepared.get("assistant", "")).strip()
+                if not question or not answer:
+                    continue
+                item = {"question": question, "reference": answer}
+                candidates += 1
+                if len(probes) < max_samples:
+                    probes.append(item)
+                else:
+                    slot = rng.randrange(candidates)
+                    if slot < max_samples:
+                        probes[slot] = item
+    return probes
+
+
+@torch.no_grad()
+def _evaluate_generation_quality(model, probes: list[dict], vocab: list[str],
+                                 device: torch.device, max_new_tokens: int = 24,
+                                 seed: int = 1337) -> dict:
+    """Score generated answers against held-out references with fixed sampling seeds.
+
+    The score is a practical regression signal, not a substitute for human review:
+    70% token F1 against the reference, 20% non-repetition, and 10% non-empty output.
+    """
+    if not probes:
+        return {"score": float("nan"), "reference_f1": float("nan"),
+                "repeat_rate": float("nan"), "empty_rate": float("nan"), "samples": 0}
+    token_to_id = {token: index for index, token in enumerate(vocab)}
+    user_id = token_to_id.get("<user>", 3)
+    assistant_id = token_to_id.get("<assistant>", 4)
+    reference_scores = []
+    repeat_rates = []
+    empty_count = 0
+    was_training = model.training
+    model.eval()
+    try:
+        for index, probe in enumerate(probes):
+            question_ids = [token_to_id.get(token, 1) for token in tokenize(probe["question"])]
+            prompt = [user_id, *question_ids, assistant_id]
+            prompt = prompt[-model.config.context_size:]
+            input_ids = torch.tensor([prompt], dtype=torch.long, device=device)
+            # Restore the same RNG state for each fixed prompt on every epoch.
+            cuda_devices = [device.index if device.index is not None else torch.cuda.current_device()] if device.type == "cuda" else []
+            with torch.random.fork_rng(devices=cuda_devices):
+                torch.manual_seed(seed + index)
+                if device.type == "cuda":
+                    torch.cuda.manual_seed_all(seed + index)
+                output = model.generate(
+                    input_ids, max_new_tokens=max_new_tokens, temperature=0.8, top_k=40,
+                    repetition_penalty=1.12, repetition_window=32,
+                    no_repeat_ngram_size=3, top_p=0.92,
+                )
+            generated_ids = output[0, input_ids.shape[1]:].tolist()
+            generated_tokens = [vocab[token_id] for token_id in generated_ids
+                                if 0 <= token_id < len(vocab) and vocab[token_id] not in SPECIAL]
+            reference_tokens = tokenize(probe["reference"])
+            if not generated_tokens:
+                empty_count += 1
+            generated_counts = Counter(generated_tokens)
+            reference_counts = Counter(reference_tokens)
+            overlap = sum((generated_counts & reference_counts).values())
+            precision = overlap / max(1, len(generated_tokens))
+            recall = overlap / max(1, len(reference_tokens))
+            reference_scores.append((2 * precision * recall / (precision + recall))
+                                    if precision + recall else 0.0)
+            trigrams = [tuple(generated_tokens[i:i + 3])
+                        for i in range(max(0, len(generated_tokens) - 2))]
+            repeat_rates.append(
+                (len(trigrams) - len(set(trigrams))) / len(trigrams) if trigrams else 0.0
+            )
+    finally:
+        model.train(was_training)
+    reference_f1 = sum(reference_scores) / len(reference_scores)
+    repeat_rate = sum(repeat_rates) / len(repeat_rates)
+    empty_rate = empty_count / len(probes)
+    score = 100.0 * (0.70 * reference_f1 + 0.20 * (1.0 - repeat_rate)
+                     + 0.10 * (1.0 - empty_rate))
+    return {"score": score, "reference_f1": reference_f1 * 100.0,
+            "repeat_rate": repeat_rate * 100.0, "empty_rate": empty_rate * 100.0,
+            "samples": len(probes)}
+
+
 def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                   stop_event, emit: Progress, resume: bool = False):
     started = time.monotonic()
@@ -233,6 +335,10 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     fishing_enabled = bool(settings.get("fishing_enabled", False))
     fishing_patience = max(1, int(settings.get("fishing_patience", 3)))
     fishing_min_delta = max(0.0, float(settings.get("fishing_min_delta", 0.001)))
+    fishing_quality_min_delta = max(
+        0.0, float(settings.get("fishing_quality_min_delta", max(0.25, fishing_min_delta * 100.0)))
+    )
+    fishing_sample_count = max(1, min(int(settings.get("fishing_samples", 24)), 256))
     learning_rate = float(settings.get("learning_rate", 0.002))
     if not 1e-6 <= learning_rate <= 0.1:
         raise ValueError("Learning rate должен быть от 0.000001 до 0.1.")
@@ -380,11 +486,16 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     total_examples = int(state.get("examples_seen", 0))
     train_history = list(state.get("train_losses", []))
     val_history = list(state.get("val_losses", []))
-    fishing_bad_checks = int(state.get("fishing_bad_checks", 0))
-    fishing_reference = float(state.get("fishing_reference", best_val))
-    if fishing_enabled and val_loader is None:
+    fishing_metric_version = int(state.get("fishing_metric_version", 0))
+    fishing_bad_checks = int(state.get("fishing_bad_checks", 0)) if fishing_metric_version == 1 else 0
+    fishing_best_quality = float(state.get("fishing_best_quality", -math.inf)) if fishing_metric_version == 1 else -math.inf
+    generation_probes = (
+        _build_generation_probes(paths, config.context_size, length_mode, fishing_sample_count)
+        if fishing_enabled and val_loader is not None else []
+    )
+    if fishing_enabled and not generation_probes:
         emit({"phase": "Ловля недоступна",
-              "message": "Нет отдельной validation-выборки. Автоостановка по качеству отключена для этого запуска."})
+              "message": "В контрольной выборке нет подходящих Q&A-записей для проверки генерации."})
         fishing_enabled = False
     model.train()
 
@@ -474,22 +585,28 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                 # Do not disguise training loss as validation loss on tiny corpora.
                 val_loss = float("nan")
             val_history.append(val_loss)
+            generation_quality = (
+                _evaluate_generation_quality(model, generation_probes, vocab, device)
+                if fishing_enabled else None
+            )
             elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - training_started
             if math.isfinite(val_loss):
                 if val_loss < best_val:
                     best_val = val_loss
-                if fishing_enabled:
-                    if not math.isfinite(fishing_reference) or val_loss < fishing_reference - fishing_min_delta:
-                        fishing_reference = val_loss
-                        fishing_bad_checks = 0
-                    else:
-                        fishing_bad_checks += 1
+            if fishing_enabled and generation_quality is not None:
+                current_quality = float(generation_quality["score"])
+                if current_quality > fishing_best_quality + fishing_quality_min_delta:
+                    fishing_best_quality = current_quality
+                    fishing_bad_checks = 0
+                else:
+                    fishing_bad_checks += 1
             next_state = {"epoch": epoch + 1, "examples_seen": total_examples,
                           "best_val_loss": best_val, "train_losses": train_history,
                           "val_losses": val_history, "elapsed_total": elapsed_total,
                           "fallback_all_train": train_validation_filter is None,
                           "fishing_bad_checks": fishing_bad_checks,
-                          "fishing_reference": fishing_reference}
+                          "fishing_metric_version": 1,
+                          "fishing_best_quality": fishing_best_quality}
             # Keep fine-tuning/context migration provenance across every epoch.
             for metadata_key in ("finetuned_from", "context_migrated_from"):
                 if state.get(metadata_key) is not None:
@@ -499,7 +616,12 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             state = next_state
             payload = _make_payload(model, optimizer, model.config_dict(), vocab, state, fingerprint)
             _atomic_torch_save(payload, last_path)
-            if math.isfinite(val_loss) and val_loss <= best_val:
+            is_best_checkpoint = (
+                generation_quality is not None
+                and math.isfinite(float(generation_quality["score"]))
+                and float(generation_quality["score"]) >= fishing_best_quality
+            ) if fishing_enabled else (math.isfinite(val_loss) and val_loss <= best_val)
+            if is_best_checkpoint:
                 _atomic_torch_save(_make_payload(model, optimizer, model.config_dict(),
                                                   vocab, state, fingerprint), best_path)
             emit({"phase": "Эпоха завершена", "epoch": epoch + 1, "epochs": epochs,
@@ -509,12 +631,15 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                   "learning_rate": optimizer.param_groups[0]["lr"],
                   "train_losses": train_history[-300:], "val_losses": val_history[-300:],
                   "fishing_bad_checks": fishing_bad_checks,
-                  "fishing_patience": fishing_patience if fishing_enabled else 0})
+                  "fishing_patience": fishing_patience if fishing_enabled else 0,
+                  "fishing_quality": generation_quality,
+                  "fishing_best_quality": fishing_best_quality})
             if fishing_enabled and fishing_bad_checks >= fishing_patience:
-                stop_reason = "fishing_stagnation"
+                stop_reason = "fishing_quality_degradation"
                 emit({"phase": "Ловля завершена",
-                      "message": f"Качество не улучшалось {fishing_bad_checks} проверок подряд. LAST и лучший BEST сохранены.",
-                      "fishing_bad_checks": fishing_bad_checks})
+                      "message": f"Качество генерации не улучшалось {fishing_bad_checks} контрольных проверок подряд. LAST и лучший BEST сохранены.",
+                      "fishing_bad_checks": fishing_bad_checks,
+                      "fishing_best_quality": fishing_best_quality})
         if stop_reason != "completed":
             break
         if max_examples and total_examples >= max_examples:
@@ -533,6 +658,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             "best_val_loss": best_val, "last_checkpoint": str(last_path),
             "best_checkpoint": str(best_path) if best_path.exists() else None,
             "train_losses": train_history, "val_losses": val_history,
+            "fishing_best_quality": fishing_best_quality,
             "parameters": model.parameter_count(), "vocab_size": len(vocab)}
 
 
