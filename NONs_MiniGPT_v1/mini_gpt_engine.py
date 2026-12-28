@@ -599,7 +599,6 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             if fishing_enabled and generation_quality is not None:
                 current_quality = float(generation_quality["score"])
                 if current_quality > fishing_best_quality:
-                    improvement = current_quality - fishing_best_quality
                     fishing_best_quality = current_quality
                     fishing_bad_checks = 0
                 elif current_quality < fishing_best_quality - fishing_quality_min_delta:
