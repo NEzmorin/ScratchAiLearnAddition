@@ -204,24 +204,36 @@ class DatasetScanWorker(QThread):
 
 
 class GenerateWorker(QThread):
-    done = Signal(str)
+    done = Signal(str, float, bool)
     failed = Signal(str)
 
     def __init__(self, checkpoint: str, prompt: str, system_prompt: str = "",
-                 generation_settings: dict | None = None):
+                 generation_settings: dict | None = None,
+                 uncertainty_threshold: float = 0.0):
         super().__init__()
         self.checkpoint = checkpoint
         self.prompt = prompt
         self.system_prompt = system_prompt
         self.generation_settings = generation_settings or {}
+        self.uncertainty_threshold = max(0.0, min(100.0, float(uncertainty_threshold)))
 
     def run(self):
         try:
-            answer, _model, _payload = generate_reply(
+            answer, _model, payload = generate_reply(
                 self.checkpoint, self.prompt, system_prompt=self.system_prompt,
                 **self.generation_settings
             )
-            self.done.emit(answer.strip() or "Модель не сгенерировала текст.")
+            confidence = max(0.0, min(1.0, float(payload.get("_generation_confidence", 0.0))))
+            abstained = bool(
+                self.uncertainty_threshold > 0.0
+                and confidence * 100.0 < self.uncertainty_threshold
+            )
+            if abstained:
+                answer = (
+                    "Я не уверен, что могу дать надёжный ответ на этот вопрос. "
+                    "Попробуй уточнить формулировку или добавить контекст."
+                )
+            self.done.emit(answer.strip() or "Модель не сгенерировала текст.", confidence, abstained)
         except Exception as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
 
@@ -639,6 +651,18 @@ class MainWindow(QMainWindow):
         self.top_p_spin.setSingleStep(0.02)
         self.top_p_spin.setValue(0.92)
         generation_form.addRow("Top-p", self.top_p_spin)
+        self.confidence_threshold_spin = QDoubleSpinBox()
+        self.confidence_threshold_spin.setDecimals(1)
+        self.confidence_threshold_spin.setRange(0.0, 100.0)
+        self.confidence_threshold_spin.setSingleStep(1.0)
+        self.confidence_threshold_spin.setValue(float(
+            self.settings_store.value("generation/uncertainty_threshold", 8.0)
+        ))
+        generation_form.addRow("Порог отказа при низкой уверенности (%)", self.confidence_threshold_spin)
+        b.addWidget(muted(
+            "Эвристическая оценка вероятности токенов, а не проверка фактической истинности. "
+            "Если значение 0%, отказ отключён."
+        ))
         b.addLayout(generation_form)
 
         self.generate_button = QPushButton("Сгенерировать ответ")
@@ -649,6 +673,8 @@ class MainWindow(QMainWindow):
         self.answer_box.setReadOnly(True)
         self.answer_box.setPlaceholderText("Ответ модели появится здесь.")
         b.addWidget(self.answer_box)
+        self.confidence_status = muted("Оценка уверенности появится после генерации.")
+        b.addWidget(self.confidence_status)
         rating_row = QHBoxLayout()
         self.like_button = QPushButton("👍 Хороший ответ")
         self.like_button.setEnabled(False)
@@ -1173,18 +1199,27 @@ class MainWindow(QMainWindow):
             "no_repeat_ngram_size": self.ngram_spin.value(),
             "top_p": self.top_p_spin.value(),
         }
+        confidence_threshold = self.confidence_threshold_spin.value()
+        self.settings_store.setValue("generation/uncertainty_threshold", confidence_threshold)
+        generation_settings["uncertainty_threshold"] = confidence_threshold
         self.last_generation_settings = dict(generation_settings)
         self.generator = GenerateWorker(
-            str(checkpoint), prompt, system_prompt, generation_settings
+            str(checkpoint), prompt, system_prompt, generation_settings,
+            uncertainty_threshold=confidence_threshold,
         )
         self.generator.done.connect(self._generation_done)
         self.generator.failed.connect(self._generation_failed)
         self.generator.start()
 
-    def _generation_done(self, text: str):
+    def _generation_done(self, text: str, confidence: float, abstained: bool):
         self.generate_button.setEnabled(True)
         self.last_answer = text.strip()
         self.answer_box.setPlainText(text)
+        state = " · модель воздержалась от ответа" if abstained else ""
+        self.confidence_status.setText(
+            f"Эвристическая уверенность генерации: {confidence * 100:.1f}%{state}. "
+            "Это не вероятность фактической правильности."
+        )
         can_rate = bool(self.last_prompt and self.last_answer)
         self.like_button.setEnabled(can_rate)
         self.dislike_button.setEnabled(can_rate)
@@ -1194,6 +1229,7 @@ class MainWindow(QMainWindow):
         self.like_button.setEnabled(False)
         self.dislike_button.setEnabled(False)
         self.answer_box.setPlainText(message)
+        self.confidence_status.setText("Не удалось оценить уверенность из-за ошибки генерации.")
 
     def _rate_answer(self, rating: int):
         if not self.last_prompt or not self.last_answer:
