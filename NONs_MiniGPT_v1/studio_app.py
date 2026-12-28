@@ -1019,7 +1019,9 @@ class MainWindow(QMainWindow):
         current = self.export_folder_edit.text().strip() or str(Path.home() / "Downloads")
         folder = QFileDialog.getExistingDirectory(self, "Папка для экспорта", current)
         if folder:
-            self.export_folder_edit.setText(folder)
+            resolved = str(Path(folder).resolve())
+            self.export_folder_edit.setText(resolved)
+            self.settings_store.setValue("export/folder", resolved)
 
     def _export_checkpoint(self):
         source_name = self.export_source_combo.currentData()
