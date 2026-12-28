@@ -113,7 +113,9 @@ class MiniGPTEngineTests(unittest.TestCase):
             self.assertTrue((output / "LAST.pt").is_file())
             self.assertTrue((output / "BEST.pt").is_file())
             _model, payload = load_checkpoint(output / "LAST.pt", torch.device("cpu"))
-            self.assertEqual(payload["state"]["fishing_bad_checks"], 1)\n            self.assertEqual(payload["state"]["fishing_metric_version"], 1)\n            self.assertEqual(payload["state"]["fishing_best_quality"], 50.0)
+            self.assertEqual(payload["state"]["fishing_bad_checks"], 1)
+            self.assertEqual(payload["state"]["fishing_metric_version"], 1)
+            self.assertEqual(payload["state"]["fishing_best_quality"], 50.0)
 
     def test_training_exception_writes_finite_emergency_last(self):
         with tempfile.TemporaryDirectory() as temp:
