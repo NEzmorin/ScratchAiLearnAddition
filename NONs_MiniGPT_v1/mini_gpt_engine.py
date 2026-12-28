@@ -595,11 +595,16 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                     best_val = val_loss
             if fishing_enabled and generation_quality is not None:
                 current_quality = float(generation_quality["score"])
-                if current_quality > fishing_best_quality + fishing_quality_min_delta:
+                if current_quality > fishing_best_quality:
+                    improvement = current_quality - fishing_best_quality
                     fishing_best_quality = current_quality
                     fishing_bad_checks = 0
-                else:
+                elif current_quality < fishing_best_quality - fishing_quality_min_delta:
                     fishing_bad_checks += 1
+                else:
+                    # A flat result is not a regression. Only consecutive,
+                    # meaningful drops should trigger the fishing stop.
+                    fishing_bad_checks = 0
             next_state = {"epoch": epoch + 1, "examples_seen": total_examples,
                           "best_val_loss": best_val, "train_losses": train_history,
                           "val_losses": val_history, "elapsed_total": elapsed_total,
