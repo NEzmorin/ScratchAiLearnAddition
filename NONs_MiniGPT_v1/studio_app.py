@@ -452,7 +452,7 @@ class MainWindow(QMainWindow):
         self.amp_check = QCheckBox("Смешанная точность (CUDA AMP)")
         self.amp_check.setChecked(True)
         form.addRow("", self.amp_check)
-        self.fishing_check = QCheckBox("Режим «Ловля» — останавливать обучение при застое")
+        self.fishing_check = QCheckBox("Режим «Ловля» — останавливать обучение при ухудшении ответов")
         self.fishing_check.setChecked(bool(self.settings_store.value("training/fishing_enabled", False, type=bool)))
         form.addRow("", self.fishing_check)
         self.fishing_patience_spin = QSpinBox()
@@ -460,12 +460,16 @@ class MainWindow(QMainWindow):
         self.fishing_patience_spin.setValue(int(self.settings_store.value("training/fishing_patience", 3)))
         form.addRow("Проверок без улучшения до остановки", self.fishing_patience_spin)
         self.fishing_delta_spin = QDoubleSpinBox()
-        self.fishing_delta_spin.setDecimals(4)
-        self.fishing_delta_spin.setRange(0.0, 1.0)
-        self.fishing_delta_spin.setSingleStep(0.001)
-        self.fishing_delta_spin.setValue(float(self.settings_store.value("training/fishing_min_delta", 0.001)))
-        form.addRow("Минимальное улучшение Validation Loss", self.fishing_delta_spin)
-        form.addRow("", muted("«Ловля» проверяет Validation Loss после каждой эпохи. Если отдельной validation-выборки нет, режим автоматически отключается; BEST не перезаписывается ухудшенными результатами."))
+        self.fishing_delta_spin.setDecimals(2)
+        self.fishing_delta_spin.setRange(0.0, 10.0)
+        self.fishing_delta_spin.setSingleStep(0.05)
+        self.fishing_delta_spin.setValue(float(self.settings_store.value("training/fishing_min_delta", 0.25)))
+        form.addRow("Минимальное улучшение качества (из 100)", self.fishing_delta_spin)
+        self.fishing_samples_spin = QSpinBox()
+        self.fishing_samples_spin.setRange(4, 128)
+        self.fishing_samples_spin.setValue(int(self.settings_store.value("training/fishing_samples", 24)))
+        form.addRow("Контрольных вопросов для генерации", self.fishing_samples_spin)
+        form.addRow("", muted("«Ловля» резервирует 10% исходных записей, исключает их из обучения и после каждой эпохи проверяет фиксированный набор Q&A. BEST выбирается по качеству ответов; Validation Loss остаётся отдельной диагностикой."))
         p.addLayout(form)
         columns.addWidget(params, 0, 0)
 
@@ -714,6 +718,7 @@ class MainWindow(QMainWindow):
             "fishing_enabled": self.fishing_check.isChecked(),
             "fishing_patience": self.fishing_patience_spin.value(),
             "fishing_min_delta": self.fishing_delta_spin.value(),
+            "fishing_samples": self.fishing_samples_spin.value(),
         }
 
     def _start_training(self, resume: bool, checkpoint_path: Path | None = None):
@@ -759,6 +764,7 @@ class MainWindow(QMainWindow):
         self.settings_store.setValue("training/fishing_enabled", self.fishing_check.isChecked())
         self.settings_store.setValue("training/fishing_patience", self.fishing_patience_spin.value())
         self.settings_store.setValue("training/fishing_min_delta", self.fishing_delta_spin.value())
+        self.settings_store.setValue("training/fishing_samples", self.fishing_samples_spin.value())
         self.loaded_model = None
         self.loaded_checkpoint_path = None
         self.budget = self.minutes_spin.value() * 60
@@ -813,7 +819,7 @@ class MainWindow(QMainWindow):
             return
         if data.get("phase") == "Ловля завершена":
             self._log(data.get("message", "Режим «Ловля» остановил обучение."))
-            self.time_status.setText("Ловля: обнаружен устойчивый застой")
+            self.time_status.setText("Ловля: обнаружено ухудшение качества ответов")
             return
         elapsed = float(data.get("elapsed", self.elapsed))
         budget = float(data.get("budget", self.budget))
@@ -834,6 +840,20 @@ class MainWindow(QMainWindow):
             else:
                 self.loss_label.setText(f"Train Loss: {float(data['train_loss']):.5f}     Validation Loss: нет отдельной выборки")
         if data.get("phase") == "Эпоха завершена":
+            quality = data.get("fishing_quality")
+            if quality:
+                self.loss_label.setText(
+                    f"Train Loss: {float(data.get('train_loss', 0)):.5f}     "
+                    f"Validation Loss: {float(data.get('val_loss', float('nan'))):.5f}     "
+                    f"Качество ответов: {float(quality.get('score', 0)):.1f}/100"
+                )
+                self._log(
+                    f"Ловля: качество {quality['score']:.1f}/100; "
+                    f"совпадение с ответом {quality['reference_f1']:.1f}%; "
+                    f"повторы {quality['repeat_rate']:.1f}%; "
+                    f"пустые ответы {quality['empty_rate']:.1f}% "
+                    f"({quality['samples']} вопросов)."
+                )
             self.train_history = data.get("train_losses", self.train_history)
             self.val_history = data.get("val_losses", self.val_history)
             self.loss_chart.set_series(self.train_history, self.val_history)
@@ -869,6 +889,7 @@ class MainWindow(QMainWindow):
             "time_limit": "достигнут лимит времени",
             "stopped": "остановлено пользователем",
             "fishing_stagnation": "«Ловля» обнаружила застой",
+            "fishing_quality_degradation": "«Ловля» обнаружила ухудшение качества ответов",
         }
         self.time_status.setText(f"Завершено: {status_labels.get(status, status)}  •  {self._clock(result.get('elapsed', 0))}")
         self.stat_examples.setText(f"{result.get('examples_seen', 0):,}")
