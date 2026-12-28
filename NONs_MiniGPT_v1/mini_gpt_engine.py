@@ -489,6 +489,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
     fishing_metric_version = int(state.get("fishing_metric_version", 0))
     fishing_bad_checks = int(state.get("fishing_bad_checks", 0)) if fishing_metric_version == 1 else 0
     fishing_best_quality = float(state.get("fishing_best_quality", -math.inf)) if fishing_metric_version == 1 else -math.inf
+    fishing_quality_history = list(state.get("fishing_quality_history", [])) if fishing_metric_version == 1 else []
     generation_probes = (
         _build_generation_probes(paths, config.context_size, length_mode, fishing_sample_count)
         if fishing_enabled and val_loader is not None else []
@@ -589,6 +590,8 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                 _evaluate_generation_quality(model, generation_probes, vocab, device)
                 if fishing_enabled else None
             )
+            if generation_quality is not None:
+                fishing_quality_history.append(float(generation_quality["score"]))
             elapsed_total = float(state.get("elapsed_before", 0.0)) + time.monotonic() - training_started
             if math.isfinite(val_loss):
                 if val_loss < best_val:
@@ -611,7 +614,8 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                           "fallback_all_train": train_validation_filter is None,
                           "fishing_bad_checks": fishing_bad_checks,
                           "fishing_metric_version": 1,
-                          "fishing_best_quality": fishing_best_quality}
+                          "fishing_best_quality": fishing_best_quality,
+                          "fishing_quality_history": fishing_quality_history}
             # Keep fine-tuning/context migration provenance across every epoch.
             for metadata_key in ("finetuned_from", "context_migrated_from"):
                 if state.get(metadata_key) is not None:
@@ -638,6 +642,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                   "fishing_bad_checks": fishing_bad_checks,
                   "fishing_patience": fishing_patience if fishing_enabled else 0,
                   "fishing_quality": generation_quality,
+                  "fishing_quality_history": fishing_quality_history[-300:],
                   "fishing_best_quality": fishing_best_quality})
             if fishing_enabled and fishing_bad_checks >= fishing_patience:
                 stop_reason = "fishing_quality_degradation"
@@ -664,6 +669,7 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             "best_checkpoint": str(best_path) if best_path.exists() else None,
             "train_losses": train_history, "val_losses": val_history,
             "fishing_best_quality": fishing_best_quality,
+            "fishing_quality_history": fishing_quality_history,
             "parameters": model.parameter_count(), "vocab_size": len(vocab)}
 
 
