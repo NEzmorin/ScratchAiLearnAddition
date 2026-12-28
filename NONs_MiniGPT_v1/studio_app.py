@@ -225,7 +225,7 @@ class GenerateWorker(QThread):
                 self.done.emit(
                     "Уточни, пожалуйста, что именно ты имеешь в виду. "
                     "В текущем сообщении не хватает контекста.",
-                    0.0, True,
+                    0.0, True, "",
                 )
                 return
             answer, _model, payload = generate_reply(
