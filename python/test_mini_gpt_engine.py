@@ -97,16 +97,20 @@ class MiniGPTEngineTests(unittest.TestCase):
                 "fishing_enabled": True, "fishing_patience": 1,
                 "fishing_min_delta": 0.001,
             }
-            with patch("mini_gpt_engine._evaluate", return_value=(0.5, 1)):
+            with patch("mini_gpt_engine._evaluate", return_value=(0.5, 1)), \
+                 patch("mini_gpt_engine._evaluate_generation_quality",
+                       return_value={"score": 50.0, "reference_f1": 40.0,
+                                     "repeat_rate": 5.0, "empty_rate": 0.0,
+                                     "samples": 4}):
                 result = train_minigpt(
                     dataset, output, settings,
                     stop_event=threading.Event(), emit=lambda _event: None,
                 )
-            self.assertEqual(result["status"], "fishing_stagnation")
+            self.assertEqual(result["status"], "fishing_quality_degradation")
             self.assertTrue((output / "LAST.pt").is_file())
             self.assertTrue((output / "BEST.pt").is_file())
             _model, payload = load_checkpoint(output / "LAST.pt", torch.device("cpu"))
-            self.assertEqual(payload["state"]["fishing_bad_checks"], 1)
+            self.assertEqual(payload["state"]["fishing_bad_checks"], 1)\n            self.assertEqual(payload["state"]["fishing_metric_version"], 1)\n            self.assertEqual(payload["state"]["fishing_best_quality"], 50.0)
 
     def test_training_exception_writes_finite_emergency_last(self):
         with tempfile.TemporaryDirectory() as temp:
