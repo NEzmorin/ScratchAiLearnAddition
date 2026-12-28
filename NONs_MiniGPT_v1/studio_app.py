@@ -204,18 +204,20 @@ class DatasetScanWorker(QThread):
 
 
 class GenerateWorker(QThread):
-    done = Signal(str, float, bool)
+    done = Signal(str, float, bool, str)
     failed = Signal(str)
 
     def __init__(self, checkpoint: str, prompt: str, system_prompt: str = "",
                  generation_settings: dict | None = None,
-                 uncertainty_threshold: float = 0.0):
+                 uncertainty_threshold: float = 0.0,
+                 candidate_count: int = 1):
         super().__init__()
         self.checkpoint = checkpoint
         self.prompt = prompt
         self.system_prompt = system_prompt
         self.generation_settings = generation_settings or {}
         self.uncertainty_threshold = max(0.0, min(100.0, float(uncertainty_threshold)))
+        self.candidate_count = max(1, min(7, int(candidate_count)))
 
     def run(self):
         try:
@@ -228,7 +230,7 @@ class GenerateWorker(QThread):
                 return
             answer, _model, payload = generate_reply(
                 self.checkpoint, self.prompt, system_prompt=self.system_prompt,
-                **self.generation_settings
+                candidate_count=self.candidate_count, **self.generation_settings
             )
             confidence = max(0.0, min(1.0, float(payload.get("_generation_confidence", 0.0))))
             abstained = bool(
@@ -240,7 +242,17 @@ class GenerateWorker(QThread):
                     "Я не уверен, что могу дать надёжный ответ на этот вопрос. "
                     "Попробуй уточнить формулировку или добавить контекст."
                 )
-            self.done.emit(answer.strip() or "Модель не сгенерировала текст.", confidence, abstained)
+            smart = payload.get("_smart_generation", {})
+            candidate_note = ""
+            if smart.get("enabled"):
+                candidate_note = (
+                    f"Выбран вариант {smart.get('selected_candidate')}/{smart.get('candidate_count')} "
+                    f"· оценка {float(smart.get('score', 0.0)):.1f}/100"
+                )
+            self.done.emit(
+                answer.strip() or "Модель не сгенерировала текст.",
+                confidence, abstained, candidate_note,
+            )
         except Exception as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
 
@@ -658,6 +670,19 @@ class MainWindow(QMainWindow):
         self.top_p_spin.setSingleStep(0.02)
         self.top_p_spin.setValue(0.92)
         generation_form.addRow("Top-p", self.top_p_spin)
+        self.smart_generation_check = QCheckBox("Умный ответ — сравнить несколько вариантов")
+        self.smart_generation_check.setChecked(bool(
+            self.settings_store.value("generation/smart_enabled", False, type=bool)
+        ))
+        generation_form.addRow("", self.smart_generation_check)
+        self.smart_candidates_spin = QSpinBox()
+        self.smart_candidates_spin.setRange(2, 7)
+        self.smart_candidates_spin.setValue(int(
+            self.settings_store.value("generation/smart_candidates", 5)
+        ))
+        self.smart_candidates_spin.setEnabled(self.smart_generation_check.isChecked())
+        self.smart_generation_check.toggled.connect(self.smart_candidates_spin.setEnabled)
+        generation_form.addRow("Количество вариантов", self.smart_candidates_spin)
         self.confidence_threshold_spin = QDoubleSpinBox()
         self.confidence_threshold_spin.setDecimals(1)
         self.confidence_threshold_spin.setRange(0.0, 100.0)
@@ -1216,15 +1241,23 @@ class MainWindow(QMainWindow):
         self.settings_store.setValue("generation/uncertainty_threshold", confidence_threshold)
         self.last_generation_settings = dict(generation_settings)
         self.last_generation_settings["uncertainty_threshold"] = confidence_threshold
+        smart_enabled = self.smart_generation_check.isChecked()
+        candidate_count = self.smart_candidates_spin.value() if smart_enabled else 1
+        self.settings_store.setValue("generation/smart_enabled", smart_enabled)
+        self.settings_store.setValue("generation/smart_candidates", self.smart_candidates_spin.value())
+        self.last_generation_settings["smart_generation"] = smart_enabled
+        self.last_generation_settings["candidate_count"] = candidate_count
         self.generator = GenerateWorker(
             str(checkpoint), prompt, system_prompt, generation_settings,
             uncertainty_threshold=confidence_threshold,
+            candidate_count=candidate_count,
         )
         self.generator.done.connect(self._generation_done)
         self.generator.failed.connect(self._generation_failed)
         self.generator.start()
 
-    def _generation_done(self, text: str, confidence: float, abstained: bool):
+    def _generation_done(self, text: str, confidence: float, abstained: bool,
+                         candidate_note: str = ""):
         self.generate_button.setEnabled(True)
         self.last_answer = text.strip()
         self.answer_box.setPlainText(text)
@@ -1234,6 +1267,7 @@ class MainWindow(QMainWindow):
         self.confidence_status.setText(
             f"Эвристическая уверенность генерации: {confidence * 100:.1f}%{state}. "
             "Это не вероятность фактической правильности."
+            + (f"\n{candidate_note}" if candidate_note else "")
         )
         can_rate = bool(self.last_prompt and self.last_answer)
         self.like_button.setEnabled(can_rate)
