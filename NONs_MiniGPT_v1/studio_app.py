@@ -7,6 +7,7 @@ import os
 import sys
 import time
 import threading
+import shutil
 from pathlib import Path
 
 import torch
@@ -337,6 +338,37 @@ class MainWindow(QMainWindow):
         self.checkpoint_info = muted("Нет загруженного мозга.")
         details_layout.addWidget(self.checkpoint_info)
         layout.addWidget(details)
+
+        export_box, export_layout = card("Экспорт BEST / LAST")
+        export_layout.addWidget(muted(
+            "Сохрани отдельную копию контрольной точки в «Загрузки» или выбранную папку. "
+            "Экспорт не меняет активный мозг и не перезаписывает исходный BEST/LAST."
+        ))
+        export_form = QFormLayout()
+        self.export_source_combo = QComboBox()
+        self.export_source_combo.addItem("BEST — лучший checkpoint", "BEST")
+        self.export_source_combo.addItem("LAST — последний checkpoint", "LAST")
+        export_form.addRow("Что экспортировать", self.export_source_combo)
+        self.export_filename_edit = QLineEdit("MiniGPT-BEST.pt")
+        self.export_filename_edit.setPlaceholderText("Имя файла, например MiniGPT-BEST.pt")
+        export_form.addRow("Имя файла", self.export_filename_edit)
+        folder_row = QHBoxLayout()
+        default_downloads = Path.home() / "Downloads"
+        saved_export_folder = self.settings_store.value("export/folder", str(default_downloads))
+        self.export_folder_edit = QLineEdit(str(saved_export_folder))
+        self.export_folder_edit.setPlaceholderText("Папка экспорта…")
+        self.export_folder_edit.setReadOnly(True)
+        browse_export_folder = QPushButton("Выбрать папку…")
+        browse_export_folder.clicked.connect(self._browse_export_folder)
+        folder_row.addWidget(self.export_folder_edit, 1)
+        folder_row.addWidget(browse_export_folder)
+        export_form.addRow("Папка сохранения", folder_row)
+        export_layout.addLayout(export_form)
+        self.export_button = QPushButton("Экспортировать копию")
+        self.export_button.setObjectName("primary")
+        self.export_button.clicked.connect(self._export_checkpoint)
+        export_layout.addWidget(self.export_button, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(export_box)
         layout.addStretch(1)
         return page
 
@@ -911,7 +943,7 @@ class MainWindow(QMainWindow):
         self.checkpoint_info.setText(
             f"BEST: {'есть' if best else 'нет'}  •  LAST: {'есть' if last else 'нет'}\n"
             f"Папка моделей: {MODEL_DIR}\n"
-            "Контрольные точки записываются атомарно. BEST обновляется только при улучшении validation loss."
+            "Контрольные точки записываются атомарно. BEST выбирается по метрике активного режима обучения."
         )
         if not self.loaded_checkpoint_path:
             self.model_status.setText("Мозг: не загружен")
@@ -920,6 +952,64 @@ class MainWindow(QMainWindow):
                 f"LAST {'есть' if last else 'нет'}\nПапка: {MODEL_DIR}\n"
                 "Наличие checkpoint не означает, что мозг уже загружен."
             )
+        if hasattr(self, "export_button"):
+            self.export_button.setEnabled(idle and (best or last))
+
+    def _browse_export_folder(self):
+        current = self.export_folder_edit.text().strip() or str(Path.home() / "Downloads")
+        folder = QFileDialog.getExistingDirectory(self, "Папка для экспорта", current)
+        if folder:
+            self.export_folder_edit.setText(folder)
+
+    def _export_checkpoint(self):
+        source_name = self.export_source_combo.currentData()
+        source = MODEL_DIR / f"{source_name}.pt"
+        if not source.is_file():
+            QMessageBox.information(
+                self, "Checkpoint не найден",
+                f"Файл {source_name}.pt ещё не создан. Сначала обучи модель."
+            )
+            return
+
+        filename = self.export_filename_edit.text().strip()
+        if not filename:
+            QMessageBox.information(self, "Нужно имя файла", "Введи имя экспортируемого файла.")
+            return
+        if Path(filename).name != filename or filename in {".", ".."}:
+            QMessageBox.warning(self, "Некорректное имя", "Укажи только имя файла без пути к папке.")
+            return
+        if Path(filename).suffix.lower() != ".pt":
+            filename += ".pt"
+
+        folder = Path(self.export_folder_edit.text().strip() or (Path.home() / "Downloads")).expanduser()
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            destination = (folder / filename).resolve()
+            if destination == source.resolve():
+                QMessageBox.information(
+                    self, "Это исходный файл",
+                    "Выбери другое имя или папку: экспорт должен создавать отдельную копию."
+                )
+                return
+            if destination.exists():
+                answer = QMessageBox.question(
+                    self, "Файл уже существует",
+                    f"{destination.name} уже существует. Перезаписать экспортированную копию?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+            shutil.copy2(source, destination)
+            self.settings_store.setValue("export/folder", str(folder.resolve()))
+            self.export_folder_edit.setText(str(folder.resolve()))
+            self._log(f"Экспортирована копия {source_name}: {destination}")
+            QMessageBox.information(
+                self, "Экспорт завершён",
+                f"Копия {source_name}.pt сохранена:\n{destination}"
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Ошибка экспорта", f"Не удалось сохранить checkpoint:\n{exc}")
 
     def _inspect_checkpoint(self, path: Path):
         self.brain_verified = False
