@@ -11,10 +11,34 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "NONs_MiniGPT_v1"))
 import torch
 
 from brain_engine import validation_record
-from mini_gpt_engine import _build_vocab, _dataset_fingerprint, load_checkpoint, train_minigpt
+from mini_gpt_engine import (
+    _build_vocab, _dataset_fingerprint, load_checkpoint, train_minigpt,
+    needs_clarification,
+)
+from non_mini_gpt import MiniGPTConfig, NonMiniGPT
 
 
 class MiniGPTEngineTests(unittest.TestCase):
+    def test_generation_confidence_is_returned_as_bounded_score(self):
+        model = NonMiniGPT(MiniGPTConfig(
+            vocab_size=32, context_size=8, embedding_size=8,
+            heads=2, layers=1, ff_size=16,
+        ))
+        prompt = torch.tensor([[3, 4]], dtype=torch.long)
+        output, confidence = model.generate(
+            prompt, max_new_tokens=3, top_k=8, return_confidence=True
+        )
+        self.assertEqual(output.shape[0], 1)
+        self.assertGreaterEqual(confidence, 0.0)
+        self.assertLessEqual(confidence, 1.0)
+
+    def test_clarification_detector_only_flags_obviously_contextual_prompts(self):
+        self.assertTrue(needs_clarification("Что это?"))
+        self.assertTrue(needs_clarification("Сделай это"))
+        self.assertTrue(needs_clarification("А почему?"))
+        self.assertFalse(needs_clarification("Что такое трансформер?"))
+        self.assertFalse(needs_clarification("Привет!"))
+
     def _dataset(self, root: Path, count: int = 24) -> Path:
         path = root / "tiny.jsonl"
         with path.open("w", encoding="utf-8") as stream:
