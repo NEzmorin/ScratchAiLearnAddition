@@ -484,12 +484,19 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
                         fishing_bad_checks = 0
                     else:
                         fishing_bad_checks += 1
-            state = {"epoch": epoch + 1, "examples_seen": total_examples,
-                     "best_val_loss": best_val, "train_losses": train_history,
-                     "val_losses": val_history, "elapsed_total": elapsed_total,
-                     "fallback_all_train": train_validation_filter is None,
-                     "fishing_bad_checks": fishing_bad_checks,
-                     "fishing_reference": fishing_reference}
+            next_state = {"epoch": epoch + 1, "examples_seen": total_examples,
+                          "best_val_loss": best_val, "train_losses": train_history,
+                          "val_losses": val_history, "elapsed_total": elapsed_total,
+                          "fallback_all_train": train_validation_filter is None,
+                          "fishing_bad_checks": fishing_bad_checks,
+                          "fishing_reference": fishing_reference}
+            # Keep fine-tuning/context migration provenance across every epoch.
+            for metadata_key in ("finetuned_from", "context_migrated_from"):
+                if state.get(metadata_key) is not None:
+                    next_state[metadata_key] = state[metadata_key]
+            if context_migrated_from is not None:
+                next_state["context_migrated_from"] = context_migrated_from
+            state = next_state
             payload = _make_payload(model, optimizer, model.config_dict(), vocab, state, fingerprint)
             _atomic_torch_save(payload, last_path)
             if math.isfinite(val_loss) and val_loss <= best_val:
