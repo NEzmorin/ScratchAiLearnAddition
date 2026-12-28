@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QProgressBar, QGroupBox,
 )
 
-from mini_gpt_engine import train_minigpt, load_checkpoint, generate_reply
+from mini_gpt_engine import train_minigpt, load_checkpoint, generate_reply, tokenize
 from brain_engine import collect_dataset_paths
 from dataset_preprocessor import inspect_dataset
 from quality_memory import QualityMemory
@@ -602,11 +602,17 @@ class MainWindow(QMainWindow):
             "Если не знаешь ответа или не уверен, честно скажи об этом."
         ))
         b.addWidget(self.system_prompt_edit)
+        self.system_prompt_edit.textChanged.connect(self._save_system_prompt)
+        self.context_usage_label = muted("")
+        b.addWidget(self.context_usage_label)
+        self.prompt_edit.textChanged.connect(self._update_prompt_context_usage)
+        self.system_prompt_edit.textChanged.connect(self._update_prompt_context_usage)
         prompt_note = muted(
-            "Инструкция добавляется к контексту перед вопросом. Длинный промпт может "
-            "обрезаться из-за ограничения контекста модели; лучше писать кратко."
+            "Инструкция автоматически сохраняется между запусками. Она добавляется перед вопросом; "
+            "если контекста не хватает, сокращается сначала инструкция, а сам вопрос сохраняется."
         )
         b.addWidget(prompt_note)
+        self._update_prompt_context_usage()
 
         generation_form = QFormLayout()
         self.repeat_penalty_spin = QDoubleSpinBox()
@@ -1101,6 +1107,32 @@ class MainWindow(QMainWindow):
         )
         if path:
             self._inspect_checkpoint(Path(path))
+
+    def _save_system_prompt(self):
+        self.settings_store.setValue(
+            "generation/system_prompt", self.system_prompt_edit.toPlainText()
+        )
+
+    def _update_prompt_context_usage(self):
+        if not hasattr(self, "context_usage_label"):
+            return
+        context_size = (
+            self.loaded_model.config.context_size
+            if self.loaded_model is not None
+            else self.context_spin.value()
+        )
+        question_tokens = len(tokenize(self.prompt_edit.toPlainText().strip()))
+        instruction_tokens = len(tokenize(self.system_prompt_edit.toPlainText().strip()))
+        available_for_instruction = max(0, context_size - question_tokens - 2)
+        used_instruction = min(instruction_tokens, available_for_instruction)
+        dropped = max(0, instruction_tokens - used_instruction)
+        remaining = max(0, context_size - question_tokens - used_instruction - 2)
+        self.context_usage_label.setText(
+            f"Контекст: {context_size} токенов · вопрос: {question_tokens} · "
+            f"инструкция: {used_instruction}/{instruction_tokens} · "
+            f"свободно: {remaining}"
+            + (f" · будет отброшено токенов инструкции: {dropped}" if dropped else "")
+        )
 
     def _generate(self):
         checkpoint = self.loaded_checkpoint_path
