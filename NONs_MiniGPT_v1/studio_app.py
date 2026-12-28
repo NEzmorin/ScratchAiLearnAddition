@@ -348,6 +348,7 @@ class MainWindow(QMainWindow):
         self.export_source_combo = QComboBox()
         self.export_source_combo.addItem("BEST — лучший checkpoint", "BEST")
         self.export_source_combo.addItem("LAST — последний checkpoint", "LAST")
+        self.export_source_combo.currentIndexChanged.connect(self._update_export_filename)
         export_form.addRow("Что экспортировать", self.export_source_combo)
         self.export_filename_edit = QLineEdit("MiniGPT-BEST.pt")
         self.export_filename_edit.setPlaceholderText("Имя файла, например MiniGPT-BEST.pt")
@@ -928,9 +929,14 @@ class MainWindow(QMainWindow):
         self._log(f"Обучение завершено: {status}; примеров: {result.get('examples_seen', 0):,}; параметров: {result.get('parameters', 0):,}")
         best_value = result.get("best_val_loss", float("nan"))
         best_text = f"{best_value:.5f}" if math.isfinite(float(best_value)) else "нет отдельной validation-выборки"
+        fishing_quality = result.get("fishing_best_quality")
+        metric_text = (
+            f"BEST quality score: {float(fishing_quality):.2f}/100"
+            if fishing_quality is not None else f"BEST validation loss: {best_text}"
+        )
         QMessageBox.information(self, "Обучение завершено",
                                 f"Статус: {status_labels.get(status, status)}\nОбработано примеров: {result.get('examples_seen', 0):,}\n"
-                                f"Параметров: {result.get('parameters', 0):,}\nBEST validation loss: {best_text}")
+                                f"Параметров: {result.get('parameters', 0):,}\n{metric_text}")
 
     def _refresh_checkpoint_state(self):
         last_path = MODEL_DIR / "LAST.pt"
@@ -954,6 +960,12 @@ class MainWindow(QMainWindow):
             )
         if hasattr(self, "export_button"):
             self.export_button.setEnabled(idle and (best or last))
+
+    def _update_export_filename(self):
+        current = self.export_filename_edit.text().strip()
+        known_defaults = {"MiniGPT-BEST.pt", "MiniGPT-LAST.pt"}
+        if not current or current in known_defaults:
+            self.export_filename_edit.setText(f"MiniGPT-{self.export_source_combo.currentData()}.pt")
 
     def _browse_export_folder(self):
         current = self.export_folder_edit.text().strip() or str(Path.home() / "Downloads")
