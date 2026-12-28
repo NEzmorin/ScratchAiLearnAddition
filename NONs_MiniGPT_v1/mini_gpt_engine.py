@@ -739,7 +739,9 @@ def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64
             "score": score,
         })
 
-    best = max(candidates, key=lambda item: (item["score"], item["confidence"], len(item["text"])))
+    nonempty_candidates = [item for item in candidates if item["text"]]
+    ranking_pool = nonempty_candidates or candidates
+    best = max(ranking_pool, key=lambda item: (item["score"], item["confidence"], len(item["text"])))
     payload["_generation_confidence"] = best["confidence"]
     payload["_smart_generation"] = {
         "enabled": candidate_count > 1,
