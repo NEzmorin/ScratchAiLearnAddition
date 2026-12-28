@@ -132,7 +132,8 @@ class NonMiniGPT(nn.Module):
     def generate(self, input_ids: torch.Tensor, max_new_tokens: int = 64,
                  temperature: float = 0.8, top_k: int = 40, eos_id: int = 2,
                  repetition_penalty: float = 1.12, repetition_window: int = 32,
-                 no_repeat_ngram_size: int = 3, top_p: float = 0.92) -> torch.Tensor:
+                 no_repeat_ngram_size: int = 3, top_p: float = 0.92,
+                 return_confidence: bool = False) -> torch.Tensor | tuple[torch.Tensor, float]:
         """Sample tokens with gentle anti-loop controls.
 
         Penalties are applied only to generated tokens, never to the user's prompt.
@@ -144,6 +145,7 @@ class NonMiniGPT(nn.Module):
         was_training = self.training
         self.eval()
         generated = input_ids
+        confidence_values: list[float] = []
         temperature = max(0.05, float(temperature))
         repetition_penalty = max(1.0, float(repetition_penalty))
         repetition_window = max(1, int(repetition_window))
@@ -156,6 +158,8 @@ class NonMiniGPT(nn.Module):
                 for blocked_id in (self.config.pad_id, 1, 3, 4):
                     if 0 <= blocked_id < base_logits.shape[-1] and blocked_id != eos_id:
                         base_logits[:, blocked_id] = -torch.inf
+                if return_confidence:
+                    confidence_values.append(float(torch.softmax(base_logits, dim=-1).max().item()))
                 logits = base_logits.clone()
 
                 # Frequency-aware repetition penalty over a short recent window.
@@ -216,6 +220,9 @@ class NonMiniGPT(nn.Module):
                     break
         finally:
             self.train(was_training)
+        if return_confidence:
+            confidence = sum(confidence_values) / len(confidence_values) if confidence_values else 0.0
+            return generated, confidence
         return generated
 
     @property
