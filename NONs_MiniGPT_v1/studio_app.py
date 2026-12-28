@@ -683,6 +683,11 @@ class MainWindow(QMainWindow):
         self.smart_candidates_spin.setEnabled(self.smart_generation_check.isChecked())
         self.smart_generation_check.toggled.connect(self.smart_candidates_spin.setEnabled)
         generation_form.addRow("Количество вариантов", self.smart_candidates_spin)
+        b.addWidget(muted(
+            "Умный ответ создаёт 2–7 кандидатов и выбирает лучший по эвристике: "
+            "уверенность токенов, повторы и непустой текст. Это не проверка фактов; "
+            "чем больше вариантов, тем дольше генерация."
+        ))
         self.confidence_threshold_spin = QDoubleSpinBox()
         self.confidence_threshold_spin.setDecimals(1)
         self.confidence_threshold_spin.setRange(0.0, 100.0)
