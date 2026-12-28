@@ -672,6 +672,17 @@ def train_minigpt(dataset: str | Path, output_dir: str | Path, settings: dict,
             "parameters": model.parameter_count(), "vocab_size": len(vocab)}
 
 
+def needs_clarification(prompt: str) -> bool:
+    """Catch a small set of clearly context-dependent prompts in single-turn mode."""
+    normalized = re.sub(r"\\s+", " ", str(prompt).strip().lower().replace("ё", "е"))
+    patterns = (
+        r"^(?:что|как|почему|зачем|где|когда)\\s+(?:это|так|он|она|они|его|ее|там|тут)\\??$",
+        r"^(?:сделай|исправь|объясни|расскажи|покажи)\\s+(?:это|так|его|ее|там|тут)\\.?$",
+        r"^(?:а|и)\\s*(?:почему|как|что|где)\\??$",
+    )
+    return any(re.fullmatch(pattern, normalized) for pattern in patterns)
+
+
 def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64,
                    temperature: float = 0.8, top_k: int = 40,
                    repetition_penalty: float = 1.12, repetition_window: int = 32,
