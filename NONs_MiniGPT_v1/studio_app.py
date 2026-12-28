@@ -1222,6 +1222,8 @@ class MainWindow(QMainWindow):
         self.generate_button.setEnabled(True)
         self.last_answer = text.strip()
         self.answer_box.setPlainText(text)
+        self.last_generation_settings["generation_confidence"] = round(float(confidence), 4)
+        self.last_generation_settings["abstained"] = bool(abstained)
         state = " · ответ остановлен из-за неопределённости или нехватки контекста" if abstained else ""
         self.confidence_status.setText(
             f"Эвристическая уверенность генерации: {confidence * 100:.1f}%{state}. "
