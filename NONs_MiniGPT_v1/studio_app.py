@@ -1102,6 +1102,7 @@ class MainWindow(QMainWindow):
                 f"Примеров обучения: {state.get('examples_seen', 0):,}"
             )
             self.model_status.setText(f"Мозг: загружен · {path.name}")
+            self._update_prompt_context_usage()
             self._log(f"Загружен мозг: {path.name}. Ожидает проверки.")
         except Exception as exc:
             self.loaded_model = None
