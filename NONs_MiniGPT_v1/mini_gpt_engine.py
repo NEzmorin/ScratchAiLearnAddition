@@ -687,7 +687,7 @@ def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64
                    temperature: float = 0.8, top_k: int = 40,
                    repetition_penalty: float = 1.12, repetition_window: int = 32,
                    no_repeat_ngram_size: int = 3, top_p: float = 0.92,
-                   system_prompt: str = ""):
+                   system_prompt: str = "", candidate_count: int = 1):
     """Generate a reply with an optional instruction prefix.
 
     This compact model has no dedicated system-token channel, so the instruction
@@ -711,14 +711,41 @@ def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64
     ids = [user_id, *instruction_ids, *question_ids, assistant_id]
     input_ids = torch.tensor([ids[-model.config.context_size:]], dtype=torch.long, device=device)
     prompt_length = input_ids.shape[1]
-    output, generation_confidence = model.generate(
-        input_ids, max_new_tokens=max_new_tokens, temperature=temperature, top_k=top_k,
-        repetition_penalty=repetition_penalty, repetition_window=repetition_window,
-        no_repeat_ngram_size=no_repeat_ngram_size, top_p=top_p,
-        return_confidence=True,
-    )
-    payload["_generation_confidence"] = float(generation_confidence)
+    candidate_count = max(1, min(7, int(candidate_count)))
+    candidates = []
     inverse = vocab
-    generated = [inverse[int(i)] for i in output[0].tolist()[prompt_length:]]
-    generated = [token for token in generated if token not in SPECIAL]
-    return detokenize(generated), model, payload
+    for candidate_index in range(candidate_count):
+        output, generation_confidence = model.generate(
+            input_ids, max_new_tokens=max_new_tokens, temperature=temperature, top_k=top_k,
+            repetition_penalty=repetition_penalty, repetition_window=repetition_window,
+            no_repeat_ngram_size=no_repeat_ngram_size, top_p=top_p,
+            return_confidence=True,
+        )
+        generated_ids = output[0].tolist()[prompt_length:]
+        generated_tokens = [inverse[int(token_id)] for token_id in generated_ids
+                            if 0 <= int(token_id) < len(inverse) and inverse[int(token_id)] not in SPECIAL]
+        answer = detokenize(generated_tokens).strip()
+        trigrams = [tuple(generated_tokens[i:i + 3])
+                    for i in range(max(0, len(generated_tokens) - 2))]
+        repeat_rate = ((len(trigrams) - len(set(trigrams))) / len(trigrams)
+                       if trigrams else 0.0)
+        confidence = max(0.0, min(1.0, float(generation_confidence)))
+        score = 70.0 * confidence + 20.0 * (1.0 - repeat_rate) + (10.0 if answer else 0.0)
+        candidates.append({
+            "candidate": candidate_index + 1,
+            "text": answer,
+            "confidence": confidence,
+            "repeat_rate": repeat_rate,
+            "score": score,
+        })
+
+    best = max(candidates, key=lambda item: (item["score"], item["confidence"], len(item["text"])))
+    payload["_generation_confidence"] = best["confidence"]
+    payload["_smart_generation"] = {
+        "enabled": candidate_count > 1,
+        "candidate_count": candidate_count,
+        "selected_candidate": best["candidate"],
+        "score": best["score"],
+        "candidates": candidates,
+    }
+    return best["text"], model, payload
