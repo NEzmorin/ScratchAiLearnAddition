@@ -629,7 +629,7 @@ class MainWindow(QMainWindow):
         self.system_prompt_edit.textChanged.connect(self._update_prompt_context_usage)
         prompt_note = muted(
             "Инструкция автоматически сохраняется между запусками. Она добавляется перед вопросом; "
-            "если контекста не хватает, сокращается сначала инструкция, а сам вопрос сохраняется."
+            "если контекста не хватает, сначала сокращается инструкция; слишком длинный вопрос тоже может быть обрезан."
         )
         b.addWidget(prompt_note)
         self._update_prompt_context_usage()
@@ -1165,15 +1165,18 @@ class MainWindow(QMainWindow):
         )
         question_tokens = len(tokenize(self.prompt_edit.toPlainText().strip()))
         instruction_tokens = len(tokenize(self.system_prompt_edit.toPlainText().strip()))
-        available_for_instruction = max(0, context_size - question_tokens - 2)
+        question_capacity = max(0, context_size - 2)
+        used_question = min(question_tokens, question_capacity)
+        dropped_question = max(0, question_tokens - used_question)
+        available_for_instruction = max(0, context_size - used_question - 2)
         used_instruction = min(instruction_tokens, available_for_instruction)
-        dropped = max(0, instruction_tokens - used_instruction)
-        remaining = max(0, context_size - question_tokens - used_instruction - 2)
+        dropped_instruction = max(0, instruction_tokens - used_instruction)
+        remaining = max(0, context_size - used_question - used_instruction - 2)
         self.context_usage_label.setText(
-            f"Контекст: {context_size} токенов · вопрос: {question_tokens} · "
-            f"инструкция: {used_instruction}/{instruction_tokens} · "
-            f"свободно: {remaining}"
-            + (f" · будет отброшено токенов инструкции: {dropped}" if dropped else "")
+            f"Контекст: {context_size} токенов · вопрос: {used_question}/{question_tokens} · "
+            f"инструкция: {used_instruction}/{instruction_tokens} · свободно: {remaining}"
+            + (f" · обрезка вопроса: {dropped_question}" if dropped_question else "")
+            + (f" · обрезка инструкции: {dropped_instruction}" if dropped_instruction else "")
         )
 
     def _generate(self):
