@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QProgressBar, QGroupBox,
 )
 
-from mini_gpt_engine import train_minigpt, load_checkpoint, generate_reply, tokenize
+from mini_gpt_engine import train_minigpt, load_checkpoint, generate_reply, tokenize, needs_clarification
 from brain_engine import collect_dataset_paths
 from dataset_preprocessor import inspect_dataset
 from quality_memory import QualityMemory
@@ -219,6 +219,13 @@ class GenerateWorker(QThread):
 
     def run(self):
         try:
+            if needs_clarification(self.prompt):
+                self.done.emit(
+                    "Уточни, пожалуйста, что именно ты имеешь в виду. "
+                    "В текущем сообщении не хватает контекста.",
+                    0.0, True,
+                )
+                return
             answer, _model, payload = generate_reply(
                 self.checkpoint, self.prompt, system_prompt=self.system_prompt,
                 **self.generation_settings
@@ -1215,7 +1222,7 @@ class MainWindow(QMainWindow):
         self.generate_button.setEnabled(True)
         self.last_answer = text.strip()
         self.answer_box.setPlainText(text)
-        state = " · модель воздержалась от ответа" if abstained else ""
+        state = " · ответ остановлен из-за неопределённости или нехватки контекста" if abstained else ""
         self.confidence_status.setText(
             f"Эвристическая уверенность генерации: {confidence * 100:.1f}%{state}. "
             "Это не вероятность фактической правильности."
