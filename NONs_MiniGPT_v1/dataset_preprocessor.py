@@ -119,13 +119,6 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
         invalid_lines += invalid
         for source_record in iter_records(path):
             total_records += 1
-            source_length = len(record_tokens(source_record))
-            if source_length > context_size:
-                over_context += 1
-                if source_record.get("type") == "text":
-                    long_text += 1
-                else:
-                    long_qa += 1
             source_fingerprint = record_fingerprint(source_record)
             if len(seen) < DEDUP_FINGERPRINT_LIMIT:
                 if source_fingerprint in seen:
@@ -134,6 +127,16 @@ def prepare_dataset(paths: list[Path], vocab_limit: int = 12000,
                 seen.add(source_fingerprint)
             else:
                 dedup_capped = True
+
+            # Report long records only once: duplicate source rows are excluded
+            # from every downstream statistic, not just from training.
+            source_length = len(record_tokens(source_record))
+            if source_length > context_size:
+                over_context += 1
+                if source_record.get("type") == "text":
+                    long_text += 1
+                else:
+                    long_qa += 1
             if source_length > context_size and length_mode == "drop":
                 continue
             source_is_validation = validation_record(source_record)
