@@ -349,6 +349,7 @@ class MainWindow(QMainWindow):
         self.export_source_combo.addItem("BEST — лучший checkpoint", "BEST")
         self.export_source_combo.addItem("LAST — последний checkpoint", "LAST")
         self.export_source_combo.currentIndexChanged.connect(self._update_export_filename)
+        self.export_source_combo.currentIndexChanged.connect(self._update_export_availability)
         export_form.addRow("Что экспортировать", self.export_source_combo)
         self.export_filename_edit = QLineEdit("MiniGPT-BEST.pt")
         self.export_filename_edit.setPlaceholderText("Имя файла, например MiniGPT-BEST.pt")
@@ -825,6 +826,7 @@ class MainWindow(QMainWindow):
         self.worker.failed.connect(self._on_training_failed)
         self.worker.finished_result.connect(self._on_training_finished)
         self.worker.start()
+        self._update_export_availability()
         self._log(
             f"Запущено дообучение с {Path(training_settings['checkpoint_path']).name}."
             if resume else "Запущено новое обучение NON'S MiniGPT."
@@ -965,7 +967,14 @@ class MainWindow(QMainWindow):
                 "Наличие checkpoint не означает, что мозг уже загружен."
             )
         if hasattr(self, "export_button"):
-            self.export_button.setEnabled(idle and (best or last))
+            self._update_export_availability()
+
+    def _update_export_availability(self):
+        if not hasattr(self, "export_button"):
+            return
+        source = MODEL_DIR / f"{self.export_source_combo.currentData()}.pt"
+        idle = not (self.worker and self.worker.isRunning())
+        self.export_button.setEnabled(idle and source.is_file())
 
     def _update_export_filename(self):
         current = self.export_filename_edit.text().strip()
