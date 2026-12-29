@@ -246,7 +246,8 @@ class GenerateWorker(QThread):
             candidate_note = ""
             if smart.get("enabled"):
                 candidate_note = (
-                    f"Выбран вариант {smart.get('selected_candidate')}/{smart.get('candidate_count')} "
+                    f"Попытка {smart.get('attempts', 1)}/3 · вариант "
+                    f"{smart.get('selected_candidate')}/{smart.get('candidate_count')} "
                     f"· оценка {float(smart.get('score', 0.0)):.1f}/100"
                 )
             self.done.emit(
