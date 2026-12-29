@@ -738,7 +738,7 @@ def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64
             has_text = bool(answer and any(char.isalnum() for char in answer))
             score = 70.0 * confidence + 20.0 * (1.0 - repeat_rate) + (10.0 if has_text else 0.0)
             item = {
-                "candidate": len(candidates) + len(round_candidates) + 1,
+                "candidate": candidate_index + 1,
                 "round": round_index + 1,
                 "text": answer,
                 "confidence": confidence,
