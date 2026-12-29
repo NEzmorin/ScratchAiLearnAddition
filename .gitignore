@@ -1,0 +1,29 @@
+# Python bytecode and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local virtual environments
+.venv/
+venv/
+env/
+
+# Local model checkpoints and training output
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+checkpoints/
+runs/
+
+# Local datasets and generated caches
+dataset_cache/
+data_local/
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
