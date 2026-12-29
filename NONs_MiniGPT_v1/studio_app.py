@@ -986,6 +986,34 @@ class MainWindow(QMainWindow):
     def _on_training_finished(self, result: dict):
         self._finish_controls()
         self._refresh_checkpoint_state()
+
+        # A successful training run creates a usable brain even when it started
+        # from scratch. Load the best checkpoint automatically (fall back to
+        # LAST when BEST is unavailable) so the Brain and Test tabs do not
+        # remain disconnected from the model that was just trained.
+        checkpoint_candidates = (
+            result.get("best_checkpoint"),
+            result.get("last_checkpoint"),
+            str(MODEL_DIR / "BEST.pt"),
+            str(MODEL_DIR / "LAST.pt"),
+        )
+        trained_checkpoint = next(
+            (Path(candidate) for candidate in checkpoint_candidates
+             if candidate and Path(candidate).is_file()),
+            None,
+        )
+        if trained_checkpoint is not None:
+            self._inspect_checkpoint(trained_checkpoint)
+            self._log(
+                f"Мозг после обучения автоматически загружен: "
+                f"{trained_checkpoint.name}. Нажми «Проверить мозг», чтобы разрешить генерацию."
+            )
+        else:
+            self._log(
+                "Обучение завершилось, но готовый checkpoint не найден. "
+                "Мозг не загружен; проверь журнал обучения."
+            )
+
         status = result.get("status", "completed")
         status_labels = {
             "completed": "лимит эпох завершён",
