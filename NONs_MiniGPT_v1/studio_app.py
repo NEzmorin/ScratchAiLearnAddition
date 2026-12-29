@@ -647,6 +647,15 @@ class MainWindow(QMainWindow):
         self._update_prompt_context_usage()
 
         generation_form = QFormLayout()
+        self.temperature_spin = QDoubleSpinBox()
+        self.temperature_spin.setDecimals(2)
+        self.temperature_spin.setRange(0.05, 2.00)
+        self.temperature_spin.setSingleStep(0.05)
+        self.temperature_spin.setValue(float(
+            self.settings_store.value("generation/temperature", 0.8)
+        ))
+        generation_form.addRow("Температура", self.temperature_spin)
+
         self.repeat_penalty_spin = QDoubleSpinBox()
         self.repeat_penalty_spin.setDecimals(2)
         self.repeat_penalty_spin.setRange(1.00, 2.00)
@@ -676,17 +685,15 @@ class MainWindow(QMainWindow):
         ))
         generation_form.addRow("", self.smart_generation_check)
         self.smart_candidates_spin = QSpinBox()
-        self.smart_candidates_spin.setRange(2, 7)
-        self.smart_candidates_spin.setValue(int(
-            self.settings_store.value("generation/smart_candidates", 5)
-        ))
+        self.smart_candidates_spin.setRange(7, 7)
+        self.smart_candidates_spin.setValue(7)
         self.smart_candidates_spin.setEnabled(self.smart_generation_check.isChecked())
         self.smart_generation_check.toggled.connect(self.smart_candidates_spin.setEnabled)
         generation_form.addRow("Количество вариантов", self.smart_candidates_spin)
         b.addWidget(muted(
-            "Умный ответ создаёт 2–7 кандидатов и выбирает лучший по эвристике: "
-            "уверенность токенов, повторы и непустой текст. Это не проверка фактов; "
-            "чем больше вариантов, тем дольше генерация."
+            "Умный ответ создаёт 7 вариантов за попытку. Если все варианты не проходят "
+            "проверку качества, он повторяет генерацию (до 3 попыток). Отбор эвристический "
+            "и не гарантирует смысловую правильность ответа."
         ))
         self.confidence_threshold_spin = QDoubleSpinBox()
         self.confidence_threshold_spin.setDecimals(1)
@@ -1265,17 +1272,19 @@ class MainWindow(QMainWindow):
         system_prompt = self.system_prompt_edit.toPlainText().strip()
         self.settings_store.setValue("generation/system_prompt", system_prompt)
         generation_settings = {
+            "temperature": self.temperature_spin.value(),
             "repetition_penalty": self.repeat_penalty_spin.value(),
             "repetition_window": self.repeat_window_spin.value(),
             "no_repeat_ngram_size": self.ngram_spin.value(),
             "top_p": self.top_p_spin.value(),
         }
+        self.settings_store.setValue("generation/temperature", self.temperature_spin.value())
         confidence_threshold = self.confidence_threshold_spin.value()
         self.settings_store.setValue("generation/uncertainty_threshold", confidence_threshold)
         self.last_generation_settings = dict(generation_settings)
         self.last_generation_settings["uncertainty_threshold"] = confidence_threshold
         smart_enabled = self.smart_generation_check.isChecked()
-        candidate_count = self.smart_candidates_spin.value() if smart_enabled else 1
+        candidate_count = 7 if smart_enabled else 1
         self.settings_store.setValue("generation/smart_enabled", smart_enabled)
         self.settings_store.setValue("generation/smart_candidates", self.smart_candidates_spin.value())
         self.last_generation_settings["smart_generation"] = smart_enabled
