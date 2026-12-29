@@ -713,42 +713,59 @@ def generate_reply(checkpoint: str | Path, prompt: str, max_new_tokens: int = 64
     input_ids = torch.tensor([ids[-model.config.context_size:]], dtype=torch.long, device=device)
     prompt_length = input_ids.shape[1]
     candidate_count = max(1, min(7, int(candidate_count)))
+    max_rounds = 3 if candidate_count > 1 else 1
     candidates = []
     inverse = vocab
-    for candidate_index in range(candidate_count):
-        output, generation_confidence = model.generate(
-            input_ids, max_new_tokens=max_new_tokens, temperature=temperature, top_k=top_k,
-            repetition_penalty=repetition_penalty, repetition_window=repetition_window,
-            no_repeat_ngram_size=no_repeat_ngram_size, top_p=top_p,
-            return_confidence=True,
-        )
-        generated_ids = output[0].tolist()[prompt_length:]
-        generated_tokens = [inverse[int(token_id)] for token_id in generated_ids
-                            if 0 <= int(token_id) < len(inverse) and inverse[int(token_id)] not in SPECIAL]
-        answer = detokenize(generated_tokens).strip()
-        trigrams = [tuple(generated_tokens[i:i + 3])
-                    for i in range(max(0, len(generated_tokens) - 2))]
-        repeat_rate = ((len(trigrams) - len(set(trigrams))) / len(trigrams)
-                       if trigrams else 0.0)
-        confidence = max(0.0, min(1.0, float(generation_confidence)))
-        score = 70.0 * confidence + 20.0 * (1.0 - repeat_rate) + (10.0 if answer else 0.0)
-        candidates.append({
-            "candidate": candidate_index + 1,
-            "text": answer,
-            "confidence": confidence,
-            "repeat_rate": repeat_rate,
-            "score": score,
-        })
+    selected_round = 1
+    for round_index in range(max_rounds):
+        round_candidates = []
+        for candidate_index in range(candidate_count):
+            output, generation_confidence = model.generate(
+                input_ids, max_new_tokens=max_new_tokens, temperature=temperature, top_k=top_k,
+                repetition_penalty=repetition_penalty, repetition_window=repetition_window,
+                no_repeat_ngram_size=no_repeat_ngram_size, top_p=top_p,
+                return_confidence=True,
+            )
+            generated_ids = output[0].tolist()[prompt_length:]
+            generated_tokens = [inverse[int(token_id)] for token_id in generated_ids
+                                if 0 <= int(token_id) < len(inverse) and inverse[int(token_id)] not in SPECIAL]
+            answer = detokenize(generated_tokens).strip()
+            trigrams = [tuple(generated_tokens[i:i + 3])
+                        for i in range(max(0, len(generated_tokens) - 2))]
+            repeat_rate = ((len(trigrams) - len(set(trigrams))) / len(trigrams)
+                           if trigrams else 0.0)
+            confidence = max(0.0, min(1.0, float(generation_confidence)))
+            has_text = bool(answer and any(char.isalnum() for char in answer))
+            score = 70.0 * confidence + 20.0 * (1.0 - repeat_rate) + (10.0 if has_text else 0.0)
+            item = {
+                "candidate": len(candidates) + len(round_candidates) + 1,
+                "round": round_index + 1,
+                "text": answer,
+                "confidence": confidence,
+                "repeat_rate": repeat_rate,
+                "score": score,
+                "acceptable": bool(has_text and repeat_rate <= 0.20 and score >= 45.0),
+            }
+            round_candidates.append(item)
+        candidates.extend(round_candidates)
+        accepted = [item for item in round_candidates if item["acceptable"]]
+        if accepted:
+            selected_round = round_index + 1
+            break
+        selected_round = round_index + 1
 
-    nonempty_candidates = [item for item in candidates if item["text"]]
-    ranking_pool = nonempty_candidates or candidates
+    accepted_candidates = [item for item in candidates if item["acceptable"]]
+    ranking_pool = accepted_candidates or candidates
     best = max(ranking_pool, key=lambda item: (item["score"], item["confidence"], len(item["text"])))
     payload["_generation_confidence"] = best["confidence"]
     payload["_smart_generation"] = {
         "enabled": candidate_count > 1,
         "candidate_count": candidate_count,
+        "generated_count": len(candidates),
+        "attempts": selected_round,
         "selected_candidate": best["candidate"],
         "score": best["score"],
+        "accepted": bool(accepted_candidates),
         "candidates": candidates,
     }
     return best["text"], model, payload
